@@ -107,3 +107,46 @@ test('BL draft: goes to the customer with its file; the AI checks it and reads t
   assert.equal(g.bl_drafts[0].correction_notes, 'Notify party: Red Chief Trading');
   assert.deepEqual((await blAiBox(cora, fileId) as any).replies, [], 'handled once');
 });
+
+test('30 Nov: the agent emails the BL draft — the AI sees it is a BL, saves it as the next version and checks it; other files are left', async () => {
+  const ol = await import('../src/server/outlook');
+  const { blDraftMails, readBlDraftMail } = await import('../src/server/blai');
+  const { runBackgroundReads } = await import('../src/server/inboxcron');
+  const base = await one('select customer_id, salesman_id from job_files where id = $1', [fileId]);
+  const f2 = (await createJobFile(cora, { customer_id: base.customer_id, salesman_id: base.salesman_id, division: 'imports', mode: 'sea_fcl', status: 'enquiry', incoterm: 'FOB',
+    port_of_loading: 'Dublin', port_of_discharge: 'Jebel Ali', cargo_description: 'Resin, 1x40' })).id;
+  const book = await vr.createVendorRequest(admin, { vendor_id: (await one('select vendor_id from vendor_requests where id = $1', [rate.id])).vendor_id, service: 'booking', job_file_id: f2, description: 'Book 1x40' });
+  await q(`update job_files set stage = 'prealert_awaited', booking_reference = 'HL30112026', coordinator_id = $2, consignee = 'ENTOEN GENERAL TRADING' where id = $1`, [f2, cora.id]);
+  await q(`insert into outlook_connections (user_id, ms_user_id, ms_email, ms_name, refresh_token_enc, access_token_enc, access_expires_at, scope)
+    values ($1, 'ms-c', 'cora@x.ae', 'Cora', $2, $3, now() + interval '1 hour', $4) on conflict do nothing`, [cora.id, ol.seal('r'), ol.seal('a'), ol.SCOPES]);
+  Object.assign(process.env, { MS_TENANT_ID: 't', MS_CLIENT_ID: 'c', MS_CLIENT_SECRET: 's' });
+  const mail = (id: string) => ({ internet_message_id: `<${id}@agent>`, conversation_id: null, from_addr: 'rates@msc-agency.com', from_name: 'Agent', to_addrs: 'cora@x.ae', cc_addrs: null,
+    subject: 'RE: HL30112026 BL draft', received_at: new Date().toISOString(), has_attachments: true, web_link: null, body_excerpt: 'Loading date 2nd Dec. Kindly find the attached BL draft.' });
+  for (const id of ['bl1', 'inv1']) {
+    await q(`insert into outlook_inbox (user_id, ms_message_id, internet_message_id, from_addr, subject, received_at, status) values ($1, $2, $3, 'rates@msc-agency.com', 's', now(), 'filed')`, [cora.id, `MS-${id}`, `<${id}@agent>`]);
+    await tx((c) => fileOnShipment(c, cora, f2, mail(id), 'tag'));
+    await q(`update email_messages set vendor_request_id = $2 where message_id = $1`, [`<${id}@agent>`, book.id]);
+  }
+  ol.setNetwork((async (u: any) => {
+    const s = String(u); const j = (x: any) => new Response(JSON.stringify(x), { status: 200 });
+    if (/MS-(bl1|inv1)\/attachments\?/.test(s)) return j({ value: [{ id: 'A1', name: s.includes('bl1') ? 'BL draft HL30112026.pdf' : 'Invoice.pdf', contentType: 'application/pdf', size: 900, isInline: false }] });
+    if (/MS-(bl1|inv1)\/attachments\/A1/.test(s)) return j({ contentBytes: Buffer.alloc(900, 1).toString('base64') });
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch);
+  const ids = (await blDraftMails(5)).map((m: any) => m.id);
+  assert.equal(ids.length, 2);
+  // the invoice: not a BL → nothing saved, and it is never opened again
+  ai.bl_draft_check = { is_bl_draft: false };
+  const inv = (await one(`select id from email_messages where message_id = '<inv1@agent>'`)).id;
+  assert.deepEqual(await readBlDraftMail(cora, inv), { saved: false });
+  // the draft: saved as v1 and checked
+  ai.bl_draft_check = { is_bl_draft: true, bl_no: 'HLDUB3011260', differences: [{ field: 'Consignee', on_draft: 'ENTOEN GENERAL TRADNG', on_record: 'ENTOEN GENERAL TRADING' }], not_on_draft: [] };
+  await runBackgroundReads(3);
+  const g: any = await getJobFile(cora, f2);
+  assert.equal(g.bl_status, 'received');
+  assert.equal(g.bl_drafts.length, 1);
+  assert.equal(g.bl_drafts[0].bl_no, 'HLDUB3011260');
+  const chk = (await one('select ai_check from bl_drafts where job_file_id = $1', [f2])).ai_check;
+  assert.equal(chk.differences[0].on_draft, 'ENTOEN GENERAL TRADNG');
+  assert.deepEqual(await blDraftMails(5), [], 'each email is opened once');
+});

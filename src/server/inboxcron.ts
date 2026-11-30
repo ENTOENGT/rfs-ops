@@ -56,6 +56,9 @@ export async function runBackgroundReads(n = 3) {
   // 26 Nov (Point 13): vendor replies to the availability email
   const { availabilityReplies, readAvailability } = await import('./availability');
   const avail = await availabilityReplies(Math.max(1, n - mails.length));
+  // 30 Nov: the agent's email with the BL draft attached
+  const { blDraftMails, readBlDraftMail } = await import('./blai');
+  const drafts2 = await blDraftMails(2);
   // 27 Nov: the customer's answer to a BL draft
   const { blReplies, readBlReply } = await import('./blai');
   const bls = await blReplies(2);
@@ -80,6 +83,7 @@ export async function runBackgroundReads(n = 3) {
       return m.service;
     }),
     ...avail.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readAvailability(actor, m.id); return 'availability'; }),
+    ...drafts2.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readBlDraftMail(actor, m.id); return 'bl_draft'; }),
     ...bls.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readBlReply(actor, m.id); return 'bl_reply'; }),
     ...recs.map((m: any) => async () => { const actor = await loadActor(m.uid); if (!actor?.fin.buyingView) return 'skipped'; await (await import('./recommend')).runRecommend(actor, m.id); return 'compare'; }),
     ...drafts.map((m: any) => async () => { const actor = await loadActor(m.user_id); if (!actor) return 'skipped'; await draftEnquiry(actor, m.id); return 'enquiry'; }),
