@@ -112,3 +112,20 @@ export function progressOf(d: any, today: string = new Date().toLocaleDateString
   ].filter((x): x is string => !!x);
   return { steps, next, pending };
 }
+
+/**
+ * Point 3 (1 Dec): which parties the customer still has to give after confirming, so we ask only for those.
+ * Import: the shipper abroad (we collect from them). Export: the consignee abroad. Cross trade: both.
+ * The notify party is asked with the consignee only ("if different"); our customer is the consignee on an import.
+ */
+export function partiesMissing(f: { direction?: string | null; shipper?: string | null; consignee?: string | null; notify_party?: string | null }) {
+  const has = (v: unknown) => String(v ?? '').trim().length >= 5;
+  const out: { key: 'shipper' | 'consignee' | 'notify_party'; ask: string }[] = [];
+  if (['import', 'cross_trade'].includes(f.direction ?? '') && !has(f.shipper))
+    out.push({ key: 'shipper', ask: 'The shipper / supplier for the cargo collection: company name, full address, contact person and phone number' });
+  if (['export', 'cross_trade'].includes(f.direction ?? '') && !has(f.consignee)) {
+    out.push({ key: 'consignee', ask: 'The consignee: company name, full address, contact person and phone number' });
+    if (!has(f.notify_party)) out.push({ key: 'notify_party', ask: 'The notify party (only if different from the consignee)' });
+  }
+  return out;
+}

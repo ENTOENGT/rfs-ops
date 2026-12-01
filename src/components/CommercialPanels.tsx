@@ -242,6 +242,11 @@ export function BookingPanel({ d, act, reload }: { d: any; act: (b: any, done?: 
       {!d.booking_mail_at && d.booking_mail_error && <div className="msg warn small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <span>The customer was not emailed about the booking: {d.booking_mail_error}</span>
         <EmailButton kind="job_file" id={d.id} update="shipment_update:booking_confirmed" className="btn small" label="Email customer" /></div>}
+      {/* point 3: only the missing shipper / consignee is asked, by itself; the AI reads the answer */}
+      {d.parties_mail_at && <div className="msg ok small">Shipper / consignee details asked from the customer {fmtDateTime(d.parties_mail_at)} — the AI fills them in when they reply.</div>}
+      {!d.parties_mail_at && d.parties_mail_error && d.stage === 'customer_confirmed' && <div className="msg warn small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span>The customer was not asked for the shipper / consignee: {d.parties_mail_error}</span>
+        <EmailButton kind="job_file" id={d.id} update="shipment_update:parties_needed" className="btn small" label="Email customer" /></div>}
       {d.booking && <p className="small" style={{ marginTop: 0 }}>Booking request <Link href={`/vendor-requests/${d.booking.id}`}><b>{d.booking.request_no}</b></Link> with {d.booking.vendor_name}
         {' '}— {d.booking.status === 'confirmed' ? <>confirmed{d.booking.vendor_reference && <>, ref. <b>{d.booking.vendor_reference}</b></>}</> : d.booking.status}
         {' '}<EmailButton kind="vendor_request" id={d.booking.id} className="btn small" label="Email booking" /></p>}

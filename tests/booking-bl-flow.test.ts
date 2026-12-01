@@ -47,7 +47,7 @@ before(async () => {
 
 test('booking: the shipper is asked when missing; the booking email has the confirmed rate and the parties; consignee = our customer', async () => {
   const ask: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:parties_needed' });
-  assert.match(ask.body, /shipper \/ supplier details for the cargo collection/);
+  assert.match(ask.body, /we still need:\n- The shipper \/ supplier for the cargo collection/);   // 1 Dec point 3: only what is missing
   await cm.requestBooking(cora, fileId, { rate_request_id: rate.id, shipper: 'Ganesh Rice Mills, Plot 4, Navi Mumbai, Mr Rao +91 98 1234', consignee: 'Red Chief, Al Quoz 3, Dubai' });
   const g: any = await getJobFile(cora, fileId);
   assert.equal(g.shipper, 'Ganesh Rice Mills, Plot 4, Navi Mumbai, Mr Rao +91 98 1234');

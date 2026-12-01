@@ -108,7 +108,9 @@ Find which of the missing details the SENDER answered in this email. Rules:
 - Format: yes/no details as "yes" or "no"; dates as YYYY-MM-DD (today is ${today()}; with no year, use the next such date); numbers as digits only; text short and as written.
 - Use only the keys in the list. Ignore anything about prices.
 - Read it like an experienced forwarding executive: "general cargo" / non-DG means DG = no; "ready for collection" / "cargo ready" with no date means the cargo ready date is today (${today()}).
-- Read every remark and instruction, even when it is not one of the missing details.`;
+- Read every remark and instruction, even when it is not one of the missing details.
+- Port of loading / discharge: only a real port or airport name. A street address or factory is NOT a port — leave it out.
+- Incoterm: only when the sender states the term. Two addresses alone do not make it EXW; never guess a term.`;
   const user = `Enquiry ${d.enquiry_ref ?? ''}: ${d.direction ?? ''} ${d.mode ?? ''}, ${[d.origin || d.port_of_loading, d.destination || d.port_of_discharge].filter(Boolean).join(' to ') || 'route not known'}.
 
 Missing details:
@@ -127,7 +129,9 @@ ${text || '(the email has no text)'}`;
   for (const a of Array.isArray(input?.answers) ? input.answers : []) {
     const key = String(a?.key ?? '');
     if (!gaps.some((g) => g.key === key) || seen.has(key)) continue;
-    const value = cleanValue(kindOf(key), a.value);
+    let value = cleanValue(kindOf(key), a.value);
+    // point 7: POL / POD must be a port or airport — an address goes to "unclear", never into the port field
+    if (value && /^port_of_/.test(key) && (/\d{2,}|,.*,/.test(value) || value.length > 40)) value = null;
     if (value === null) { unclear.push({ key, label: label(key), note: String(a.value ?? '').slice(0, 120) }); seen.add(key); continue; }
     answers.push({ key, label: label(key), value, quote: String(a.quote ?? '').slice(0, 160), by_hand: kindOf(key) === 'by_hand' });
     seen.add(key);

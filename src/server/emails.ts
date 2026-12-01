@@ -21,13 +21,27 @@ import { getCase } from './cases';
 import { fileStore } from './storage';
 import { label, MODES, DIRECTIONS, detailText } from '../lib/jobfileRules';
 import { EMAIL_TEMPLATES, fillTemplate } from '../lib/templateRules';
+import { partiesMissing } from '../lib/commercialRules';
 import { pickEmailTemplate } from './templates';
 
 export type Recipient = { name: string; email: string; role?: string | null; picked: boolean; place?: 'to' | 'cc'; side?: 'customer' | 'ours'; removable?: boolean };
 export type Draft = { kind: string; id: string; file_id?: string | null; recipients: Recipient[]; subject: string; body: string; note?: string; options?: [string, string][]; update?: string;
   template?: { key: string; name: string; source: string }; missing?: string[];
   /** 23 Nov: a file attached by itself when sent from Outlook (the quotation PDF; 27 Nov: the BL draft, href = its download) */ attach?: { name: string; href?: string };
-  /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[] };
+  /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[];
+  /** point 8 (1 Dec): the customer's documents offered with a rate request — the person unticks what should not go */ files?: { id: string; name: string; doc_type: string }[] };
+
+/**
+ * Point 8: the shipment documents that came from the customer (attached to their emails, or saved as invoice / packing list /
+ * MSDS / DG declaration / permit / photo). Never our own papers (quotation, rates, BL…). The originals stay on the shipment.
+ */
+const CUSTOMER_DOC_TYPES = ['commercial_invoice', 'packing_list', 'msds', 'sds', 'dg_declaration', 'permit', 'photo', 'certificate_of_origin'];
+export async function customerDocs(fileId: string) {
+  return q<{ id: string; name: string; doc_type: string }>(`select d.id, d.file_name name, d.doc_type from jf_documents d left join email_messages e on e.id = d.email_id
+     where d.job_file_id = $1 and d.deleted_at is null and d.replaced_at is null and coalesce(d.status, '') <> 'rejected'
+       and (d.doc_type = any($2) or (e.direction = 'in' and e.vendor_request_id is null and d.doc_type in ('other', 'correspondence')))
+     order by d.created_at limit 15`, [fileId, CUSTOMER_DOC_TYPES]);
+}
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -98,11 +112,46 @@ async function shipment(id: string, db?: Db) {
   return one(`select f.*, c.name customer_name, sm.full_name salesman_name, co.full_name coordinator_name from job_files f
     left join customers c on c.id = f.customer_id left join users sm on sm.id = f.salesman_id left join users co on co.id = f.coordinator_id where f.id = $1`, [id], db);
 }
+/**
+ * Point 3: our agent's contact for the customer (and their supplier) to coordinate the collection — name, person, email, phone.
+ * Only for an agent (not a shipping line or airline), and never a price.
+ */
+async function agentContact(f: any) {
+  const a = await one(`select v.name, v.vendor_type, coalesce(t.contact_person, v.contact_person) person, coalesce(t.email, v.email) email, coalesce(t.phone, v.contact_number) phone
+     from vendor_requests r join vendors v on v.id = r.vendor_id left join vendor_teams t on t.id = r.team_id where r.id = $1`, [f.booking_vendor_request_id ?? null]);
+  if (!a || !['overseas_agent', 'freight_agent'].includes(String(a.vendor_type))) return '';
+  const who = [a.person, a.email, a.phone].filter(Boolean).join(', ');
+  return `\n\nFor the cargo collection, our ${f.direction === 'export' ? 'destination' : 'origin'} agent is ${a.name}${who ? ` (${who})` : ''}. Please share these details with your ${f.direction === 'export' ? 'consignee' : 'supplier'} for coordination.`;
+}
+
 /** Placeholder values every email about a shipment can use. `forVendor` leaves out what agents must not see. */
+/**
+ * Point 9 (1 Dec): a long cargo description goes to vendors shortened by the AI — commodity, packing, sizes, weight, quantity and DG
+ * kept, the rest dropped. Made once per description (kept on the shipment); the customer emails keep the full text.
+ */
+const SHORT_TOOL = { name: 'short_cargo', description: 'The short cargo description for an agent.', input_schema: { type: 'object', properties: {
+  text: { type: 'string', description: 'At most 200 characters.' } }, required: ['text'] } };
+export async function cargoForVendor(f: { id: string; cargo_description?: string | null }) {
+  const full = String(f.cargo_description ?? '').trim();
+  if (full.length <= 200) return full || null;
+  const kept = await one('select cargo_short, cargo_short_of from job_files where id = $1', [f.id]);
+  if (kept?.cargo_short && kept.cargo_short_of === full) return kept.cargo_short;
+  const { aiConfig, askWithTool } = await import('./ai');
+  if (!aiConfig().ready) return full;
+  try {
+    const { input } = await askWithTool(`Shorten a cargo description for a freight agent's rate request. Keep every detail they need to quote: commodity, packing, number of packages, sizes, weight, volume, DG class / UN number, temperature, stackable, value only if insurance. Drop greetings, repeats, sentences about the customer and anything not about the cargo. Never add anything. At most 200 characters, plain text.`,
+      full, SHORT_TOOL as any, 300, 20000);
+    const t = String(input?.text ?? '').trim().slice(0, 240);
+    if (!t) return full;
+    await q('update job_files set cargo_short = $2, cargo_short_of = $3 where id = $1', [f.id, t, full]);
+    return t;
+  } catch { return full; }                                     // never block the email: the full text goes
+}
+
 async function shipmentVals(f: any, forVendor: boolean) {
   const conts = await q(`select size_type, count(*) n from job_file_containers where job_file_id = $1 and deleted_at is null group by size_type order by size_type`, [f.id]);
   const air = f.mode === 'air';
-  const cargo = [f.cargo_description, f.packages && `${f.packages} pkgs`, f.gross_weight_kg && `${Number(f.gross_weight_kg).toLocaleString()} kg`, f.volume_cbm && `${f.volume_cbm} CBM`].filter(Boolean).join(' · ');
+  const cargo = [forVendor ? await cargoForVendor(f) : f.cargo_description, f.packages && `${f.packages} pkgs`, f.gross_weight_kg && `${Number(f.gross_weight_kg).toLocaleString()} kg`, f.volume_cbm && `${f.volume_cbm} CBM`].filter(Boolean).join(' · ');
   const details = facts([
     ['Our ref.', [f.enquiry_ref, f.job_no ?? f.shipping_ref].filter(Boolean).join(' / ')], ...(forVendor ? [] : [['Your reference', f.customer_reference] as [string, unknown]]),
     ['Shipment', `${label(DIRECTIONS, f.direction)} · ${label(MODES, f.mode)}`], ['Route', routeOf(f)], ['Incoterm', f.incoterm],
@@ -182,7 +231,8 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
       Greeting: `Dear ${r.vendor_contact ? r.vendor_contact.split(' ')[0] : `${r.vendor_name} team`},`, Signature: await signature(actor) };
     const t = await fromTemplate(key!, f, vals);
     const warn = key === 'target_rate_request' && !r.target_cost ? 'Work out the rate to ask for first: "Negotiate" on the quotation. The customer\'s target has our margin in it — never send it to the vendor.' : undefined;
-    return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key };
+    const files = r.service === 'rate' && f ? await customerDocs(f.id) : [];
+    return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key, ...(files.length ? { files } : {}) };
   }
   // other services (trucking, customs, storage…) keep the plain request
   const rate = r.service === 'rate';
@@ -284,7 +334,7 @@ async function jobFileDraft(actor: Actor, id: string, choice: string): Promise<D
   const recipients = await customerRecipients(actor, f.customer_id, id);
   const missing = (g.checklist ?? []).filter((c: any) => c.status === 'missing' || c.status === 'rejected').map((c: any) => `- ${c.name}`);
   const opening: Record<string, string> = {
-    booking_confirmed: `We are pleased to confirm the booking for your shipment${f.etd ? `, planned to depart on ${D(f.etd)}` : ''}.`,
+    booking_confirmed: `We are pleased to confirm the booking for your shipment${f.etd ? `, planned to depart on ${D(f.etd)}` : ''}.${await agentContact(f)}`,
     departed: `Your shipment has departed${f.atd ? ` on ${D(f.atd)}` : ''}${f.eta ? ` and is expected to arrive on ${D(f.eta)}` : ''}.`,
     arrived: `Your shipment has arrived${f.ata ? ` on ${D(f.ata)}` : ''}.${f.needs_clearance ? ' We are now proceeding with customs clearance.' : ''}`,
     customs_cleared: `Customs clearance for your shipment is complete.${f.needs_transport ? ' We will now arrange delivery and confirm the time with you.' : ''}`,
@@ -292,7 +342,10 @@ async function jobFileDraft(actor: Actor, id: string, choice: string): Promise<D
     documents_needed: missing.length ? `To avoid delays, please send us the following documents for your shipment:\n${missing.join('\n')}` : 'Please send us the documents for your shipment.',
     general: 'Please see the latest update on your shipment below.',
     // 27 Nov: before booking — the shipper (collection) and notify party, asked once
-    parties_needed: 'Thank you for confirming. To place the booking we need the shipper / supplier details for the cargo collection: company name, full address, contact person and phone number. Please also confirm the consignee and the notify party (if different from you).',
+    // point 3 (1 Dec): only what is still missing — never what we already have
+    parties_needed: (() => { const m = partiesMissing(f); return m.length
+      ? `Thank you for confirming. To place the booking we still need:\n${m.map((x) => `- ${x.ask}`).join('\n')}`
+      : `Thank you for confirming. We have the shipper and consignee details and are placing the booking now.`; })(),
     // 26 Nov (Point 13): polite note when the approved sailing is gone; the approved option is not changed
     space_unavailable: 'Thank you for confirming the quotation. Unfortunately, the originally quoted sailing is currently unavailable. We are checking the next available option and will share an updated schedule and quotation shortly.',
   };
@@ -475,6 +528,14 @@ export async function emailSend(actor: Actor, b: any) {
       if (!doc) return [];
       const { fileStore } = await import('./storage');
       return [{ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') }]; })() : [];
+  // point 8: the customer documents the person left ticked (only ones offered with this draft)
+  if (draft.files?.length && Array.isArray(b.attach_ids)) {
+    const { fileStore } = await import('./storage');
+    for (const fid of draft.files.filter((x) => b.attach_ids.includes(x.id)).map((x) => x.id)) {
+      const doc = await one('select storage_path, file_name, mime_type from jf_documents where id = $1 and deleted_at is null', [fid]);
+      if (doc) attachments.push({ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') });
+    }
+  }
   let sent: Awaited<ReturnType<typeof sendMail>>;
   try {
     sent = await sendMail(actor.id, { to: Array.isArray(b.to) ? b.to : [], cc: Array.isArray(b.cc) ? b.cc : [],

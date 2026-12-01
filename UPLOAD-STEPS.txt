@@ -1,15 +1,16 @@
-RFS CRM — 1 Dec, commit 4 part 1 (quotation)
-Includes the 30 Nov BL files too, so it works whether or not you uploaded rfs-crm-30nov-bl-automatic.zip.
+RFS CRM — 1 Dec, commit 4 part 2 (enquiry AI). Upload AFTER part 1.
 
-1. Supabase → SQL Editor → paste db/migrations/049_quotation_rules.sql → Run. (Safe to run twice.)
-2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, docs, src, tests).
-   Commit message: "Commit 4 part 1 – quotation". One commit.
-3. Wait for Netlify to finish, then open the CRM.
+1. Supabase → SQL Editor → paste db/migrations/050_enquiry_ai.sql → Run. (Safe to run twice.)
+2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, src, tests).
+   Commit message: "Commit 4 part 2 – enquiry AI". One commit.
+3. Wait for Netlify to finish.
 
 What changed:
-- Point 1: the Salesman approves only below 5% margin or above AED 100,000 (Settings). The manager step below the Settings minimum stays.
-- Point 4: emails end with "Thanks and Regards," above your signature picture (no second name card).
-- Point 10: vendor lines in two currencies are kept, each in its own currency, with the Settings exchange rate shown.
-- Points 11/12: quotation page → "Customer's target price": match it from our margin, or ask the vendor a rate worked out from THEIR rate.
-- Point 13: the customer sees totals to the nearest 10 (no rounding line); the CRM shows the real figure and the round-off.
-- Points 5/14: AI suggestions grouped by section, no repeats, a Close button; after "Fill in" the page goes to the filled row.
+- Point 3: after the customer confirms, the CRM emails them by itself (from the coordinator's Outlook) asking ONLY for the missing
+  shipper / consignee. The AI reads their reply and fills the details in (never over what you typed). The booking-confirmed email
+  gives the customer our origin agent's name, email and phone for the collection (no prices).
+- Point 6: no Incoterm in the email → the AI suggests the likely one with its reason and asks you to confirm. Two addresses alone are not EXW.
+- Point 7: no port named → the AI suggests the nearest real port to the collection / delivery address (checked against the ports list).
+  An address never goes into POL / POD.
+- Point 8: the vendor rate email offers the customer's documents (invoice, packing list, MSDS, DG declaration…) with tick boxes.
+- Point 9: a long cargo description goes to vendors shortened by the AI (all technical details kept); customers see their full text.

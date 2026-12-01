@@ -69,6 +69,10 @@ export async function runBackgroundReads(n = 3) {
        
         and r.updated_at > coalesce((select max(v.created_at) from vendor_recommendations v where v.job_file_id = f.id), 'epoch'::timestamptz))
     order by f.updated_at desc limit 1`);
+  // point 3 (1 Dec): ask the customer for the missing shipper / consignee once, and read their answer
+  const { partiesToAsk, partiesMail, partyReplies, readParties } = await import('./parties');
+  const ask = await partiesToAsk(2);
+  const pr = await partyReplies(2);
   if (avail.length) await q('update email_messages set ai_bg_tries = ai_bg_tries + 1 where id = any($1)', [avail.map((m: any) => m.id)]);
   if (mails.length) await q('update email_messages set ai_bg_tries = ai_bg_tries + 1 where id = any($1)', [mails.map((m: any) => m.id)]);
   if (drafts.length) await q('update outlook_inbox set ai_bg_tries = ai_bg_tries + 1 where id = any($1)', [drafts.map((m: any) => m.id)]);
@@ -86,6 +90,8 @@ export async function runBackgroundReads(n = 3) {
     ...drafts2.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readBlDraftMail(actor, m.id); return 'bl_draft'; }),
     ...bls.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readBlReply(actor, m.id); return 'bl_reply'; }),
     ...recs.map((m: any) => async () => { const actor = await loadActor(m.uid); if (!actor?.fin.buyingView) return 'skipped'; await (await import('./recommend')).runRecommend(actor, m.id); return 'compare'; }),
+    ...ask.map((m: any) => async () => { const actor = await loadActor(m.uid); if (!actor) return 'skipped'; await partiesMail(actor, m.id); return 'parties_asked'; }),
+    ...pr.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readParties(actor, m.id); return 'parties_read'; }),
     ...drafts.map((m: any) => async () => { const actor = await loadActor(m.user_id); if (!actor) return 'skipped'; await draftEnquiry(actor, m.id); return 'enquiry'; }),
   ];
   const res = await Promise.all(jobs.map((j) => j().catch((e: any) => `failed: ${String(e?.message ?? e).slice(0, 80)}`)));

@@ -105,7 +105,13 @@ const EXTRACT = {
     company_name: { type: 'string', description: 'The customer company (from the signature or the email). Empty if not shown.' },
     contact_person: { type: 'string' }, contact_phone: { type: 'string', description: 'Phone from the signature, as written.' },
     mode: { type: 'string', enum: ['sea_fcl', 'sea_lcl', 'air', 'road', 'courier', 'other', 'unknown'] },
-    incoterm: { type: 'string', description: '3-letter Incoterm if stated (EXW, FOB, CIF, DAP, DDP…), else empty.' },
+    incoterm: { type: 'string', description: '3-letter Incoterm ONLY if the customer states it (EXW, FOB, CIF, DAP, DDP…), else empty. Never fill it from your own guess.' },
+    incoterm_likely: { type: 'object', description: 'Only when no Incoterm is stated: the term that best fits who does what — who collects at origin, who clears export, who pays the freight, who clears import and who delivers to the door. Two addresses alone do NOT make it EXW: decide from the services they ask us for. Leave term empty when the email does not tell enough.',
+      properties: { term: { type: 'string', description: '3-letter Incoterm, or empty' }, reason: { type: 'string', description: 'One short line: which services in the email point to it' } } },
+    suggested_pol: { type: 'object', description: 'Only when NO port / airport of loading is named but a collection address (or city) is: the nearest suitable real seaport (airport for air) for that address and this cargo. Never the address itself.',
+      properties: { name: { type: 'string' }, code: { type: 'string', description: 'UN/LOCODE, e.g. ESBCN' }, reason: { type: 'string', description: 'Short: e.g. "nearest container port to Shannon, Co. Clare"' } } },
+    suggested_pod: { type: 'object', description: 'Only when NO port / airport of discharge is named but a delivery address (or city) is: the nearest suitable real seaport (airport for air). Never the address itself.',
+      properties: { name: { type: 'string' }, code: { type: 'string' }, reason: { type: 'string' } } },
     origin_country: { type: 'string', description: 'Country name where the cargo starts.' }, origin_port: { type: 'string', description: 'Port or airport of loading if named.' },
     origin_port_code: { type: 'string', description: 'The UN/LOCODE of that port or airport if you know it (e.g. INNSA for Nhava Sheva, AEJEA for Jebel Ali). Empty if unsure.' },
     destination_country: { type: 'string' }, destination_port: { type: 'string', description: 'Port or airport of discharge if named.' },
@@ -233,10 +239,24 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
   const mode = ['sea_fcl', 'sea_lcl', 'air', 'road', 'courier', 'other'].includes(x.mode) ? x.mode : null;
   const air = mode === 'air';
   let oc = await countryCode(x.origin_country), dc = await countryCode(x.destination_country);
-  const pol = await portOf(x.origin_port, oc, air, x.origin_port_code), pod = await portOf(x.destination_port, dc, air, x.destination_port_code);
+  // point 7 (1 Dec): a port named by the customer first; else the AI's nearest port to the collection / delivery address, checked
+  // against our ports list and shown as a suggestion — never the address put into POL / POD
+  const portSuggest: string[] = [];
+  const suggested = async (sg: any, cc: string | null, side: string) => {
+    const p = sg?.name || sg?.code ? await portOf(sg.name, cc, air, sg.code) : null;
+    if (p) portSuggest.push(`${side} suggested by AI: ${p.name}${sg.reason ? ` (${String(sg.reason).slice(0, 120)})` : ''} — check it before asking for rates.`);
+    return p;
+  };
+  const pol = await portOf(x.origin_port, oc, air, x.origin_port_code) ?? (x.origin_port ? null : await suggested(x.suggested_pol, oc, 'POL'));
+  const pod = await portOf(x.destination_port, dc, air, x.destination_port_code) ?? (x.destination_port ? null : await suggested(x.suggested_pod, dc, 'POD'));
+  // a port name we do not know is kept as written, unless it is really an address
+  const notAddress = (v: unknown, addr: unknown) => { const t = String(v ?? '').trim();
+    return t && t.length <= 40 && !/\d{2,}|,.*,/.test(t) && t.toLowerCase() !== String(addr ?? '').trim().toLowerCase() ? t : null; };
   oc = oc ?? pol?.country_code ?? null; dc = dc ?? pod?.country_code ?? null;
   const direction = oc === HOME_COUNTRY ? 'export' : dc === HOME_COUNTRY ? 'import' : oc && dc ? 'cross_trade' : null;
   const inc = String(x.incoterm ?? '').toUpperCase().match(/\b[A-Z]{3}\b/)?.[0];
+  // point 6: no Incoterm stated → the likely one is only suggested, and the customer is asked to confirm
+  const likely = String(x.incoterm_likely?.term ?? '').toUpperCase().match(/\b[A-Z]{3}\b/)?.[0];
   // checklist answers the email gives (cargo ready date, DG)
   const checks = await q(`select id, label from enquiry_checks where is_active`).catch(() => []);
   const details: Record<string, string> = {};
@@ -286,10 +306,13 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
     direction, mode: mode ?? 'sea_fcl', incoterm,
     ...(svc.needs_clearance !== null ? { needs_clearance: svc.needs_clearance } : {}), ...(svc.needs_transport !== null ? { needs_transport: svc.needs_transport } : {}),
     cargo_ready_confirmed: readyConfirmed, remarks,
-    ai_notes: { services: svc.reasons, flags: [...svc.flags, ...flags], remarks: impacts },
+    ai_notes: { services: svc.reasons, flags: [...svc.flags, ...flags, ...portSuggest,
+      ...(!incoterm && likely && INCOTERMS.includes(likely) ? [`Incoterm not stated — it looks like ${likely}${x.incoterm_likely?.reason ? ` (${String(x.incoterm_likely.reason).slice(0, 160)})` : ''}. Confirm it with the customer before quoting.`]
+        : !incoterm ? ['Incoterm not stated and not clear from the email — ask the customer.'] : [])], remarks: impacts,
+      incoterm_likely: !incoterm && likely && INCOTERMS.includes(likely) ? likely : null },
     origin_country: oc, destination_country: dc,
-    port_of_loading: pol?.name ?? (String(x.origin_port ?? '').trim() || null), pol_code: pol?.code ?? null,
-    port_of_discharge: pod?.name ?? (String(x.destination_port ?? '').trim() || null), pod_code: pod?.code ?? null,
+    port_of_loading: pol?.name ?? notAddress(x.origin_port, x.pickup_address), pol_code: pol?.code ?? null,
+    port_of_discharge: pod?.name ?? notAddress(x.destination_port, x.delivery_address), pod_code: pod?.code ?? null,
     pickup_address: String(x.pickup_address ?? '').trim() || null, delivery_address: String(x.delivery_address ?? '').trim() || null,
     cargo_description: cargo, gross_weight_kg: Number(x.gross_weight_kg) > 0 ? Number(x.gross_weight_kg) : lines.length ? cargoTotals(lines).weight : null,
     cargo_lines: lines.length ? lines : undefined, hs_codes: hsCodes,
