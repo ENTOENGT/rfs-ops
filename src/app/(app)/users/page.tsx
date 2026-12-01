@@ -1,4 +1,5 @@
 'use client';
+import { sideFits } from '@/lib/permissions';
 import SendAppLink from '@/components/SendAppLink';
 import InviteUser from '@/components/InviteUser';
 import { useEffect, useMemo, useState } from 'react';
@@ -6,7 +7,7 @@ import { api, fmtDateTime } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import { StatusDot } from '@/components/Presence';
 
-const SIDE: Record<string, string> = { admin: 'Administration', operations: 'Operations', transport: 'Transport', messenger: 'Messengers', finance: 'Finance', pro: 'PRO', warehouse: 'Warehouse' };
+const SIDE: Record<string, string> = { admin: 'Administration', operations: 'Operations', commercial: 'Commercials', documentation: 'Documentation', transport: 'Transport', messenger: 'Messengers', finance: 'Finance', pro: 'PRO', warehouse: 'Warehouse' };
 
 function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDone: (msg: string, sendApp?: any, invite?: any) => void; onClose: () => void }) {
   const all = data.scope === 'all';
@@ -17,13 +18,15 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
   const dept = data.departments.find((d: any) => d.id === f.department_id);
   // Only roles that fit the chosen department (same side, and either shared or this department's own)
   const roles = data.roles.filter((r: any) => dept && (r.code === 'super_admin' ? dept.side === 'admin'
-    : (!r.side || r.side === dept.side) && (!r.department_id || r.department_id === dept.id))
+    : sideFits(r.side, dept.side) && (!r.department_id || r.department_id === dept.id))
     // drivers are added on the Drivers page (so jobs can be assigned to them), then sent the app from there
     && (r.code !== 'driver' || user?.role_code === 'driver'));
   const appRole = !!data.roles.find((r: any) => r.id === f.role_id)?.app_only;
   // Part E: Commercials roles carry a division; a Salesman has a dedicated Coordinator
   const roleCode = data.roles.find((r: any) => r.id === f.role_id)?.code;
   const commercial = ['sales', 'coordinator', 'agent_coordinator', 'commercials_manager'].includes(roleCode);
+  // 1 Dec: Documentation members take one of its own divisions (Import / Export / Land Handler, PRO)
+  const docsDept = dept?.side === 'documentation';
   const coordChanged = !!user && roleCode === 'sales' && (user.coordinator_id ?? '') !== (f.coordinator_id ?? '') && !!user.coordinator_id;
   // migration 025: who they report to and their title. A reason is asked when an existing reporting line changes.
   const mgrChanged = !!user && !!user.manager_id && (user.manager_id ?? '') !== (f.manager_id ?? '');
@@ -34,7 +37,7 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
     ...(v === '' ? [] : [{ code, granted: v === 'grant' }])] });
   // One simple choice for the setting managers change most: the selling price.
   const SELL = ['finance.selling.view', 'finance.profit.view', 'documents.view_commercial'], SELL_EDIT = 'finance.selling.edit';
-  const showSell = dept?.side === 'operations' && data.permissions.some((p: any) => p.code === SELL_EDIT);
+  const showSell = ['operations', 'documentation', 'commercial'].includes(dept?.side) && data.permissions.some((p: any) => p.code === SELL_EDIT);
   const sell = ov(SELL[0])?.granted === false ? 'no' : ov(SELL[0])?.granted ? (ov(SELL_EDIT)?.granted ? 'edit' : 'view') : '';
   const setSell = (v: string) => {
     const codes = [...SELL, SELL_EDIT];
@@ -80,7 +83,10 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
           <label className="f span2"><span>Role <em>*</em></span><select value={f.role_id} onChange={set('role_id')} disabled={all && !f.department_id}>
             <option value="">{all && !f.department_id ? 'Choose the department first' : 'Choose role'}</option>
             {roles.map((r: any) => <option key={r.id} value={r.id}>{r.name}{r.is_manager ? ' (department admin)' : ''}</option>)}</select></label>
-          {commercial && <label className="f"><span>Division (optional — empty means every division)</span>
+          {docsDept && <label className="f"><span>Documentation division</span>
+            <select value={f.division ?? ''} onChange={set('division')}><option value="">Not set (any)</option>
+              {data.docs_divisions.map(([k, n]: [string, string]) => <option key={k} value={k}>{n}</option>)}</select></label>}
+          {commercial && !docsDept && <label className="f"><span>Division (optional — empty means every division)</span>
             <select value={f.division ?? ''} onChange={set('division')}><option value="">All divisions</option>
               {data.divisions.map(([k, n]: [string, string]) => <option key={k} value={k}>{n}</option>)}</select></label>}
           {roleCode === 'sales' && <label className="f"><span>Dedicated Coordinator</span>
@@ -344,7 +350,7 @@ export default function Users() {
             <td>{u.department_name ?? <span className="flag">No department</span>}{u.department_name && u.department_active === false && <div className="flag">Department retired — move this user</div>}</td>
             <td>{u.role_name}{u.is_manager && <span className="badge outline" style={{ marginLeft: 6 }}>Manager</span>}{u.role_retired && <div className="flag">Role retired — give this user a new role</div>}</td>
             <td className="small">{u.manager_name ?? <span className="muted">—</span>}{u.reports_count > 0 && <div className="muted">{u.reports_count} report{u.reports_count === 1 ? 's' : ''} to them</div>}</td>
-            <td className="small">{data.divisions.find(([k]: [string]) => k === u.division)?.[1] ?? ''}{u.coordinator_name && <div>Coordinator: {u.coordinator_name}</div>}
+            <td className="small">{[...data.divisions, ...(data.docs_divisions ?? [])].find(([k]: [string]) => k === u.division)?.[1] ?? ''}{u.coordinator_name && <div>Coordinator: {u.coordinator_name}</div>}
               {u.salesmen_count > 0 && <div className="muted">{u.salesmen_count} Salesm{u.salesmen_count === 1 ? 'an' : 'en'}</div>}</td>
             <td>{u.overrides.length ? <span className="flag">{u.overrides.length}</span> : '—'}</td>
             <td>{fmtDateTime(u.last_login_at)}</td>

@@ -39,7 +39,7 @@ export function JobFileFields({ f, setF, fe = {}, isNew }: { f: any; setF: (v: a
   const enq = f.status === 'enquiry';
   const terms = incotermNeeds(f.incoterm, f.direction, !!f.needs_transport, f.mode);
   const portless = noPorts(f.mode);
-  const own = lk.my_department?.side === 'operations';
+  const own = ['operations', 'documentation', 'commercial'].includes(lk.my_department?.side);
   // migration 026: the agent at each end of a cross-trade shipment — a vendor, or ourselves
   const agentPick = (end: 'origin' | 'destination') => (
     <select value={f[`${end}_is_us`] ? 'us' : f[`${end}_agent_id`] ?? ''}
@@ -63,7 +63,7 @@ export function JobFileFields({ f, setF, fe = {}, isNew }: { f: any; setF: (v: a
     <div className="panel"><h2>Shipment</h2>
       {isNew && !own && !enquiry && <label className="f" style={{ maxWidth: 320, marginBottom: 12 }}><span>Department</span>
         <select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">None</option>
-          {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+          {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d?.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
       <div className="grid g3">
         {isNew && !enquiry && <label className={`f${fe.job_no ? ' bad' : ''}`}><span>Job No. (from the ERP) <em>*</em></span>
           <input value={f.job_no ?? ''} onChange={set('job_no')} autoFocus maxLength={40} /><Err m={fe.job_no} /></label>}

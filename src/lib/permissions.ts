@@ -39,7 +39,11 @@ export function canDo(has: (p: Perm) => boolean, manage: Perm, action: 'view' | 
   return one(action) || (action === 'view' && ['create', 'edit', 'delete'].some(one));   // whoever may change it may see it
 }
 
-export type Side = 'admin' | 'operations' | 'transport' | 'messenger' | 'finance' | 'pro' | 'warehouse';
+export type Side = 'admin' | 'operations' | 'commercial' | 'documentation' | 'transport' | 'messenger' | 'finance' | 'pro' | 'warehouse';
+/** 1 Dec: Commercials and Documentation are departments of their own. A shared Operations role may still be given there, and a
+ *  Commercials role stays valid for anyone already in an Operations team — nobody's account stops working. */
+export const sideFits = (roleSide: string | null | undefined, deptSide: string | null | undefined) => !roleSide || roleSide === deptSide
+  || (roleSide === 'operations' && (deptSide === 'documentation' || deptSide === 'commercial')) || (roleSide === 'commercial' && deptSide === 'operations');
 /** Sides that can never see selling price, revenue, profit or quotations (database rule user_has_perm). */
 export const NO_SELLING_SIDES = ['transport', 'messenger', 'pro', 'warehouse'];
 

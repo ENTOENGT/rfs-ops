@@ -464,7 +464,7 @@ export async function createQuotation(actor: Actor, b: any) {
     if (!(await one('select 1 from customers where id = $1 and deleted_at is null', [vals.customer_id], c))) throw bad('Customer not found');
     const cm = await import('./commercial');
     await cm.assertCustomerAllowed(actor, vals.customer_id as string, c);
-    let dept = actor.department_side === 'operations' ? actor.department_id : null;
+    let dept = ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null;
     vals.salesman_id = actor.role_code === 'sales' ? actor.id : null;
     // A quotation belongs to the Job No. of the enquiry (migration 017)
     if (b.job_file_id || b.job_no) {

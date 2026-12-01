@@ -23,6 +23,8 @@ export async function resetDb() {
   // so they are switched back on in the test database. tests/commercials.test.ts checks the retirement itself.
   if (!process.env.KEEP_RETIRED_DEPARTMENTS)
     await pool().query("update departments set is_active = true where code in ('sea_import','sea_export','air_import','air_export')");
+  // Migration 053 switches off "Operations (general)" when nobody is in it (a new database). Older tests still use it as an example team.
+  await pool().query("update departments set is_active = true where code = 'operations'");
 }
 
 import { q as dbq, one as dbone } from '../src/server/db';

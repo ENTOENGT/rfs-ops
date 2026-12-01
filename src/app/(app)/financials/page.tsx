@@ -76,7 +76,7 @@ export default function Financials() {
       {showFilters && <div className="panel" style={{ marginBottom: 12 }}>
         <div className="grid g4">
           {can('jobs.view_all') && <label className="f"><span>Department</span><select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">All</option>
-            {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+            {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
           <label className="f"><span>Customer</span><select value={f.customer_id ?? ''} onChange={set('customer_id')}><option value="">All</option>
             {lk.customers.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <label className="f"><span>Driver</span><select value={f.driver_id ?? ''} onChange={set('driver_id')}><option value="">All</option>

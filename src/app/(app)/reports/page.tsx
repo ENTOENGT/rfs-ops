@@ -160,9 +160,9 @@ function Reports() {
             <label className="f"><span>Request / Run No.</span><input value={f.request_no ?? ''} onChange={set('request_no')} placeholder="TR-… or MR-…" /></label>
             <label className="f"><span>Requester</span><select value={f.requested_by ?? ''} onChange={set('requested_by')}><option value="">All</option>
               {lk.users.map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
-            {lk.departments.filter((d: any) => d.side === 'operations').length > 1 && (can('jobs.view_all') || can('runs.view_all')) &&
+            {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d.side)).length > 1 && (can('jobs.view_all') || can('runs.view_all')) &&
               <label className="f"><span>Department</span><select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">All</option>
-                {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+                {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
             <label className="f"><span>Assigned by (Transport)</span><select value={f.assigned_by ?? ''} onChange={set('assigned_by')}><option value="">All</option>
               {lk.users.filter((u: any) => ['transport', 'messengers'].includes(u.department)).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
             <label className="f"><span>Vehicle</span><select value={f.vehicle_id ?? ''} onChange={set('vehicle_id')}><option value="">All</option>
@@ -200,7 +200,7 @@ function Reports() {
           </>}
           {def?.kind === 'jobs' && <>
             {can('jobs.view_all') && <label className="f"><span>Department</span><select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">All</option>
-              {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+              {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
             <label className="f"><span>Customer</span><select value={f.customer_id ?? ''} onChange={set('customer_id')}><option value="">All</option>
               {lk.customers.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <label className="f"><span>Driver</span><select value={f.driver_id ?? ''} onChange={set('driver_id')}><option value="">All</option>

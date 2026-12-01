@@ -297,11 +297,11 @@ export async function createJobFile(actor: Actor, b: any, c?: PoolClient, from?:
     const from0 = place(vals.origin, vals.port_of_loading), to0 = place(vals.destination, vals.port_of_discharge);
     vals.email_topic = from0 && to0 ? `${from0} to ${to0}` : from0 || to0 || null;
     if (!enquiry) Object.assign(vals, { handed_over_at: new Date(), handed_over_by: actor.id });
-    let deptId: string | null = actor.department_side === 'operations' ? actor.department_id : null;
+    let deptId: string | null = ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null;
     // migration 026: a direct Clearance & Delivery job belongs to Documentation from the start
     if (!enquiry && vals.job_type === 'clearance_delivery') deptId = (await one(`select id from departments where code = 'documentations'`, [], db))?.id ?? deptId;
     if (!deptId && b.department_id) {
-      const d = isUuid(b.department_id) ? await one(`select id from departments where id = $1 and side = 'operations' and is_active`, [b.department_id], db) : null;
+      const d = isUuid(b.department_id) ? await one(`select id from departments where id = $1 and side in ('operations', 'documentation', 'commercial') and is_active`, [b.department_id], db) : null;
       if (!d) throw bad('Choose an operations department');
       deptId = d.id;
     }

@@ -148,9 +148,9 @@ export default function RequestForm({ job, prefill }: { job?: any; prefill?: any
             {(() => {
               // Operations staff: the request belongs to their own department.
               // Super Admin (or anyone outside Operations): choose the department.
-              const own = lk.my_department?.side === 'operations' ? lk.my_department : null;
+              const own = ['operations', 'documentation', 'commercial'].includes(lk.my_department?.side) ? lk.my_department : null;
               const canChoose = !own && (!job || me.role_code === 'super_admin');
-              const opsDepts = lk.departments.filter((d: any) => d.side === 'operations');
+              const opsDepts = lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d?.side));
               if (canChoose) return (
                 <label className="f" style={{ marginBottom: 12, maxWidth: 320 }}><span>Department <em>*</em></span>
                   <select value={f.department_id ?? ''} onChange={set('department_id')}>

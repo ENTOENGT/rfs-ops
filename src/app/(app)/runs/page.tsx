@@ -66,7 +66,7 @@ export default function Runs() {
         <label className="f"><span>Date from</span><input type="date" value={f.date_from ?? ''} onChange={set('date_from')} /></label>
         <label className="f"><span>Date to</span><input type="date" value={f.date_to ?? ''} onChange={set('date_to')} /></label>
         {can('runs.view_all') && <label className="f"><span>Department</span><select value={f.department_id ?? ''} onChange={set('department_id')}>
-          <option value="">All</option>{lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+          <option value="">All</option>{lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
         {messengers.length > 0 && <label className="f"><span>Messenger</span><select value={f.messenger_id ?? ''} onChange={set('messenger_id')}>
           <option value="">All</option>{messengers.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}</select></label>}
       </div></div>

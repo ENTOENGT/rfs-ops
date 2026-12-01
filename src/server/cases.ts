@@ -118,7 +118,7 @@ export async function createCase(actor: Actor, b: any) {
     const k = await one(`insert into cs_cases (case_no, customer_id, job_file_id, department_id, contact_name, contact_detail, channel, kind, priority, subject, description,
         owner_id, due_at, created_by)
       values ('CS-' || nextval('cs_case_no_seq'), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + ($12 || ' hours')::interval, $13) returning id, case_no`,
-      [b.customer_id, fileId, actor.department_side === 'operations' ? actor.department_id : null, txt(b.contact_name, 120), txt(b.contact_detail, 120),
+      [b.customer_id, fileId, ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null, txt(b.contact_name, 120), txt(b.contact_detail, 120),
        b.channel ?? 'phone', b.kind ?? 'enquiry', priority, subject, txt(b.description, 4000), owner, String(hours), actor.id], c);
     await evt(c, actor, k.id, 'Case opened', `${priority} priority — resolve within ${hours} hours`);
     if (owner) await notify(c, [owner], `Case ${k.case_no} assigned to you`, k.id, actor.id);

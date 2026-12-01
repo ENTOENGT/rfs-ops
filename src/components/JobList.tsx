@@ -52,7 +52,7 @@ export default function JobList({ mode }: { mode: 'requests' | 'jobs' }) {
           {manyDepts && <label className="f"><span>Department</span>
             <select value={f.department_id ?? ''} onChange={set('department_id')}>
               <option value="">All departments</option>
-              {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d?.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select></label>}
           <label className="f"><span>Customer</span>
             <select value={f.customer_id ?? ''} onChange={set('customer_id')}>

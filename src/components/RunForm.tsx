@@ -25,7 +25,7 @@ export default function RunForm({ run }: { run?: any }) {
   const [busy, setBusy] = useState(false);
   const [showTo, setShowTo] = useState(!!initial.to_name);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  const own = lk.my_department?.side === 'operations' ? lk.my_department : null;
+  const own = ['operations', 'documentation', 'commercial'].includes(lk.my_department?.side) ? lk.my_department : null;
   const needsTo = !['collect', 'submit'].includes(f.task_type);
   const save = async () => {
     setBusy(true); setErr('');
@@ -63,7 +63,7 @@ export default function RunForm({ run }: { run?: any }) {
             {own ? <p className="muted small" style={{ marginTop: -6 }}>Department: <b>{run?.department_name ?? own.name}</b></p>
               : !run && <label className="f" style={{ marginBottom: 12, maxWidth: 320 }}><span>Department <em>*</em></span>
                 <select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">Choose department</option>
-                  {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+                  {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d?.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
             <div className="grid g3">
               <label className="f span2"><span>Task <em>*</em></span><select value={f.task_type} onChange={set('task_type')}>
                 {TASKS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>

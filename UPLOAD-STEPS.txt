@@ -1,21 +1,18 @@
-RFS CRM — 1 Dec, commit 4 part 4 (departments and money). Upload AFTER part 3.
+RFS CRM — 1 Dec, commit 4 part 5 (departments). Upload AFTER part 4.
 
-1. Supabase → SQL Editor → paste db/migrations/052_departments_costs.sql → Run. (Safe to run twice.)
+1. Supabase → SQL Editor → paste db/migrations/053_departments_own.sql → Run. (Safe to run twice.)
 2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, src, tests).
-   Commit message: "Commit 4 part 4 – departments and costs". One commit.
+   Commit message: "Commit 4 part 5 – departments". One commit.
 3. Wait for Netlify to finish.
-4. Settings → Users: give Documentation members their division (Documentation – Import / Export / Land Handler, PRO).
+4. Settings → Users → open each Documentation member → "Documentation division": Import Handler, Export Handler, Land Handler or PRO.
 
 What changed:
-- Point 19: new Land-Import and Land-Export teams; road shipments go to them at handover. Sea / Air Import / Export stay as they are
-  (handover already picks the team by direction and mode and tells its handler).
-- Point 20: "DO received" picks the Documentation division by itself (road → Land Handler, export → Export Handler, import → Import
-  Handler) and its least-busy member when the job has no default handler. "Cleared — back to Operations" now needs the BOE /
-  declaration number and the customs declaration uploaded on the job.
-- Point 21: the transporter's email carries the agreed transport COST from the quotation (never our selling or margin); the internal
-  truck job shows it too.
-- Points 22 / 23: after handover, the job page has a "Cost and selling sheet": agreed costs (from the accepted quotation, never
-  changed), extra costs (department, reason, proof, approval; "Bill it to the customer" needs the customer's OK), vendor invoice
-  differences once accepted, selling (original, revised, extra), VAT, gross profit and margin — all in AED at the kept rates.
-  "Submit to Accounts" lists anything missing first. Accounts (Finance role) approve (costs locked), reject, return, or reopen
-  for a revision; every step is in the history.
+- Commercials is its own department (no longer under Operations). Salesman, Coordinator, Agent Coordinator and Commercials Manager
+  are Commercials roles.
+- Documentation is its own department (renamed from "Documentations"). Under it, its divisions: Import Handler, Export Handler,
+  Land Handler, PRO — shown only for Documentation members. Commercials users keep Imports / Exports / Cross Trade.
+- Everyone keeps working as before: their rights, jobs and lists are unchanged.
+- "Operations (general)" was only the catch-all team for shipments no other team covers (Courier, Other, domestic).
+  If nobody is in it, it is switched off and those shipments go to Sea-Import / Sea-Export, Air-Import / Air-Export (courier)
+  and Land-Import (domestic). If someone is still in it, nothing changes: move them to their team, then switch it off under
+  Settings → Departments.

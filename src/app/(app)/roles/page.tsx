@@ -7,7 +7,7 @@ const ACTIONS: [string, string][] = [['view', 'View'], ['create', 'Create'], ['e
 /** "jobfiles.view_department" → "department", "finance.selling.view" → "selling", "quotes.view" → "" (the column says it all). */
 const short = (code: string, action: string) => code.split('.').slice(1).join(' ').replace(new RegExp(`^${action}_?|[ _]?${action}$`), '')
   .replace(/^(view|manage|create|edit|approve)_/, '').replace(/[._]/g, ' ').trim();
-const SIDES: [string, string][] = [['operations', 'Operations'], ['transport', 'Transport'], ['messenger', 'Messengers'], ['pro', 'PRO'], ['warehouse', 'Warehouse'], ['finance', 'Finance'], ['admin', 'Administration']];
+const SIDES: [string, string][] = [['operations', 'Operations'], ['commercial', 'Commercials'], ['documentation', 'Documentation'], ['transport', 'Transport'], ['messenger', 'Messengers'], ['pro', 'PRO'], ['warehouse', 'Warehouse'], ['finance', 'Finance'], ['admin', 'Administration']];
 
 export default function Roles() {
   const { can } = useMe();

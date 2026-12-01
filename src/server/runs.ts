@@ -170,10 +170,10 @@ export async function createRun(actor: Actor, b: any) {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
   if (r.required_date < today && !actor.has('jobs.backdate')) throw bad('The date cannot be in the past');
   return tx(async (c) => {
-    let dept: string | null = actor.department_side === 'operations' ? actor.department_id : null;
+    let dept: string | null = ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null;
     if (!dept) {
       const d = b.department_id && UUID.test(b.department_id)
-        ? await one(`select id from departments where id = $1 and side = 'operations' and is_active`, [b.department_id], c) : null;
+        ? await one(`select id from departments where id = $1 and side in ('operations', 'documentation', 'commercial') and is_active`, [b.department_id], c) : null;
       if (!d) throw bad('Choose which department this run is for');
       dept = d.id;
     }

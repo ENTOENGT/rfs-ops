@@ -30,7 +30,7 @@ export default function NewPro() {
   }, []);
   if (!can('pro.create')) return <div className="page"><div className="msg err">You can't create PRO requests.</div></div>;
   const set = (k: string) => (e: any) => { setF({ ...f, [k]: e.target.value }); if (fe[k]) setFe({ ...fe, [k]: '' }); };
-  const own = lk.my_department?.side === 'operations';
+  const own = ['operations', 'documentation', 'commercial'].includes(lk.my_department?.side);
   const toggleType = (code: string) => setF({ ...f, activity_types: f.activity_types.includes(code) ? f.activity_types.filter((x: string) => x !== code) : [...f.activity_types, code] });
   const submit = async (draft: boolean, confirm: Record<string, boolean> = {}) => {
     setErr(''); setWarn(null); setBusy('Saving…');
@@ -63,7 +63,7 @@ export default function NewPro() {
           <div className="panel"><h2>Job and shipment</h2>
             {!own && <label className="f" style={{ maxWidth: 320, marginBottom: 12 }}><span>Requesting department</span>
               <select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">PRO / none</option>
-                {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+                {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d?.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
             <div className="grid g3">
               <label className={`f${fe.job_no ? ' bad' : ''}`}><span>Job No. <em>*</em></span><input value={f.job_no ?? ''} onChange={set('job_no')} autoFocus maxLength={40} /><Err m={fe.job_no} /></label>
               <label className={`f span2${fe.customer_id ? ' bad' : ''}`}><span>Customer <em>*</em></span><select value={f.customer_id ?? ''} onChange={set('customer_id')}>

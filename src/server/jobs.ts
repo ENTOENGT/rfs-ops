@@ -366,10 +366,10 @@ export async function createJob(actor: Actor, b: any) {
     const vatRate = await getSetting<number>('vat_rate', 5, c);
     // The job belongs to an operations department. Operations staff: their own department.
     // Anyone else allowed to create (e.g. Super Admin): must pick one.
-    let deptId: string | null = actor.department_side === 'operations' ? actor.department_id : null;
+    let deptId: string | null = ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null;
     if (!deptId) {
       const d = b.department_id && /^[0-9a-f-]{36}$/i.test(b.department_id)
-        ? await one(`select id from departments where id = $1 and side = 'operations' and is_active`, [b.department_id], c) : null;
+        ? await one(`select id from departments where id = $1 and side in ('operations', 'documentation', 'commercial') and is_active`, [b.department_id], c) : null;
       if (!d) throw bad('Choose which department this request is for');
       deptId = d.id;
     }

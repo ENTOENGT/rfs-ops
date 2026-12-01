@@ -399,9 +399,9 @@ export async function createPro(actor: Actor, b: any) {
 
   return tx(async (c) => {
     if (!(await one('select 1 from customers where id = $1 and deleted_at is null', [b.customer_id], c))) throw bad('Customer not found');
-    let deptId: string | null = actor.department_side === 'operations' ? actor.department_id : null;
+    let deptId: string | null = ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null;
     if (!deptId && b.department_id) {
-      const d = isUuid(b.department_id) ? await one(`select id from departments where id = $1 and side = 'operations' and is_active`, [b.department_id], c) : null;
+      const d = isUuid(b.department_id) ? await one(`select id from departments where id = $1 and side in ('operations', 'documentation', 'commercial') and is_active`, [b.department_id], c) : null;
       if (!d) throw bad('Choose an operations department');
       deptId = d.id;
     }

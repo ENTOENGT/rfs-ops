@@ -189,7 +189,7 @@ export async function createVendorRequest(actor: Actor, b: any, client?: PoolCli
       const r = await one(`insert into vendor_requests (request_no, vendor_id, job_file_id, department_id, service, description, needed_by, quoted_cost, currency, created_by,
           rate_valid_until, rate_group, rate_source, assigned_to, route_id, team_id)
         values ('VR-' || nextval('vendor_request_no_seq'), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id, request_no`,
-        [vid, fileId, actor.department_side === 'operations' ? actor.department_id : null, b.service, description, b.needed_by || null, cost,
+        [vid, fileId, ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null, b.service, description, b.needed_by || null, cost,
          currency, actor.id, b.rate_valid_until || null, group, b.service === 'rate' || b.service === 'booking' ? source : null, assigned, routeId, team?.id ?? null], c);
       await evt(c, actor, r.id, 'Request created', VR_SERVICES[b.service] + (group ? ' — sent to several vendors for comparison' : '')
         + (assigned ? ' — assigned to the Agent Coordinator' : '') + (teamName ? ` — to the ${teamName}` : ''));

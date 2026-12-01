@@ -315,7 +315,7 @@ export async function updateRequest(actor: Actor, jobId: string, b: any) {
     if (b.department_id !== undefined && b.department_id !== job.department_id) {
       if (!actor.isSuperAdmin) throw forbidden('Only the Super Admin can move a job to another department');
       const d = /^[0-9a-f-]{36}$/i.test(String(b.department_id))
-        ? await one(`select id, name from departments where id = $1 and side = 'operations'`, [b.department_id], c) : null;
+        ? await one(`select id, name from departments where id = $1 and side in ('operations', 'documentation', 'commercial')`, [b.department_id], c) : null;
       if (!d) throw bad('Choose an operations department');
       const old = await one('select name from departments where id = $1', [job.department_id], c);
       await c.query('update transport_requests set department_id = $2, updated_at = now() where id = $1', [jobId, d.id]);

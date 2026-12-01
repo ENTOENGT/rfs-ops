@@ -47,7 +47,7 @@ function JobFiles() {
         <label className="f"><span>Status</span><select value={f.status ?? ''} onChange={set('status')}><option value="">All</option>
           {JF_STATUSES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></label>
         {can('jobfiles.view_all') && <label className="f"><span>Department</span><select value={f.department_id ?? ''} onChange={set('department_id')}><option value="">All</option>
-          {lk.departments.filter((d: any) => d.side === 'operations').map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+          {lk.departments.filter((d: any) => ['operations', 'documentation', 'commercial'].includes(d?.side)).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
         <label className="f"><span>Created from</span><input type="date" value={f.from ?? ''} onChange={set('from')} /></label>
         <label className="f"><span>Created to</span><input type="date" value={f.to ?? ''} onChange={set('to')} /></label>
       </div>

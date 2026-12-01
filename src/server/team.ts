@@ -14,13 +14,13 @@
 import { randomBytes } from 'crypto';
 import { Actor, hashPassword, phoneKey, validatePassword } from './auth';
 import { ApiError, audit, bad, forbidden, notFound, one, pool, q, tx } from './db';
-import { NO_SELLING_SIDES } from '../lib/permissions';
+import { NO_SELLING_SIDES , sideFits } from '../lib/permissions';
 import type { Side } from '../lib/permissions';
 
 const UUID = /^[0-9a-f-]{36}$/i;
-const SIDES: Side[] = ['admin', 'operations', 'transport', 'messenger', 'finance', 'pro', 'warehouse'];
+const SIDES: Side[] = ['admin', 'operations', 'commercial', 'documentation', 'transport', 'messenger', 'finance', 'pro', 'warehouse'];
 export const SIDE_LABEL: Record<Side, string> = {
-  admin: 'Administration', operations: 'Operations', transport: 'Transport', messenger: 'Messengers', finance: 'Finance', pro: 'PRO', warehouse: 'Warehouse',
+  admin: 'Administration', operations: 'Operations', commercial: 'Commercials', documentation: 'Documentation', transport: 'Transport', messenger: 'Messengers', finance: 'Finance', pro: 'PRO', warehouse: 'Warehouse',
 };
 
 type Scope = { all: true } | { all: false; deptId: string; deptName: string; side: Side; team?: boolean; roleId?: string };
@@ -54,7 +54,7 @@ async function assignableRoles(scope: Scope) {
   // roles made for the manager's own department can always be given
   return q(`select r.id, r.code, r.name, r.side, r.department_id, r.is_manager, r.app_only from roles r
     where r.code <> 'super_admin' and not r.is_manager and r.retired_at is null
-      and (r.department_id = $1 or (r.department_id is null and r.side = $2
+      and (r.department_id = $1 or (r.department_id is null and (r.side = $2 or (r.side = 'operations' and $2 in ('documentation', 'commercial')))
         and (not exists (select 1 from role_assignable_roles a where a.role_id = $3)
              or exists (select 1 from role_assignable_roles a where a.role_id = $3 and a.assignable_role_id = r.id))))
     order by r.name`, [scope.deptId, scope.side, scope.roleId ?? null]);
@@ -72,7 +72,7 @@ async function checkRoleFits(roleId: unknown, deptId: unknown, scope: Scope, db 
   if (typeof deptId !== 'string' || !UUID.test(deptId)) throw bad('Choose a department');
   const dept = await one('select id, name, side, is_active from departments where id = $1', [deptId], db);
   if (!dept || !dept.is_active) throw bad('Choose a department');
-  if (role.side && role.side !== dept.side)
+  if (!sideFits(role.side, dept.side))
     throw bad(`${role.name} is a ${SIDE_LABEL[role.side as Side]} role, but ${dept.name} is on the ${SIDE_LABEL[dept.side as Side]} side.`);
   if (role.department_id && role.department_id !== dept.id) throw bad(`${role.name} belongs to another department.`);
   return { role, dept };
@@ -85,9 +85,9 @@ async function activeSuperAdmins(excluding: string) {
 }
 
 // ---------------------------------------------------------------- Commercials: division + Salesman → Coordinator
-export const DIVISIONS: [string, string][] = [['imports', 'Imports'], ['exports', 'Exports'], ['cross_trade', 'Cross Trade'],
-  // point 20 (1 Dec): Documentation divisions — a shipment goes to its division's handler when the DO is in
-  ['import_handler', 'Documentation – Import Handler'], ['export_handler', 'Documentation – Export Handler'], ['land_handler', 'Documentation – Land Handler'], ['pro', 'Documentation – PRO']];
+export const DIVISIONS: [string, string][] = [['imports', 'Imports'], ['exports', 'Exports'], ['cross_trade', 'Cross Trade']];
+/** 1 Dec (point 20): the Documentation department's own divisions — only for its members. */
+export const DOCS_DIVISIONS: [string, string][] = [['import_handler', 'Import Handler'], ['export_handler', 'Export Handler'], ['land_handler', 'Land Handler'], ['pro', 'PRO']];
 const NEEDS_DIVISION: string[] = [];   // Salesmen and Coordinators work for every division; the division is chosen on each enquiry
 
 /**
@@ -96,7 +96,10 @@ const NEEDS_DIVISION: string[] = [];   // Salesmen and Coordinators work for eve
  */
 async function setCommercialFields(c: any, actor: Actor, userId: string, cur: any, b: any, roleCode: string) {
   const div = b.division !== undefined ? (b.division || null) : (cur?.division ?? null);
-  if (div !== null && !DIVISIONS.some(([d]) => d === div)) throw bad('Choose the division from the list');
+  // Documentation members take a Documentation division; everyone else a Commercials one
+  const docs = (await one('select d.code from users u join departments d on d.id = u.department_id where u.id = $1', [userId], c))?.code === 'documentations';
+  const allowed = docs ? DOCS_DIVISIONS : DIVISIONS;
+  if (div !== null && !allowed.some(([d]) => d === div)) throw bad(docs ? 'Choose the Documentation division: Import Handler, Export Handler, Land Handler or PRO' : 'Choose the division: Imports, Exports or Cross Trade');
   if (!div && NEEDS_DIVISION.includes(roleCode)) throw bad('Choose the division (Imports, Exports or Cross Trade)');
   let coord = b.coordinator_id !== undefined ? (b.coordinator_id || null) : (cur?.coordinator_id ?? null);
   if (roleCode !== 'sales') coord = null;                       // only Salesmen have a dedicated Coordinator
@@ -107,7 +110,7 @@ async function setCommercialFields(c: any, actor: Actor, userId: string, cur: an
   }
   const reason = String(b.assignment_reason ?? '').trim().slice(0, 500) || null;
   const name = async (id: string | null) => id ? (await one('select full_name from users where id = $1', [id], c))?.full_name ?? null : null;
-  const label = (d: string | null) => DIVISIONS.find(([x]) => x === d)?.[1] ?? null;
+  const label = (d: string | null) => [...DIVISIONS, ...DOCS_DIVISIONS].find(([x]) => x === d)?.[1] ?? null;
   if (div !== (cur?.division ?? null)) {
     await c.query('update users set division = $2 where id = $1', [userId, div]);
     await c.query(`insert into user_assignments (user_id, field, old_value, new_value, old_label, new_label, reason, changed_by, changed_by_name)
@@ -263,7 +266,7 @@ export async function listUsers(actor: Actor) {
     departments: scope.all ? await q('select id, name, side from departments where is_active order by side, name')
       : [{ id: scope.deptId, name: scope.deptName, side: scope.side }],
     permissions: perms,
-    divisions: DIVISIONS,
+    divisions: DIVISIONS, docs_divisions: DOCS_DIVISIONS,
     designations: await q('select id, name, level from designations where is_active order by level, name'),
     // who a person can report to: anyone active the actor can reach (themselves included for a manager)
     managers: await q(`select u.id, u.full_name, d.name department_name, (select g.name from designations g where g.id = u.designation_id) designation_name
@@ -407,7 +410,7 @@ export async function listRoles(actor: Actor) {
   let where = '';
   if (!scope.all) {
     params.push(scope.deptId, scope.side);
-    where = `where r.code <> 'super_admin' and not r.is_manager and (r.department_id = $1 or (r.department_id is null and r.side = $2))`;
+    where = `where r.code <> 'super_admin' and not r.is_manager and (r.department_id = $1 or (r.department_id is null and (r.side = $2 or (r.side = 'operations' and $2 in ('documentation', 'commercial')))))`;
   }
   const roles = await q(`select r.id, r.code, r.name, r.description, r.is_system, r.is_manager, r.side, r.department_id, d.name department_name,
       (select count(*)::int from users u where u.role_id = r.id and u.deleted_at is null ${scope.all ? '' : 'and u.department_id = $1'}) user_count,

@@ -87,7 +87,7 @@ export async function listDefaultHandlers(actor: Actor) {
         u.is_active and u.department_id = h.department_id as valid, h.updated_at
       from default_handlers h join departments d on d.id = h.department_id join users u on u.id = h.user_id left join customers c on c.id = h.customer_id
       ${dept ? 'where h.department_id = $1' : ''} order by d.name, (h.customer_id is not null), c.name`, p),
-    departments: await q(`select id, code, name from departments where is_active is not false ${dept ? 'and id = $1' : ''} and side = 'operations' order by name`, p),
+    departments: await q(`select id, code, name from departments where is_active is not false ${dept ? 'and id = $1' : ''} and side in ('operations', 'documentation', 'commercial') order by name`, p),
     people: await q(`select u.id, u.full_name, u.department_id from users u where u.is_active and u.deleted_at is null and u.department_id is not null
       ${dept ? 'and u.department_id = $1' : ''} order by u.full_name`, p),
   };
