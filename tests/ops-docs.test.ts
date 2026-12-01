@@ -10,6 +10,10 @@ import { createJobFile, listJobFiles, getJobFile } from '../src/server/jobfiles'
 import { setStage, createOperationalJob } from '../src/server/commercial';
 import { saveDefaultHandler, setHandler, doReceived, docsCleared, listRoutes, saveRoute } from '../src/server/handlers';
 
+
+// point 20 (1 Dec): clearing needs the BOE no. and the declaration on the job
+const proof = (id: string) => one(`insert into jf_documents (job_file_id, doc_type, file_name, storage_path, mime_type, size_bytes, version)
+  values ($1, 'customs_declaration', 'BOE.pdf', 'x/' || gen_random_uuid(), 'application/pdf', 10, 1) returning id`, [id]);
 let admin: Actor, cm: Actor, sam: Actor, cora: Actor, seaMgr: Actor, fred: Actor, fiona: Actor, airMgr: Actor, docMgr: Actor, dina: Actor, cs: Actor, cust: string;
 let n = 0;
 const handedOver = async (direction: string, mode: string) => {
@@ -83,7 +87,12 @@ test('DO received → Documentation; cleared → back to Ops; each handoff once,
   assert.equal(await seen(dina, id), true);
   await assert.rejects(doReceived(fred, id, {}), (e: any) => e.code === 'STAGE');
   await assert.rejects(docsCleared(fred, id, {}), (e: any) => e.code === 'FORBIDDEN');
-  await docsCleared(dina, id, { note: 'BOE passed' });
+  await one('update job_files set needs_clearance = true where id = $1 returning id', [id]);
+  await assert.rejects(docsCleared(dina, id, { note: 'BOE passed' }), /BOE \/ declaration number/);
+  await assert.rejects(docsCleared(dina, id, { note: 'BOE passed', reference: '101-2026-1' }), /Upload the customs declaration/);
+  await proof(id);
+  await docsCleared(dina, id, { note: 'BOE passed', reference: '101-2026-1' });
+  assert.equal((await row(id)).docs_division, 'import_handler', 'an import: Import Handler');
   f = await row(id);
   assert.ok(f.docs_cleared_at);
   assert.ok(await one(`select 1 from notifications where user_id = $1 and job_file_id = $2 and title like '%cleared%'`, [fred.id, id]));

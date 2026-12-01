@@ -11,6 +11,10 @@ import { setStage, createOperationalJob } from '../src/server/commercial';
 import { saveDefaultHandler, docsCleared, doReceived } from '../src/server/handlers';
 import { runReport } from '../src/server/reports';
 
+
+// point 20 (1 Dec): clearing needs the BOE no. and the declaration on the job
+const proof = (id: string) => one(`insert into jf_documents (job_file_id, doc_type, file_name, storage_path, mime_type, size_bytes, version)
+  values ($1, 'customs_declaration', 'BOE.pdf', 'x/' || gen_random_uuid(), 'application/pdf', 10, 1) returning id`, [id]);
 let admin: Actor, cm: Actor, sam: Actor, cora: Actor, opsMgr: Actor, docMgr: Actor, dina: Actor, cust: string, agentA: string, agentB: string;
 const cargo = [{ package_type: 'Cartons', pieces: 2, length: 50, width: 40, height: 30, dim_unit: 'cm', weight_kg: 40 }];
 const row = (id: string) => one('select f.*, d.code dept from job_files f left join departments d on d.id = f.department_id where f.id = $1', [id]);
@@ -60,7 +64,8 @@ test('a direct Clearance & Delivery job goes to Documentation\'s default handler
   assert.equal(g.can.docs_cleared, true);
   assert.equal(g.can.do_received, false);
   await assert.rejects(doReceived(opsMgr, j.id, {}), (e: any) => e.code === 'STAGE');
-  await docsCleared(dina, j.id, { note: 'BOE passed, raise the truck' });
+  await proof(j.id);
+  await docsCleared(dina, j.id, { note: 'BOE passed, raise the truck', reference: 'BOE-1' });
   assert.ok((await row(j.id)).docs_cleared_at);
   await assert.rejects(updateJobFile(dina, j.id, { job_type: 'freight' }), /job type/);
 });
@@ -71,7 +76,8 @@ test('a Salesman who opens a Clearance & Delivery job keeps it with full control
   const g: any = await getJobFile(sam, j.id);
   assert.equal(g.can.docs_cleared, true);
   assert.equal(g.can.docs_pick, true, 'can pass it to Documentation');
-  await docsCleared(sam, j.id, {});
+  await proof(j.id);
+  await docsCleared(sam, j.id, { reference: 'BOE-2' });
 });
 
 test('a Clearance & Delivery enquiry goes to Documentation at handover', async () => {

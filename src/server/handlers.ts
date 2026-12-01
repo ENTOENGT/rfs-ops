@@ -130,6 +130,19 @@ export async function removeDefaultHandler(actor: Actor, id: string) {
 }
 
 
+// ================================================================ point 20: Documentation divisions
+export const DOCS_DIVISIONS: Record<string, string> = { import_handler: 'Import Handler', export_handler: 'Export Handler', land_handler: 'Land Handler', pro: 'PRO' };
+/** By road → Land; an export → Export; an import or cross trade → Import. PRO work is given by hand. */
+export const docsDivisionOf = (f: { mode?: string | null; direction?: string | null }) =>
+  f.mode === 'road' ? 'land_handler' : f.direction === 'export' ? 'export_handler' : 'import_handler';
+/** The member of that division with the fewest open clearance jobs. */
+async function divisionHandler(db: Db, division: string) {
+  const r = await one(`select u.id from users u join departments d on d.id = u.department_id
+     where d.code = 'documentations' and u.division = $1 and u.is_active and u.deleted_at is null
+     order by (select count(*) from job_files f where f.docs_handler_id = u.id and f.docs_cleared_at is null and f.deleted_at is null), u.full_name limit 1`, [division], db);
+  return (r?.id as string) ?? null;
+}
+
 // ================================================================ Step 7: Operations and Documentation
 const ACTIVE_STAGES = ['customer_confirmed', 'booking_requested', 'booking_confirmed', 'prealert_awaited', 'prealert_received', 'prealert_verified', 'handed_over'];
 
@@ -236,12 +249,14 @@ export async function doReceived(actor: Actor, fileId: string, b: any) {
     if (f.job_type === 'clearance_delivery') throw new ApiError(409, 'STAGE', 'A Clearance & Delivery job is with Documentation from the start');
     if (f.do_received_at) throw new ApiError(409, 'STAGE', 'The DO is already recorded as received');
     if (!(canPick(actor, 'ops', f) || actor.has('jobfiles.edit') && actor.department_id === f.department_id)) throw forbidden('Only the Operations team of this job can record the DO');
-    const who = await defaultHandler(c, 'documentations', f.customer_id);
-    await c.query(`update job_files set do_received_at = now(), docs_handler_id = coalesce(docs_handler_id, $2),
-      docs_assigned_at = case when coalesce(docs_handler_id, $2) is null then null else now() end, updated_at = now() where id = $1`, [fileId, who]);
+    // point 20 (1 Dec): the Documentation division by itself (Import / Export / Land Handler), then its handler
+    const division = docsDivisionOf(f);
+    const who = await defaultHandler(c, 'documentations', f.customer_id) ?? await divisionHandler(c, division);
+    await c.query(`update job_files set do_received_at = now(), docs_division = $3, docs_handler_id = coalesce(docs_handler_id, $2),
+      docs_assigned_at = case when coalesce(docs_handler_id, $2) is null then null else now() end, updated_at = now() where id = $1`, [fileId, who, division]);
     const { jfEvent } = await import('./commercial');
     const note = String(b.note ?? '').trim().slice(0, 500) || null;
-    await jfEvent(c, actor, fileId, { kind: 'status', title: 'DO received — sent to Documentation', field: 'Documentation', new_value: await nameOf(c, who), remarks: note });
+    await jfEvent(c, actor, fileId, { kind: 'status', title: `DO received — sent to Documentation (${DOCS_DIVISIONS[division]})`, field: 'Documentation', new_value: await nameOf(c, who), remarks: note });
     const ref = f.job_no ?? f.enquiry_ref ?? 'Shipment';
     if (who) await tell(c, actor, fileId, [who], `${ref}: DO received — you are the Documentation handler`);
     else await tell(c, actor, fileId, await teamManagers(c, 'documentations'), `${ref}: DO received — choose the Documentation handler`);
@@ -257,9 +272,16 @@ export async function docsCleared(actor: Actor, fileId: string, b: any) {
     if (!f.do_received_at && f.job_type !== 'clearance_delivery') throw new ApiError(409, 'STAGE', 'Documentation has not started on this job');
     if (f.docs_cleared_at) throw new ApiError(409, 'STAGE', 'Already cleared');
     if (!canPick(actor, 'docs', f)) throw forbidden('Only the Documentation handler or manager can mark the job cleared');
-    await c.query('update job_files set docs_cleared_at = now(), updated_at = now() where id = $1', [fileId]);
+    // point 20: not cleared without the proof — the clearance reference (BOE / declaration no.) and the declaration on the job
+    const ref = String(b.reference ?? '').trim().slice(0, 80);
+    if (f.needs_clearance !== false) {
+      if (!ref) throw bad('Enter the BOE / declaration number of the clearance');
+      if (!(await one(`select 1 from jf_documents where job_file_id = $1 and doc_type = 'customs_declaration' and deleted_at is null and replaced_at is null and status <> 'rejected'`, [fileId], c)))
+        throw bad('Upload the customs declaration / BOE to the job first');
+    }
+    await c.query('update job_files set docs_cleared_at = now(), clearance_ref = $2, updated_at = now() where id = $1', [fileId, ref || null]);
     const { jfEvent } = await import('./commercial');
-    await jfEvent(c, actor, fileId, { kind: 'status', title: 'Cleared — back to Operations for collection and delivery', remarks: String(b.note ?? '').trim().slice(0, 500) || null });
+    await jfEvent(c, actor, fileId, { kind: 'status', title: 'Cleared — back to Operations for collection and delivery', new_value: ref ? `BOE / declaration ${ref}` : null, remarks: String(b.note ?? '').trim().slice(0, 500) || null });
     await tell(c, actor, fileId, [f.ops_handler_id, f.cs_handler_id, f.job_type === 'clearance_delivery' ? f.salesman_id : null].filter(Boolean),
       `${f.job_no ?? f.enquiry_ref ?? 'Shipment'}: cleared — arrange collection and delivery`);
     return { ok: true };

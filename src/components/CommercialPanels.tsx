@@ -60,9 +60,12 @@ export function HandlersPanel({ d, reload }: { d: any; reload: () => void }) {
   const [err, setErr] = useState('');
   if (d.stage !== 'handed_over') return null;
   const step = async (what: 'do_received' | 'cleared', ask: string) => {
+    // point 20: clearing needs the BOE / declaration no. (and the declaration uploaded on the job)
+    const reference = what === 'cleared' && d.needs_clearance !== false ? prompt('BOE / declaration number of the clearance:') : '';
+    if (reference === null) return;
     const note = prompt(ask); if (note === null) return;
     setBusy(true); setErr('');
-    try { await api(`/api/job-files/${d.id}/handoff`, { body: { what, note } }); reload(); } catch (e: any) { setErr(e.message); }
+    try { await api(`/api/job-files/${d.id}/handoff`, { body: { what, note, reference } }); reload(); } catch (e: any) { setErr(e.message); }
     setBusy(false);
   };
   const clr = d.job_type === 'clearance_delivery';
@@ -84,8 +87,9 @@ export function HandlersPanel({ d, reload }: { d: any; reload: () => void }) {
         {cell('cs', 'Customer Service', d.cs_handler_name, !!d.can?.cs_pick, !clr || !!d.cs_handler_name)}
         {cell('ops', `Operations — ${d.department_name ?? ''}`, d.ops_handler_name, !!d.can?.ops_pick, !clr)}
         {cell('docs', clr ? 'Clearance handler' : 'Documentation', d.docs_handler_name, !!d.can?.docs_pick, clr || !!d.do_received_at)}
+        {d.docs_division && <div><span>Documentation division</span><b>{({ import_handler: 'Import Handler', export_handler: 'Export Handler', land_handler: 'Land Handler', pro: 'PRO' } as any)[d.docs_division]}</b></div>}
         {d.do_received_at && <div><span>DO received</span><b>{fmtDateTime(d.do_received_at)}</b></div>}
-        {d.docs_cleared_at && <div><span>Cleared</span><b>{fmtDateTime(d.docs_cleared_at)}</b></div>}
+        {d.docs_cleared_at && <div><span>Cleared</span><b>{fmtDateTime(d.docs_cleared_at)}{d.clearance_ref && ` · BOE ${d.clearance_ref}`}</b></div>}
       </div>
       {pick && <HandlerPicker d={d} kind={pick} onClose={() => setPick(null)} onDone={() => { setPick(null); reload(); }} />}
     </div>

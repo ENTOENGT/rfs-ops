@@ -27,7 +27,9 @@ export type Perm =
   | 'local_charges.view' | 'local_charges.create' | 'local_charges.edit'
   | 'vendors.view' | 'vendors.create' | 'vendors.edit' | 'vendors.delete'
   | 'customers.create' | 'customers.edit' | 'customers.delete'
-  | 'templates.view' | 'templates.edit' | 'quotes.edit' | 'quotes.cancel';
+  | 'templates.view' | 'templates.edit' | 'quotes.edit' | 'quotes.cancel'
+  // migration 052 (1 Dec): extra shipment costs and the cost sheet for Accounts
+  | 'costs.approve' | 'costs.accounts';
 
 /** Migration 047: may this person do one action in a module? "x.manage" gives every action; "x.create" etc. just that one. */
 export function canDo(has: (p: Perm) => boolean, manage: Perm, action: 'view' | 'create' | 'edit' | 'delete'): boolean {

@@ -65,6 +65,7 @@ export async function transportPrefill(actor: Actor, fileId: string) {
     : { name: (f.pickup_address ?? '').split('\n')[0].slice(0, 120) || 'Pickup', address: f.pickup_address ?? '', ...splitContact(f.pickup_contact) };
   const drop = imp ? { name: (f.delivery_address ?? '').split('\n')[0].slice(0, 120) || 'Delivery', address: f.delivery_address ?? '', ...splitContact(f.delivery_contact) }
     : { name: port(f.port_of_loading) || f.origin || 'Port / airport of loading', address: '', ...splitContact(null) };
+  const agreed = actor.fin.buyingView ? await agreedTransportCost(fileId) : null;   // point 21: cost side only
   const pallets = (f.cargo_lines ?? []).filter((l: any) => l.package_type === 'Pallets').reduce((s: number, l: any) => s + Number(l.pieces), 0);
   const conts = (f.containers ?? []).map((k: any) => `${k.container_no}${k.size_type ? ` ${k.size_type}` : ''}${k.seal_no ? ` seal ${k.seal_no}` : ''}`).join(', ');
   const sizes = (f.cargo_lines ?? []).map((l: any) => `${l.pieces} ${(l.package_type === 'Other' ? l.package_other : l.package_type).toLowerCase()} ${Number(l.length)}×${Number(l.width)}×${Number(l.height)} ${l.dim_unit}`).join('; ');
@@ -76,8 +77,23 @@ export async function transportPrefill(actor: Actor, fileId: string) {
     delivery_name: drop.name, delivery_address: drop.address, delivery_contact_person: drop.person, delivery_contact_number: drop.number,
     cargo_description: [f.cargo_description, sizes].filter(Boolean).join(' — ').slice(0, 1000),
     packages: f.packages ?? '', weight_kg: f.gross_weight_kg ?? '', volume_cbm: f.volume_cbm ?? '', pallets: pallets || '',
-    special_instructions: [conts && `Containers: ${conts}`, f.vessel_flight && `Vessel / flight: ${[f.vessel_flight, f.voyage].filter(Boolean).join(' ')}`,
+    special_instructions: [agreed && `Agreed transport cost (from the quotation): ${agreed.currency} ${agreed.amount.toLocaleString('en-US')}`, conts && `Containers: ${conts}`, f.vessel_flight && `Vessel / flight: ${[f.vessel_flight, f.voyage].filter(Boolean).join(' ')}`,
       f.eta && `ETA ${String(f.eta).slice(0, 10)}`].filter(Boolean).join(' · ').slice(0, 500),
     from_shipment: { id: f.id, ref: f.job_no && f.job_no !== f.enquiry_ref ? f.job_no : f.shipping_ref ?? f.enquiry_ref },
   };
+}
+
+/**
+ * Point 21 (1 Dec): the transport cost we agreed — from the COST side of the customer's accepted quotation (the option they chose):
+ * the lines about transport / delivery / pick-up. Never the selling price or the margin. null when the quotation has none.
+ */
+export async function agreedTransportCost(fileId: string) {
+  const x = await one(`select id, currency, selected_route_id from quotations where job_file_id = $1 and deleted_at is null
+     order by (status = 'accepted') desc, updated_at desc limit 1`, [fileId]);
+  if (!x) return null;
+  const ls = await q(`select description, quantity::float quantity, cost_rate::float cost_rate from quotation_lines
+     where quotation_id = $1 and not coalesce(optional, false) and ($2::uuid is null or route_id is null or route_id = $2)
+       and description ~* '(transport|truck|trucking|delivery|pick ?-?up|collection|haulage|cartage|trailer)'`, [x.id, x.selected_route_id]);
+  const amount = Math.round(ls.reduce((t: number, l: any) => t + l.quantity * l.cost_rate, 0) * 100) / 100;
+  return amount > 0 ? { amount, currency: x.currency as string, lines: ls.map((l: any) => String(l.description)) } : null;
 }

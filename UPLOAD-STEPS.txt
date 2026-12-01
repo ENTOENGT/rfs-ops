@@ -1,21 +1,21 @@
-RFS CRM — 1 Dec, commit 4 part 3 (after booking). Upload AFTER part 2.
+RFS CRM — 1 Dec, commit 4 part 4 (departments and money). Upload AFTER part 3.
 
-1. Supabase → SQL Editor → paste db/migrations/051_after_booking.sql → Run. (Safe to run twice.)
+1. Supabase → SQL Editor → paste db/migrations/052_departments_costs.sql → Run. (Safe to run twice.)
 2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, src, tests).
-   Commit message: "Commit 4 part 3 – after booking". One commit.
+   Commit message: "Commit 4 part 4 – departments and costs". One commit.
 3. Wait for Netlify to finish.
+4. Settings → Users: give Documentation members their division (Documentation – Import / Export / Land Handler, PRO).
 
 What changed:
-- Point 2: booking confirmed → loading / BL draft → BL release → "Confirm the vessel sailed". The pre-alert follow-up starts only
-  after sailing (from the agent's email or the Sailed date you enter). The "Pre-alert pending" list shows only sailed shipments.
-- Point 15: the "Final BL confirmation" email asks Original BL / Telex release / Sea waybill. The AI reads the answer (or you pick it
-  on the BL tab), then "Send to the agent". Not answered in 2 days → everyone is reminded. Never assumed.
-- Point 16: the agent's / line's emails are watched for vessel, ETD/ETA, port, line, transshipment changes, loading delays and BL
-  amendments. Real changes are told to the coordinator at once; after "Save booking" a yellow box on the Booking tab shows old → new
-  with the reason, and "Tell the customer" writes the email. Routine emails send nothing.
-- Point 17: the agent's pre-alert email (after sailing) is read: MBL / HBL / invoice saved, the BL compared with the booking
-  (shipper, consignee, notify, containers, seals, ports, vessel, dates, packages, weight, volume). All matches → verified by itself.
-  Anything differs → listed on the Pre-alert box. The vendor invoice is compared with the agreed rate (agreed, invoiced, difference,
-  extra / changed / double charges, wrong currency): Accept / Reject / Query — never accepted by itself.
-- Point 18: files on emails filed on a shipment are saved by themselves (30 minutes after arrival), with their type (customer or
-  vendor side). The same file is never saved twice; a changed one becomes version 2 and the old one is kept.
+- Point 19: new Land-Import and Land-Export teams; road shipments go to them at handover. Sea / Air Import / Export stay as they are
+  (handover already picks the team by direction and mode and tells its handler).
+- Point 20: "DO received" picks the Documentation division by itself (road → Land Handler, export → Export Handler, import → Import
+  Handler) and its least-busy member when the job has no default handler. "Cleared — back to Operations" now needs the BOE /
+  declaration number and the customs declaration uploaded on the job.
+- Point 21: the transporter's email carries the agreed transport COST from the quotation (never our selling or margin); the internal
+  truck job shows it too.
+- Points 22 / 23: after handover, the job page has a "Cost and selling sheet": agreed costs (from the accepted quotation, never
+  changed), extra costs (department, reason, proof, approval; "Bill it to the customer" needs the customer's OK), vendor invoice
+  differences once accepted, selling (original, revised, extra), VAT, gross profit and margin — all in AED at the kept rates.
+  "Submit to Accounts" lists anything missing first. Accounts (Finance role) approve (costs locked), reject, return, or reopen
+  for a revision; every step is in the history.

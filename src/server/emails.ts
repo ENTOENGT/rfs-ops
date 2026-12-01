@@ -243,6 +243,10 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
     `Dear ${r.vendor_contact ? r.vendor_contact.split(' ')[0] : `${r.vendor_name} team`},`, '',
     rate ? 'Please send us your best rate for the shipment below.' : `Please arrange the following ${VR_SERVICES[r.service].toLowerCase()} for us.`, '',
     r.description, '', facts([['Job No.', r.job_no]]), '',
+    // point 21: the transporter gets the transport cost we agreed (cost side of the quotation) — never our selling or margin
+    ...(r.service === 'trucking' && r.job_file_id && actor.fin.buyingView ? await (async () => {
+      const t = await (await import('./handover')).agreedTransportCost(r.job_file_id);
+      return t ? [`Agreed rate: ${money(String(t.amount), t.currency)} (${t.lines.join(', ')}), as agreed.`, ''] : []; })() : []),
     'Please confirm with your reference number.', r.needed_by ? `Needed by ${D(r.needed_by)}.` : '',
     `Please quote our reference ${r.request_no} in your reply.`, '', await signature(actor),
   ].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');

@@ -85,7 +85,9 @@ async function activeSuperAdmins(excluding: string) {
 }
 
 // ---------------------------------------------------------------- Commercials: division + Salesman → Coordinator
-export const DIVISIONS: [string, string][] = [['imports', 'Imports'], ['exports', 'Exports'], ['cross_trade', 'Cross Trade']];
+export const DIVISIONS: [string, string][] = [['imports', 'Imports'], ['exports', 'Exports'], ['cross_trade', 'Cross Trade'],
+  // point 20 (1 Dec): Documentation divisions — a shipment goes to its division's handler when the DO is in
+  ['import_handler', 'Documentation – Import Handler'], ['export_handler', 'Documentation – Export Handler'], ['land_handler', 'Documentation – Land Handler'], ['pro', 'Documentation – PRO']];
 const NEEDS_DIVISION: string[] = [];   // Salesmen and Coordinators work for every division; the division is chosen on each enquiry
 
 /**
@@ -94,7 +96,7 @@ const NEEDS_DIVISION: string[] = [];   // Salesmen and Coordinators work for eve
  */
 async function setCommercialFields(c: any, actor: Actor, userId: string, cur: any, b: any, roleCode: string) {
   const div = b.division !== undefined ? (b.division || null) : (cur?.division ?? null);
-  if (div !== null && !DIVISIONS.some(([d]) => d === div)) throw bad('Choose the division: Imports, Exports or Cross Trade');
+  if (div !== null && !DIVISIONS.some(([d]) => d === div)) throw bad('Choose the division from the list');
   if (!div && NEEDS_DIVISION.includes(roleCode)) throw bad('Choose the division (Imports, Exports or Cross Trade)');
   let coord = b.coordinator_id !== undefined ? (b.coordinator_id || null) : (cur?.coordinator_id ?? null);
   if (roleCode !== 'sales') coord = null;                       // only Salesmen have a dedicated Coordinator

@@ -15,6 +15,7 @@ import { noVessel } from '@/lib/jobfileRules';
 import { INCOTERM_INFO } from '@/lib/incotermRules';
 import { TeamChat } from '@/components/TeamChat';
 import { AiSuggestions } from '@/components/AiSuggestions';
+import { CostSheet } from '@/components/CostSheet';
 import { HsCheck } from '@/components/HsCheck';
 import { PastJobHints } from '@/components/PastJobHints';
 import { AiBooking, TrackBox } from '@/components/AiBooking';
@@ -179,6 +180,8 @@ export default function JobFile({ params }: { params: { id: string } }) {
 
       {!edit && <StageHeader d={d} act={act} reload={load} go={(t) => { pickTab(t); setTimeout(() => document.querySelector('.rec-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} />}
       {!edit && <HandlersPanel d={d} reload={load} />}
+      {/* points 22 / 23: after handover, the cost and selling sheet for Accounts (people who see cost) */}
+      {!edit && d.stage === 'handed_over' && <CostSheet key={d.id} fileId={d.id} />}
       {(d.enquiry_gaps ?? []).length > 0 && <div className="gap-box" role="status">
             <b>Missing details ({d.enquiry_gaps.length})</b> <span className="muted small">— needed for an accurate quotation</span>
             <ul>{d.enquiry_gaps.map((g: any) => <li key={g.key}>{g.label}{!g.built_in && <span className="muted small"> (your checklist)</span>}</li>)}</ul>
