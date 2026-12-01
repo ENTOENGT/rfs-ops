@@ -52,7 +52,7 @@ function JobFiles() {
         <label className="f"><span>Created to</span><input type="date" value={f.to ?? ''} onChange={set('to')} /></label>
       </div>
         <div style={{ marginTop: 10 }}><button className="btn small" onClick={() => setF({ view: '', page: '1' })}>Clear filters</button>
-          {f.view && <span className="muted small" style={{ marginLeft: 10 }}>Showing: <b>{tiles.find((t) => t.key === f.view)?.label}</b></span>}</div></div>
+          {f.view && <span className="muted small" style={{ marginLeft: 10 }}>Showing: <b>{f.view === 'team_queue' ? "My team's queue — handed over to my team, not finished" : tiles.find((t) => t.key === f.view)?.label}</b></span>}</div></div>
       {err && <div className="msg err">{err}</div>}
       <div className="panel flush"><div className="table-wrap"><table className="t">
         <thead><tr><th>Job No.</th><th>Customer</th><th>Type</th><th>Route</th><th>BL / AWB</th><th>Containers</th><th>ETD</th><th>ETA</th><th>Services</th><th>Work</th><th>Status</th></tr></thead>

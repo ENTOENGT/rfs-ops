@@ -1,18 +1,15 @@
-RFS CRM — 1 Dec, commit 4 part 5 (departments). Upload AFTER part 4.
+RFS CRM — 1 Dec, commit 4 part 6 (handover to the team). Upload AFTER part 5. No SQL this time.
 
-1. Supabase → SQL Editor → paste db/migrations/053_departments_own.sql → Run. (Safe to run twice.)
-2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, src, tests).
-   Commit message: "Commit 4 part 5 – departments". One commit.
-3. Wait for Netlify to finish.
-4. Settings → Users → open each Documentation member → "Documentation division": Import Handler, Export Handler, Land Handler or PRO.
+1. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (src, tests).
+   Commit message: "Commit 4 part 6 – handover to the team". One commit.
+2. Wait for Netlify to finish.
 
 What changed:
-- Commercials is its own department (no longer under Operations). Salesman, Coordinator, Agent Coordinator and Commercials Manager
-  are Commercials roles.
-- Documentation is its own department (renamed from "Documentations"). Under it, its divisions: Import Handler, Export Handler,
-  Land Handler, PRO — shown only for Documentation members. Commercials users keep Imports / Exports / Cross Trade.
-- Everyone keeps working as before: their rights, jobs and lists are unchanged.
-- "Operations (general)" was only the catch-all team for shipments no other team covers (Courier, Other, domestic).
-  If nobody is in it, it is switched off and those shipments go to Sea-Import / Sea-Export, Air-Import / Air-Export (courier)
-  and Land-Import (domestic). If someone is still in it, nothing changes: move them to their team, then switch it off under
-  Settings → Departments.
+- Handover goes to the TEAM: a Sea FCL import goes to the Sea-Import team, a Sea FCL export to the Sea-Export team, Air to the
+  Air teams, LCL to LCL, road to the Land teams. Everyone in that team is told and sees the job — not only one person.
+- Operations menu → "My team's queue": the jobs with my team now. With no handler yet it says "With the team — anyone can take it";
+  one person presses "Take it" and becomes the handler (the others see who has it).
+- Same for Documentation when the DO is received: the job goes to the Documentation division (Import / Export / Land Handler);
+  everyone in that division is told and has it in their queue, and one takes it. If a division has nobody yet, the whole
+  Documentation team gets it.
+- A default handler set in Settings (per team or per customer) still gets the job straight away; the team is told who has it.

@@ -20,6 +20,17 @@ export async function defaultHandler(db: Db, deptCode: string, customerId: strin
   return (r?.user_id as string) ?? null;
 }
 
+/**
+ * 1 Dec: everyone in a team — the job goes to the TEAM (e.g. Sea-Import), not only to one person. For Documentation, the members
+ * of the shipment's division (Import / Export / Land Handler); when the division has nobody yet, the whole Documentation team.
+ */
+async function teamMembers(db: Db, deptCode: string, division?: string | null) {
+  const all = await q(`select u.id, u.division from users u join departments d on d.id = u.department_id
+     where d.code = $1 and u.is_active and u.deleted_at is null`, [deptCode], db);
+  const mine = division ? all.filter((u: any) => u.division === division) : [];
+  return (mine.length ? mine : all).map((u: any) => u.id as string);
+}
+
 /** The managers of a team (to hear about jobs nobody is set up to take). */
 async function teamManagers(db: Db, deptCode: string) {
   return (await q(`select u.id from users u join roles r on r.id = u.role_id join departments d on d.id = u.department_id
@@ -135,13 +146,6 @@ export const DOCS_DIVISIONS: Record<string, string> = { import_handler: 'Import 
 /** By road → Land; an export → Export; an import or cross trade → Import. PRO work is given by hand. */
 export const docsDivisionOf = (f: { mode?: string | null; direction?: string | null }) =>
   f.mode === 'road' ? 'land_handler' : f.direction === 'export' ? 'export_handler' : 'import_handler';
-/** The member of that division with the fewest open clearance jobs. */
-async function divisionHandler(db: Db, division: string) {
-  const r = await one(`select u.id from users u join departments d on d.id = u.department_id
-     where d.code = 'documentations' and u.division = $1 and u.is_active and u.deleted_at is null
-     order by (select count(*) from job_files f where f.docs_handler_id = u.id and f.docs_cleared_at is null and f.deleted_at is null), u.full_name limit 1`, [division], db);
-  return (r?.id as string) ?? null;
-}
 
 // ================================================================ Step 7: Operations and Documentation
 const ACTIVE_STAGES = ['customer_confirmed', 'booking_requested', 'booking_confirmed', 'prealert_awaited', 'prealert_received', 'prealert_verified', 'handed_over'];
@@ -175,7 +179,9 @@ export async function routeOnHandover(db: Db, actor: Actor | null, fileId: strin
     remarks: who ? 'Default handler' : 'Waiting for the team manager to choose the handler' });
   const ref = f.job_no ?? f.enquiry_ref ?? 'Shipment';
   if (who) await tell(db, actor, fileId, [who], `${ref}: handed over — you are the ${team} handler`);
-  else await tell(db, actor, fileId, await teamManagers(db, r.code), `${ref}: handed over to ${team} — choose the handler`);
+  // the whole team hears about it and has it in its queue; with no handler, anyone in the team can take it
+  await tell(db, actor, fileId, (await teamMembers(db, r.code)).filter((u) => u !== who),
+    who ? `${ref}: handed over to ${team} (handler ${await nameOf(db, who)})` : `${ref}: handed over to ${team} — take it from the team queue`);
 }
 
 type Kind = 'cs' | 'ops' | 'docs';
@@ -251,7 +257,7 @@ export async function doReceived(actor: Actor, fileId: string, b: any) {
     if (!(canPick(actor, 'ops', f) || actor.has('jobfiles.edit') && actor.department_id === f.department_id)) throw forbidden('Only the Operations team of this job can record the DO');
     // point 20 (1 Dec): the Documentation division by itself (Import / Export / Land Handler), then its handler
     const division = docsDivisionOf(f);
-    const who = await defaultHandler(c, 'documentations', f.customer_id) ?? await divisionHandler(c, division);
+    const who = await defaultHandler(c, 'documentations', f.customer_id);   // a handler only when one is set up; otherwise the team takes it
     await c.query(`update job_files set do_received_at = now(), docs_division = $3, docs_handler_id = coalesce(docs_handler_id, $2),
       docs_assigned_at = case when coalesce(docs_handler_id, $2) is null then null else now() end, updated_at = now() where id = $1`, [fileId, who, division]);
     const { jfEvent } = await import('./commercial');
@@ -259,7 +265,8 @@ export async function doReceived(actor: Actor, fileId: string, b: any) {
     await jfEvent(c, actor, fileId, { kind: 'status', title: `DO received — sent to Documentation (${DOCS_DIVISIONS[division]})`, field: 'Documentation', new_value: await nameOf(c, who), remarks: note });
     const ref = f.job_no ?? f.enquiry_ref ?? 'Shipment';
     if (who) await tell(c, actor, fileId, [who], `${ref}: DO received — you are the Documentation handler`);
-    else await tell(c, actor, fileId, await teamManagers(c, 'documentations'), `${ref}: DO received — choose the Documentation handler`);
+    await tell(c, actor, fileId, (await teamMembers(c, 'documentations', division)).filter((u) => u !== who),
+      who ? `${ref}: DO received — with Documentation ${DOCS_DIVISIONS[division]} (handler ${await nameOf(c, who)})` : `${ref}: DO received — Documentation ${DOCS_DIVISIONS[division]}: take it from the team queue`);
     await tell(c, actor, fileId, [f.cs_handler_id].filter(Boolean), `${ref}: DO received, now with Documentation`);
     return { ok: true };
   });
@@ -320,7 +327,7 @@ export async function saveRoute(actor: Actor, b: any) {
 // ================================================================ Step 8: Clearance & Delivery jobs
 /** A new direct Clearance & Delivery job: to the person it is given to (Documentation, or its Salesman / Coordinator), else Documentation's default. */
 export async function startClearance(db: Db, actor: Actor, fileId: string, handlerId?: string | null, keepIfOpener = true) {
-  const f = await one('select id, customer_id, salesman_id, coordinator_id, job_no from job_files where id = $1', [fileId], db);
+  const f = await one('select id, customer_id, salesman_id, coordinator_id, job_no, mode, direction from job_files where id = $1', [fileId], db);
   let who: string | null = null;
   if (handlerId) {
     if (!isUuid(handlerId) || !(await candidates(db, 'docs', { ...f, job_type: 'clearance_delivery' })).some((x: any) => x.id === handlerId))
@@ -332,5 +339,36 @@ export async function startClearance(db: Db, actor: Actor, fileId: string, handl
   const { jfEvent } = await import('./commercial');
   await jfEvent(db, actor, fileId, { kind: 'edit', title: 'Clearance & Delivery job — given to Documentation', field: 'Documentation', new_value: await nameOf(db, who) });
   if (who && who !== actor.id) await tell(db, actor, fileId, [who], `${f.job_no}: Clearance & Delivery job — you are the handler`);
-  if (!who) await tell(db, actor, fileId, await teamManagers(db, 'documentations'), `${f.job_no}: new Clearance & Delivery job — choose the handler`);
+  await tell(db, actor, fileId, (await teamMembers(db, 'documentations', docsDivisionOf(f))).filter((u) => u !== who && u !== actor.id),
+    `${f.job_no}: new Clearance & Delivery job${who ? ` (handler ${await nameOf(db, who)})` : ' — take it from the team queue'}`);
+}
+
+/**
+ * 1 Dec: "Take it" — a member of the team the job is with takes it as its handler (Operations: the job's team; Documentation:
+ * the Documentation team, once the DO is in or for a Clearance & Delivery job). Only while nobody has it.
+ */
+export async function takeJob(actor: Actor, fileId: string, kind: 'ops' | 'docs') {
+  return tx(async (c) => {
+    const f = await fileWithTeam(actor, fileId, c);
+    const k = KIND[kind];
+    if (kind === 'ops' && f.stage !== 'handed_over') throw new ApiError(409, 'STAGE', 'Operations takes the job at handover');
+    if (kind === 'docs' && !f.do_received_at && f.job_type !== 'clearance_delivery') throw new ApiError(409, 'STAGE', 'Documentation takes the job once the DO is received');
+    if (f[k.col]) throw new ApiError(409, 'TAKEN', `${await nameOf(c, f[k.col])} already has it`);
+    const team = kind === 'ops' ? f.department_id : (await one(`select id from departments where code = 'documentations'`, [], c))?.id;
+    if (!actor.department_id || actor.department_id !== team) throw forbidden(`Only the ${k.label} team of this job can take it`);
+    await c.query(`update job_files set ${k.col} = $2, ${k.at} = now(), updated_at = now() where id = $1`, [fileId, actor.id]);
+    const { jfEvent } = await import('./commercial');
+    await jfEvent(c, actor, fileId, { kind: 'edit', title: `Taken by ${actor.full_name} from the ${k.label} team queue`, field: k.label, new_value: actor.full_name });
+    await tell(c, actor, fileId, [f.cs_handler_id, kind === 'docs' ? f.ops_handler_id : null].filter(Boolean) as string[], `${f.job_no ?? f.enquiry_ref ?? 'Shipment'}: ${actor.full_name} (${k.label}) has it now`);
+    return { ok: true };
+  });
+}
+
+/** 1 Dec: the team queue — what is with my team now (my Operations team's handed-over jobs, or Documentation's cleared-pending jobs). */
+export function teamQueueSql(actor: Actor, add: (v: unknown) => string) {
+  if (!actor.department_id) return 'false';
+  if (actor.department_code === 'documentations')
+    return `((f.do_received_at is not null or f.job_type = 'clearance_delivery') and f.stage = 'handed_over' and f.docs_cleared_at is null${actor.division && DOCS_DIVISIONS[actor.division] ? ` and coalesce(f.docs_division, ${add(actor.division)}) = ${add(actor.division)}` : ''})`;
+  if (actor.department_side !== 'operations') return 'false';            // Operations teams only (Sea-Import, Sea-Export, Air…)
+  return `(f.stage = 'handed_over' and f.department_id = ${add(actor.department_id)} and f.status not in ('closed', 'cancelled'))`;
 }

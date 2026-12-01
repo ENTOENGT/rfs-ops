@@ -14,6 +14,7 @@
  * Closing: only when every linked trip, PRO request and messenger run is finished, and each service the
  * file needs (transport, clearance) has at least one finished piece of work behind it. Nothing closes itself.
  */
+import { teamQueueSql } from './handlers';
 import { PoolClient } from 'pg';
 import { Actor } from './auth';
 import { ApiError, bad, Db, forbidden, getSetting, notFound, one, q, tx } from './db';
@@ -51,6 +52,10 @@ export function jfScope(actor: Actor, params: unknown[], alias = 'f'): string {
   // migration 026: whoever is given a part of the job sees it (owner and Coordinator too); Documentation sees the jobs whose DO is in
   c.push(`${alias}.ops_handler_id = ${me}`, `${alias}.docs_handler_id = ${me}`, `${alias}.salesman_id = ${me}`, `${alias}.coordinator_id = ${me}`);
   if (actor.department_code === 'documentations' && actor.has('jobfiles.view_department')) c.push(`${alias}.do_received_at is not null`);
+  // 1 Dec: a handed-over job goes to the TEAM — everyone in that Operations team (e.g. Sea-Import) sees it, and everyone in
+  // Documentation once the DO is in (or a Clearance & Delivery job), not only the one handler
+  if (actor.department_id && actor.department_side === 'operations') { params.push(actor.department_id); c.push(`(${alias}.stage = 'handed_over' and ${alias}.department_id = $${params.length})`); }
+  if (actor.department_code === 'documentations') c.push(`(${alias}.stage = 'handed_over' and (${alias}.do_received_at is not null or ${alias}.job_type = 'clearance_delivery'))`);
   // migration 026: the Customer Service Manager sees confirmed jobs nobody has been given yet (to assign them)
   if (actor.department_code === 'customer_service' && actor.has('users.manage_department'))
     c.push(`(${alias}.cs_handler_id is null and ${alias}.stage in ('customer_confirmed','booking_requested','booking_confirmed','prealert_awaited','prealert_received','prealert_verified'))`);
@@ -384,7 +389,8 @@ function filterSql(actor: Actor, p: Record<string, string>, params: unknown[]) {
   if (p.mode) w += ` and f.mode = ${add(p.mode)}`;
   for (const [k, sql] of [['from', 'f.created_at::date >='], ['to', 'f.created_at::date <=']] as const)
     if (p[k]) { if (!DATE.test(p[k])) throw bad('Invalid date'); w += ` and ${sql} ${add(p[k])}`; }
-  if (p.view) { const v = VIEWS[p.view]?.sql ?? COMMERCIAL_VIEWS[p.view]; if (!v) throw bad('Unknown view'); w += ` and (${v})`; }
+  if (p.view === 'team_queue') w += ` and ${teamQueueSql(actor, add)}`;   // 1 Dec: what is with my team now
+  else if (p.view) { const v = VIEWS[p.view]?.sql ?? COMMERCIAL_VIEWS[p.view]; if (!v) throw bad('Unknown view'); w += ` and (${v})`; }
   for (const [k, col] of Object.entries({ salesman_id: 'f.salesman_id', coordinator_id: 'f.coordinator_id' }))
     if (p[k]) { if (p[k] === 'me') w += ` and ${col} = ${add(actor.id)}`; else { if (!isUuid(p[k])) throw bad('Invalid filter'); w += ` and ${col} = ${add(p[k])}`; } }
   if (p.mine === '1') w += ` and f.created_by = ${add(actor.id)}`;
@@ -552,7 +558,10 @@ export async function getJobFile(actor: Actor, id: string) {
         const clr = f.job_type === 'clearance_delivery';
         return { ops_pick: !clr && h.canPick(actor, 'ops', g), docs_pick: h.canPick(actor, 'docs', g),
           do_received: !clr && f.stage === 'handed_over' && !f.do_received_at && opsTeam,
-          docs_cleared: (!!f.do_received_at || (clr && f.stage === 'handed_over')) && !f.docs_cleared_at && h.canPick(actor, 'docs', g) }; })()),
+          docs_cleared: (!!f.do_received_at || (clr && f.stage === 'handed_over')) && !f.docs_cleared_at && h.canPick(actor, 'docs', g),
+          // 1 Dec: anyone in the team the job is with can take it while nobody has it
+          take_ops: !clr && f.stage === 'handed_over' && !f.ops_handler_id && !!actor.department_id && actor.department_id === f.department_id,
+          take_docs: (!!f.do_received_at || (clr && f.stage === 'handed_over')) && !f.docs_cleared_at && !f.docs_handler_id && actor.department_code === 'documentations' }; })()),
       cs_pick: (await import('./handlers')).canPickCs(actor, f) && STAGE_ORDER.indexOf(f.stage ?? 'enquiry') >= STAGE_ORDER.indexOf('customer_confirmed') && !['lost', 'cancelled'].includes(f.stage),
       edit, status: edit, close: (actor.isSuperAdmin || actor.has('jobfiles.close')) && f.status !== 'cancelled',
       request_transport: actor.has('jobs.create') && isOpen(f), request_pro: actor.has('pro.create') && isOpen(f),

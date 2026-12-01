@@ -59,6 +59,11 @@ export function HandlersPanel({ d, reload }: { d: any; reload: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   if (d.stage !== 'handed_over') return null;
+  const take = async (what: 'take_ops' | 'take_docs') => {
+    setBusy(true); setErr('');
+    try { await api(`/api/job-files/${d.id}/handoff`, { body: { what } }); reload(); } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
   const step = async (what: 'do_received' | 'cleared', ask: string) => {
     // point 20: clearing needs the BOE / declaration no. (and the declaration uploaded on the job)
     const reference = what === 'cleared' && d.needs_clearance !== false ? prompt('BOE / declaration number of the clearance:') : '';
@@ -70,13 +75,15 @@ export function HandlersPanel({ d, reload }: { d: any; reload: () => void }) {
   };
   const clr = d.job_type === 'clearance_delivery';
   const where = clr ? (d.docs_cleared_at ? 'Cleared — raise the transport for delivery' : 'Clearance & Delivery job — with Documentation')
-    : d.docs_cleared_at ? 'Cleared — Operations arranges collection and delivery' : d.do_received_at ? 'With Documentation (DO received)' : 'With Operations (waiting for the DO)';
+    : d.docs_cleared_at ? `Cleared — ${d.department_name ?? 'Operations'} team arranges collection and delivery` : d.do_received_at ? 'With the Documentation team (DO received)' : `With the ${d.department_name ?? 'Operations'} team (waiting for the DO)`;
   const cell = (kind: 'cs' | 'ops' | 'docs', label: string, name: string | null, can: boolean, show: boolean) => show && (
-    <div><span>{label}</span><b>{name ? <><StatusDot s={d.people_status?.[d[HCOL[kind]]]} /> {name}</> : <span className="flag">To assign</span>}</b>
+    <div><span>{label}</span><b>{name ? <><StatusDot s={d.people_status?.[d[HCOL[kind]]]} /> {name}</> : <span className="flag">With the team — anyone can take it</span>}</b>
       {can && pick !== kind && <button className="linkish small" onClick={() => setPick(kind)}>{name ? 'Change' : 'Choose'}</button>}</div>);
   return (
     <div className="panel" style={{ marginBottom: 14 }}>
       <div className="role-head"><h2 style={{ fontSize: 15 }}>Who handles it</h2><span className="muted small">{where}</span><span className="spacer" />
+        {d.can?.take_ops && <button className="btn small primary" disabled={busy} onClick={() => take('take_ops')}>Take it (Operations)</button>}
+        {d.can?.take_docs && <button className="btn small primary" disabled={busy} onClick={() => take('take_docs')}>Take it (Documentation)</button>}
         {d.can?.do_received && <button className="btn small primary" disabled={busy} onClick={() => step('do_received', 'DO received — any note for Documentation? (optional)')}>DO received — send to Documentation</button>}
         {d.can?.docs_cleared && <button className="btn small primary" disabled={busy} onClick={() => step('cleared', 'Cleared — any note? (optional)')}>{clr ? 'Mark cleared' : 'Cleared — back to Operations'}</button>}
       </div>
