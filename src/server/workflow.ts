@@ -381,6 +381,8 @@ const SETTINGS: Record<string, (v: any) => unknown> = {
   // Freight + 3PL (migration 013)
   jobfile_docs_required_to_close: (v) => { if (![true, false, 'true', 'false'].includes(v)) throw bad('Choose on or off'); return v === true || v === 'true'; },
   money_screens: (v) => { if (![true, false, 'true', 'false'].includes(v)) throw bad('Choose on or off for the money screens'); return v === true || v === 'true'; },
+  quote_salesman_margin_pct: (v) => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 100) throw bad('Salesman approval margin must be 0–100%'); return n; },
+  quote_salesman_value_aed: (v) => { const n = Number(v); if (!Number.isFinite(n) || n < 0) throw bad('Salesman approval value must be 0 or more'); return n; },
   quote_min_margin_pct: (v) => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 100) throw bad('Minimum quotation margin must be 0–100%'); return n; },
   company_address: (v) => { const s = String(v ?? '').trim(); if (s.length > 300) throw bad('Company address: up to 300 characters'); return s; },
   company_phone: (v) => { const s = String(v ?? '').trim(); if (s.length > 60) throw bad('Company phone: up to 60 characters'); return s; },

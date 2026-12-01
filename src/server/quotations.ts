@@ -18,6 +18,7 @@ import { fromFils, toFils } from '../lib/finance';
 import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStatusColor, label, detailText } from '../lib/jobfileRules';
 import { createJobFile } from './jobfiles';
 import { fxRate, isCurrency } from '../lib/currency';
+import { customerRounded } from '../lib/quoteRound';
 import { scopeConflicts } from '../lib/opsRules';
 import { answersFor } from './quoteanswers';
 
@@ -219,6 +220,7 @@ export async function getQuotation(actor: Actor, id: string) {
     return { ...r, ...(actor.fin.sellingView ? { sell_total: t.sell_total } : {}), ...(actor.fin.buyingView && actor.fin.sellingView ? { margin: t.margin } : {}) };
   });
   const minMargin = Number(await getSetting('quote_min_margin_pct', 10));
+  const rounded = actor.fin.sellingView ? customerRounded(lines) : null;   // point 13: kept here for the team and Accounts
   const vendorRates = x.job_file_id && actor.fin.buyingView ? await vendorRatesFor(x.job_file_id) : [];
   const editable = ['draft', 'pending_approval', 'approved'].includes(x.status) && actor.has('quotes.edit');
   const rateWarnings = actor.fin.buyingView ? await cheaperWarnings(lines) : [];
@@ -229,7 +231,7 @@ export async function getQuotation(actor: Actor, id: string) {
   const [details, answers] = await Promise.all([optionDetails(x, lines, routes), answersFor(id)]);
   const scopeFlags = x.job_file_id ? scopeConflicts({ incoterm: extra.file_incoterm, direction: x.direction, needs_clearance: extra.file_clearance, needs_transport: extra.file_transport },
     { freight: lines.some((l) => l.section !== 'local' && l.vendor_request_id) }) : [];
-  return { ...v, events, versions, responses, min_margin_pct: minMargin, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
+  return { ...v, events, versions, responses, min_margin_pct: minMargin, round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
     approvals: { salesman: x.salesman_id ? (x.salesman_decision ?? (pending ? 'waiting' : null)) : null,
       manager: x.needs_manager ? (x.approved_by && pending ? 'approved' : pending ? 'waiting' : null) : null },
     can: { edit: editable, submit: x.status === 'draft' && actor.has('quotes.edit'),
@@ -603,8 +605,12 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         const min = Number(await getSetting('quote_min_margin_pct', 10));
         const low = t.margin_pct === null || Number(t.margin_pct) < min;
         const lossNote = Number(t.margin) < 0 ? ' — LOSS: selling is below cost' : '';
-        // Part E: a quotation prepared by someone else goes to the responsible Salesman; a low margin also to a manager
-        const needSalesman = !!x.salesman_id && x.salesman_id !== actor.id;
+        // point 1 (1 Dec): the Salesman approves only a margin below 5% or a total above AED 100,000 (Settings); a low margin also to a manager
+        const sMin = Number(await getSetting('quote_salesman_margin_pct', 5)), sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
+        const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`, [], c)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
+        const toAed = fxRate(x.currency, 'AED', fx);
+        const bigValue = toAed === null ? true : Number(t.sell_total) * toAed > sMax;   // no exchange rate: ask rather than guess
+        const needSalesman = !!x.salesman_id && x.salesman_id !== actor.id && (t.margin_pct === null || Number(t.margin_pct) < sMin || bigValue);
         const needManager = low && !actor.has('quotes.approve');
         if (needSalesman || needManager) {
           await set('pending_approval', `, needs_manager = $3, salesman_decision = $4, salesman_decided_by = $5, salesman_decided_at = $6,
@@ -697,6 +703,18 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await set('draft', `, version_no = version_no + 1, approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
           salesman_decided_at = null, needs_manager = false, sent_at = null`);
         await evt(c, actor, id, `Revised — version ${x.version_no + 1} opened`, reason);
+        if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
+        break;
+      }
+      case 'match_target': {
+        // point 12: match the customer's target from our margin — this version is kept, the next one opens with the lower selling
+        need('quotes.edit'); from('approved', 'sent');
+        const { matchTarget } = await import('./negotiate');
+        await snapshot(c, actor, x, 'revised');
+        const m = await matchTarget(c, actor, x, lines, b);
+        await set('draft', `, version_no = version_no + 1, approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
+          salesman_decided_at = null, needs_manager = false, sent_at = null`);
+        await evt(c, actor, id, `Customer's target matched — version ${x.version_no + 1}`, `${m.line}: ${m.from} → ${m.to} (${x.currency} ${m.cut} off our margin)`);
         if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
         break;
       }
@@ -832,7 +850,8 @@ export async function customerCopy(actor: Actor, id: string, how: 'print' | 'exc
   const [extra, lines] = await Promise.all([
     one(`select c.name customer_name, c.address customer_address, c.trn customer_trn, c.contact_person customer_contact, u.full_name prepared_by, u.email prepared_by_email
        from quotations x join customers c on c.id = x.customer_id join users u on u.id = x.created_by where x.id = $1`, [id]),
-    q('select description, charge_unit, quantity, sell_rate, route_id, section, optional, note, vendor_request_id from quotation_lines where quotation_id = $1 order by sort_order', [id]),
+    q('select description, charge_unit, quantity, sell_rate, route_id, section, optional, note, vendor_request_id from quotation_lines where quotation_id = $1 order by sort_order', [id])
+      .then((ls) => customerRounded(ls).lines),                      // point 13: totals to the nearest 10, no rounding line
   ]);
   // Part G2: one section per route option (with its own total)
   const routes = x.job_file_id ? await q('select id, option_no, origin_city, pol, destination_city, pod, label from enquiry_routes where job_file_id = $1 order by option_no', [x.job_file_id]) : [];

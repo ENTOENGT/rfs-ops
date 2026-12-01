@@ -11,6 +11,7 @@
  *     (or a revised rate if one was already in), in their name, with history. Or Dismiss. Nothing is saved by the AI itself.
  *  4. A reply with no price ("we will revert") is noted as such; the request keeps waiting.
  */
+import { fxRate } from '../lib/currency';
 import { Actor } from './auth';
 import { ApiError, Db, bad, forbidden, notFound, one, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
@@ -152,12 +153,23 @@ export const blank = (v: string | null) => { if (!v || NOT_SAID.test(v)) return 
  * The rate total and its charge lines. The vendor's all-in price wins: when the lines also hold the all-in line itself
  * ("all in 4500" + breakup 500 + 75 + 3925), that line is dropped. Lines that do not add up to the total are shown, not saved.
  */
-export function settleTotal(total: number | null, currency: string | null, charges: any[]) {
+export function settleTotal(total: number | null, currency: string | null, charges: any[], fx: Record<string, number | null> = {}) {
   const cent = (n: number) => Math.round(n * 100);
   const val = (l: any) => cent(Number(l.quantity) * Number(l.amount));
   const cur = currency || charges[0]?.currency || null;
   const lines = charges.filter((l) => l.currency === cur);
   const sum = (ls: any[]) => ls.reduce((t, l) => t + val(l), 0);
+  if (lines.length && lines.length !== charges.length && cur) {
+    // point 10 (1 Dec): lines in more than one currency are all kept, each in its own currency, with the Settings exchange rate to
+    // the rate's currency shown — never added together as if they were one currency
+    const xr = charges.map((l) => (l.currency ? fxRate(l.currency, cur, fx) : null));
+    const missing = [...new Set(charges.filter((_, i) => xr[i] === null).map((l) => l.currency ?? '?'))];
+    if (missing.length) return { total, currency: cur, lines: [] as any[], note: `No exchange rate from ${missing.join(', ')} to ${cur} in Settings — add it there to keep the lines` as string | null };
+    const conv = charges.map((l, i) => ({ ...l, exchange_rate: xr[i] }));
+    const all = Math.round(conv.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate) * 100, 0)) / 100;
+    const rates = [...new Set(charges.map((l) => l.currency).filter((c) => c !== cur))].map((c) => `1 ${c} = ${fxRate(c, cur, fx)} ${cur}`).join(', ');
+    return { total: all, currency: cur, lines: conv, note: `Lines in ${[...new Set(charges.map((l) => l.currency))].join(' and ')}: the total is in ${cur} at the Settings rate (${rates})${total !== null && cent(total) !== cent(all) ? ` — the vendor wrote ${cur} ${total.toLocaleString('en-US')}` : ''}` };
+  }
   if (!lines.length || lines.length !== charges.length) return { total, currency: cur, lines: [] as any[], note: null as string | null };
   if (total === null) return { total: sum(lines) / 100, currency: cur, lines, note: null };
   if (sum(lines) === cent(total)) return { total, currency: cur, lines, note: null };
@@ -205,6 +217,8 @@ Pick out the price they offer for this shipment. Use only what the email and att
 Our own request text is often quoted below their reply: prices only count when the VENDOR wrote them. Dates as YYYY-MM-DD (today is ${today()}; with no year, use the next such date).
 If they give several options (two carriers, direct and via, two loading ports…): the main fields are the FIRST option they list, and options lists every option (the first one too), each with its own total and charge lines.
 "All in 4500, breakup: 500 + 75 + 3925" → total 4500 and three charge lines (the all-in line is NOT a charge line).
+Charges that apply to every option (e.g. origin charges listed once above several airline / carrier options) go into EVERY option's charge lines, and each option's total includes them.
+Keep every charge in the currency the vendor wrote it in (EUR stays EUR, AED stays AED) — never convert.
 Leave a field out when the email does not say it — never write "not stated", "N/A" or similar.`,
     att.blocks.length ? [...att.blocks, { type: 'text', text }] : text, TOOL, 1500, 9000);
 
@@ -214,7 +228,8 @@ Leave a field out when the email does not say it — never write "not stated", "
     quantity: num(l?.quantity) ?? 1, amount: num(l?.amount), currency: String(l?.currency ?? '').trim().toUpperCase().slice(0, 3) || null,
   })).filter((l: any) => l.amount !== null);
   const charges = chargesOf(x?.charges);
-  const t = settleTotal(num(x?.total), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges);
+  const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
+  const t = settleTotal(num(x?.total), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges, fx);
   const { total, currency } = t;
   const hasRate = !!x?.has_rate && total !== null;
   // our own numbers are not their reference; "not stated" is no answer
@@ -222,7 +237,7 @@ Leave a field out when the email does not say it — never write "not stated", "
   let ref = blank(txt(x?.vendor_reference, 80));
   if (ref && (ours.includes(ref.toUpperCase()) || /^(ENQ|VR|SI|SE|AI|AE)-/i.test(ref))) ref = null;
   const rate = hasRate ? {
-    v: QUOTE_V, quoted_cost: total, currency, currency_ok: isCurrency(currency), charges: isCurrency(currency) ? t.lines : [], charges_seen: charges,
+    v: QUOTE_V, quoted_cost: total, currency, currency_ok: isCurrency(currency), charges: isCurrency(currency) ? t.lines : [], charges_seen: charges, note: t.note,
     transit_days: int(x?.transit_days, 365), free_days: int(x?.free_days, 365), etd: date(x?.etd), routing: blank(txt(x?.routing, 300)), carrier: lineOnly(blank(txt(x?.carrier, 120))),
     rate_valid_until: date(x?.valid_until), vendor_reference: ref, inclusions: blank(txt(x?.inclusions, 2000)), exclusions: blank(txt(x?.exclusions, 2000)),
     quote: txt(x?.quote, 200),
@@ -231,7 +246,7 @@ Leave a field out when the email does not say it — never write "not stated", "
   if (hasRate && Array.isArray(x?.options) && x.options.length >= 2) {
     const opts = x.options.slice(0, 6).map((o: any) => {
       const oc = chargesOf(o?.charges);
-      const ot = settleTotal(num(o?.total), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc);
+      const ot = settleTotal(num(o?.total), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc, fx);
       return ot.total === null ? null : { label: txt(o?.label, 120) ?? 'Option', quoted_cost: ot.total, currency: ot.currency, currency_ok: isCurrency(ot.currency),
         charges: isCurrency(ot.currency) ? ot.lines : [], charges_seen: oc, note: ot.note,
         carrier: lineOnly(blank(txt(o?.carrier, 120))), routing: blank(txt(o?.routing, 300)), transit_days: int(o?.transit_days, 365), free_days: int(o?.free_days, 365),
@@ -297,10 +312,10 @@ export async function applyQuote(actor: Actor, id: string, b: any) {
     const fields: any = { quoted_cost: String(num(o.quoted_cost)), currency: String(o.currency).toUpperCase() };
     for (const k of ['transit_days', 'free_days']) fields[k] = o[k] === '' || o[k] === null || o[k] === undefined ? null : o[k];
     for (const k of ['etd', 'routing', 'carrier', 'rate_valid_until', 'vendor_reference', 'inclusions', 'exclusions']) fields[k] = o[k] ?? null;
-    // the charge lines only when kept as the AI read them (one currency, adding up to the rate)
-    const sum = Math.round(ch.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * 100, 0)) / 100;
-    if (useCharges && ch.length && sum === num(o.quoted_cost) && ch.every((l) => l.currency === fields.currency)) {
-      fields.charges = ch.map((l) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: '1' }));
+    // the charge lines only when kept as the AI read them (adding up to the rate; point 10: other currencies at their exchange rate)
+    const sum = Math.round(ch.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate ?? 1) * 100, 0)) / 100;
+    if (useCharges && ch.length && sum === num(o.quoted_cost) && ch.every((l) => l.currency === fields.currency || Number(l.exchange_rate) > 0)) {
+      fields.charges = ch.map((l) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: String(l.exchange_rate ?? 1) }));
       delete fields.quoted_cost;
     }
     return fields;
@@ -373,12 +388,12 @@ export async function addSplitUp(actor: Actor, id: string) {
   if (!r || !['quoted', 'confirmed'].includes(r.status)) throw new ApiError(409, 'VR_STATE', 'This rate is no longer open to change');
   if ((await one('select count(*)::int n from vendor_rate_charges where request_id = $1', [r.id])).n) throw bad('This rate already has its split-up');
   const opts: any[] = Array.isArray(s.answers?.options) && s.answers.options.length ? s.answers.options : [s.answers ?? {}];
-  const sum = (ch: any[]) => Math.round(ch.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * 100, 0)) / 100;
-  // the option that was saved: its lines add up to the saved rate, in its currency
-  const o = opts.find((x) => Array.isArray(x.charges) && x.charges.length && sum(x.charges) === Number(r.quoted_cost) && x.charges.every((l: any) => l.currency === r.currency));
+  const sum = (ch: any[]) => Math.round(ch.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate ?? 1) * 100, 0)) / 100;
+  // the option that was saved: its lines add up to the saved rate (other currencies at their exchange rate)
+  const o = opts.find((x) => Array.isArray(x.charges) && x.charges.length && sum(x.charges) === Number(r.quoted_cost) && x.charges.every((l: any) => l.currency === r.currency || Number(l.exchange_rate) > 0));
   if (!o) throw bad('The split-up the AI read does not add up to the saved rate — add the lines by hand on the request');
   const { vendorRequestAction } = await import('./vendorreqs');
   await vendorRequestAction(actor, r.id, { what: 'revise_rate', note: 'Split-up added from the vendor\'s email (read by AI)', currency: r.currency,
-    charges: o.charges.map((l: any) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: '1' })) });
+    charges: o.charges.map((l: any) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: String(l.exchange_rate ?? 1) })) });
   return { ok: true, lines: o.charges.length };
 }

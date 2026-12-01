@@ -24,6 +24,8 @@ const dept = async (code: string) => (await one('select id from departments wher
 
 before(async () => {
   await resetDb();
+  // these flows check the Salesman's approval step: since 1 Dec it is needed only below 5% margin / above AED 100,000 — made always here
+  await (await import('../src/server/db')).q(`update settings set value = '100'::jsonb where key = 'quote_salesman_margin_pct'`);
   admin = (await loadActor((await one("select id from users where email='admin@company.local'")).id))!;
   mgr = await mkUser(admin, 'Manny Manager', 'commercials_manager');
   coord = await mkUser(admin, 'Cora Coord', 'coordinator');

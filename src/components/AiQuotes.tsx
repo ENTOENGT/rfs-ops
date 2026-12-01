@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api, fmtDate, fmtDateTime, fmtMoney } from './api';
+import { flashField, api, fmtDate, fmtDateTime, fmtMoney } from './api';
 
 /**
  * AI agent part B, under "Rates and quotation": an agent's / carrier's reply to a rate request is read by the AI by itself
@@ -46,7 +46,7 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
     if (seen && lines[s.id] === false && !window.confirm(`The vendor's split-up (${seen} charge line${seen > 1 ? 's' : ''}) is not ticked — only the total will be saved.\n\nSave without the split-up? (You can add it later from the rate request.)`)) return;
     try {
       const r = await api(`/api/ai/quotes/${s.id}`, { body: { action: 'apply', rate, use_charges: lines[s.id] ?? true, ...(p ? { main: p.main, extra: p.extra } : {}) } });
-      setOk(`Rate saved on ${s.request_no} (${s.vendor_name}).${r.added?.length ? ` Also added as options for the quotation: ${r.added.join(', ')}.` : ''}`); load(); onSaved();
+      setOk(`Rate saved on ${s.request_no} (${s.vendor_name}).${r.added?.length ? ` Also added as options for the quotation: ${r.added.join(', ')}.` : ''}`); load(); onSaved(); flashField(['Rates and quotation']);
     } catch (e: any) { setErr(e.message); }
   };
   const dismiss = async (s: any) => { try { await api(`/api/ai/quotes/${s.id}`, { body: { action: 'dismiss' } }); load(); } catch (e: any) { setErr(e.message); } };
@@ -105,13 +105,16 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
             {field(s, 'exclusions', 'Not included', 'text', 2)}
           </div>
           {(m?.charges_seen ?? []).length > 0 && <div className="small" style={{ marginTop: 6 }}>
-            <table className="t compact"><thead><tr><th>Charge</th><th>Basis</th><th className="num">Qty</th><th className="num">Amount</th></tr></thead>
-              <tbody>{m.charges_seen.map((l: any, i: number) => <tr key={i}><td>{l.description} <span className="muted">({l.section})</span></td><td>{l.basis ?? '—'}</td>
-                <td className="num">{l.quantity}</td><td className="num">{l.currency} {Number(l.amount).toLocaleString()}</td></tr>)}</tbody></table>
+            {/* point 10: every line in its own currency; another currency shows the exchange rate used for the total */}
+            <table className="t compact"><thead><tr><th>Charge</th><th>Basis</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">In {val(s, 'currency')}</th></tr></thead>
+              <tbody>{(sameCur ? m.charges : m.charges_seen).map((l: any, i: number) => <tr key={i}><td>{l.description} <span className="muted">({l.section})</span></td><td>{l.basis ?? '—'}</td>
+                <td className="num">{l.quantity}</td><td className="num">{l.currency} {Number(l.amount).toLocaleString()}</td>
+                <td className="num">{l.exchange_rate && Number(l.exchange_rate) !== 1 ? <span title={`1 ${l.currency} = ${l.exchange_rate} ${val(s, 'currency')}`}>{(Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate)).toLocaleString(undefined, { maximumFractionDigits: 2 })} <span className="muted">@ {l.exchange_rate}</span></span> : '—'}</td></tr>)}</tbody></table>
+            {m.note && <p className="small" style={{ margin: '4px 0', color: '#B7791F' }}>{m.note}</p>}
             {sameCur ? <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
               <input type="checkbox" style={{ width: 'auto' }} checked={lines[s.id] ?? true} onChange={(e) => setLines({ ...lines, [s.id]: e.target.checked })} />
-              Save these charge lines too (only when the rate above is their total)</label>
-              : <p className="muted small" style={{ margin: '4px 0' }}>The lines are in more than one currency: only the total is saved — add the lines on the request if needed.</p>}
+              Save these charge lines too (each in its own currency — you can edit them on the request afterwards)</label>
+              : <p className="muted small" style={{ margin: '4px 0' }}>The lines could not be kept (see above) — only the total is saved; add the lines on the request if needed.</p>}
           </div>}
           {s.unclear?.length > 0 && <p className="muted small" style={{ margin: '4px 0' }}>{s.unclear.map((u: any) => u.note).join(' · ')}</p>}
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>

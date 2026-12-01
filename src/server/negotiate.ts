@@ -1,0 +1,141 @@
+/**
+ * Points 11 and 12 (1 Dec): the customer wants a lower price. Worked out here, never guessed:
+ *  - Match it ourselves (point 12): the selling becomes the target, our margin takes the cut. The approval rules still apply.
+ *  - Ask the vendor (point 11): what we ask the vendor is worked out from THEIR rate — never the customer's target, which has our
+ *    margin in it. Enough off their rate that we still keep the minimum margin (Settings) at the customer's target.
+ *  - Other vendors already quoted on the same enquiry who would fit at the target.
+ * Only people who see cost AND selling see this.
+ */
+import { Actor } from './auth';
+import { ApiError, audit, bad, forbidden, getSetting, notFound, one, q, tx } from './db';
+import { fxRate } from '../lib/currency';
+import { customerRounded } from '../lib/quoteRound';
+
+const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const pct = (m: number, s: number) => (s > 0 ? r2((m / s) * 100) : null);
+
+async function fxTable() {
+  return Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
+}
+
+/** Which approvals a selling total would need (the same rules as "Send for approval"). */
+export async function approvalsFor(x: { salesman_id: string | null; currency: string }, actor: Actor, sell: number, marginPct: number | null) {
+  const sMin = Number(await getSetting('quote_salesman_margin_pct', 5)), sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
+  const min = Number(await getSetting('quote_min_margin_pct', 10));
+  const toAed = fxRate(x.currency, 'AED', await fxTable());
+  const out: string[] = [];
+  if (x.salesman_id && x.salesman_id !== actor.id) {
+    if (marginPct === null || marginPct < sMin) out.push(`the Salesman (margin below ${sMin}%)`);
+    else if (toAed === null || sell * toAed > sMax) out.push(`the Salesman (above AED ${sMax.toLocaleString('en-US')})`);
+  }
+  if ((marginPct === null || marginPct < min) && !actor.has('quotes.approve')) out.push(`a manager (margin below ${min}%)`);
+  return out;
+}
+
+export async function negotiationPlan(actor: Actor, id: string, p: { route_id?: string | null; target?: unknown; target_currency?: string | null }) {
+  if (!(actor.fin.buyingView && actor.fin.sellingView)) throw forbidden('You need to see cost and selling for this');
+  if (!isUuid(id)) throw notFound('Quotation');
+  const { getQuotation } = await import('./quotations');
+  const d: any = await getQuotation(actor, id);
+  const routeId = isUuid(p.route_id) ? p.route_id : null;
+  const fx = await fxTable();
+  let target = Number(String(p.target ?? '').replace(/,/g, ''));
+  if (!Number.isFinite(target) || target <= 0) throw bad('Enter the customer\'s target price');
+  const tCur = String(p.target_currency || d.currency).toUpperCase();
+  if (tCur !== d.currency) {
+    const k = fxRate(tCur, d.currency, fx);
+    if (!k) throw bad(`No exchange rate from ${tCur} to ${d.currency} in Settings`);
+    target = r2(target * k);
+  }
+  const ls = d.lines.filter((l: any) => !l.optional && (!routeId || l.route_id === routeId));
+  if (!ls.length) throw bad('This option has no charges');
+  const cost = r2(ls.reduce((t: number, l: any) => t + Number(l.cost_amount ?? 0), 0));
+  const sell = r2(ls.reduce((t: number, l: any) => t + Number(l.sell_amount ?? 0), 0));
+  const shown = r2(sell + Number(customerRounded(ls).round_off));                 // what the customer was sent
+  const min = Number(await getSetting('quote_min_margin_pct', 10));
+  const x = await one('select salesman_id, currency, job_file_id from quotations where id = $1', [id]);
+
+  // point 12: match it ourselves
+  const mMargin = r2(target - cost);
+  const match = { sell: target, margin: mMargin, margin_pct: pct(mMargin, target), loss: mMargin < 0, cut: r2(shown - target),
+    approvals: await approvalsFor(x, actor, target, pct(mMargin, target)) };
+
+  // point 11: the vendor behind the biggest cost of this option
+  const byVr = new Map<string, number>();
+  for (const l of ls) if (l.vendor_request_id) byVr.set(l.vendor_request_id, (byVr.get(l.vendor_request_id) ?? 0) + Number(l.cost_amount ?? 0));
+  const mainId = [...byVr.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  let vendor: any = null;
+  const keepCost = r2(target * (1 - min / 100));                    // the most we can pay and still keep the minimum margin
+  const reduction = r2(cost - keepCost);                            // what has to come off our cost (quotation currency)
+  if (mainId) {
+    const vr = await one(`select r.id, r.request_no, r.quoted_cost, r.currency, r.rate_version, r.route_id, r.target_cost, r.target_currency, v.name vendor_name, r.vendor_id
+       from vendor_requests r join vendors v on v.id = r.vendor_id where r.id = $1`, [mainId]);
+    const ourCost = r2(byVr.get(mainId)!);                          // this vendor's cost on the quotation (quotation currency)
+    const k = Number(vr.quoted_cost) > 0 ? ourCost / Number(vr.quoted_cost) : fxRate(vr.currency, d.currency, fx) ?? 1;
+    const charges = await q(`select section, description, quantity::float quantity, amount::float amount, currency from vendor_rate_charges
+       where request_id = $1 and rate_version = $2 order by sort_order`, [vr.id, vr.rate_version]);
+    const ask = reduction > 0 ? Math.max(0, Math.floor(Number(vr.quoted_cost) - reduction / k)) : null;   // whole units, a little under rather than over
+    const newCost = ask === null ? cost : r2(cost - (Number(vr.quoted_cost) - ask) * k);
+    vendor = { vendor_request_id: vr.id, request_no: vr.request_no, vendor_name: vr.vendor_name, quoted: Number(vr.quoted_cost), currency: vr.currency,
+      ask, off: ask === null ? 0 : r2(Number(vr.quoted_cost) - ask), off_pct: ask === null ? 0 : pct(Number(vr.quoted_cost) - ask, Number(vr.quoted_cost)),
+      expected_cost: newCost, expected_margin: r2(target - newCost), expected_margin_pct: pct(target - newCost, target),
+      asked: vr.target_cost ? { amount: Number(vr.target_cost), currency: vr.target_currency } : null,
+      // freight is where agents usually move; fixed local charges (THC, documents, customs) rarely
+      charges: charges.map((c: any) => ({ ...c, negotiable: c.section === 'freight' ? 'Most likely' : c.section === 'other' ? 'Maybe' : 'Rarely (fixed local charge)' })) };
+
+    // other vendors already quoted for the same shipment / option
+    const others = await q(`select r.id, r.request_no, r.quoted_cost::float quoted_cost, r.currency, v.name vendor_name from vendor_requests r join vendors v on v.id = r.vendor_id
+       where r.job_file_id = $1 and r.id <> $2 and r.service = 'rate' and r.status in ('quoted', 'confirmed') and r.quoted_cost is not null
+         and r.vendor_id <> $3 and ($4::uuid is null or r.route_id is null or r.route_id = $4) and coalesce(r.rate_valid_until, current_date) >= current_date`,
+      [x.job_file_id, vr.id, vr.vendor_id, routeId]);
+    vendor.others = others.map((o: any) => {
+      const kk = fxRate(o.currency, d.currency, fx);
+      if (!kk) return null;
+      const c2 = r2(cost - ourCost + o.quoted_cost * kk);
+      return { vendor_request_id: o.id, request_no: o.request_no, vendor_name: o.vendor_name, quoted: o.quoted_cost, currency: o.currency,
+        cost: c2, margin: r2(target - c2), margin_pct: pct(target - c2, target), fits: pct(target - c2, target)! >= min };
+    }).filter(Boolean).sort((a: any, b: any) => a.cost - b.cost);
+  }
+  return { currency: d.currency, route_id: routeId, target, now: { sell: shown, cost, margin: r2(shown - cost), margin_pct: pct(shown - cost, shown) },
+    min_margin_pct: min, keep_cost: keepCost, reduction, match, vendor,
+    advice: shown <= target ? 'The customer\'s target is not below our price — nothing to negotiate.'
+      : reduction <= 0 ? `You can match the target from our margin and still keep ${min}% — no need to ask the vendor.`
+      : !vendor ? 'Matching the target goes below the minimum margin, and there is no vendor rate on this option to negotiate.'
+      : `To match ${d.currency} ${target.toLocaleString('en-US')} and keep ${min}%, our cost must come down by ${d.currency} ${reduction.toLocaleString('en-US')}: ask ${vendor.vendor_name} for ${vendor.currency} ${vendor.ask?.toLocaleString('en-US')} (now ${vendor.currency} ${vendor.quoted.toLocaleString('en-US')}).` };
+}
+
+/** Point 11: keep the figure we ask the vendor for — the "target rate" email to the vendor uses it (never the customer's selling target). */
+export async function setVendorAsk(actor: Actor, b: any) {
+  if (!actor.fin.buyingView || !(actor.isSuperAdmin || actor.has('vendors.requests'))) throw forbidden();
+  if (!isUuid(b.vendor_request_id)) throw notFound('Rate request');
+  const amount = Number(b.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw bad('Enter the rate to ask the vendor for');
+  return tx(async (c) => {
+    const r = await one('select id, currency, request_no, target_cost from vendor_requests where id = $1', [b.vendor_request_id], c);
+    if (!r) throw notFound('Rate request');
+    await c.query('update vendor_requests set target_cost = $2, target_currency = $3 where id = $1', [r.id, r2(amount), r.currency]);
+    await audit(c, actor, { entity_type: 'vendor_request', entity_id: r.id, action: 'Rate to ask the vendor for', field: 'target_cost',
+      old_value: r.target_cost === null ? null : String(r.target_cost), new_value: `${r.currency} ${r2(amount)}`, sensitivity: 'cost' });
+    return { ok: true, amount: r2(amount), currency: r.currency };
+  });
+}
+
+/** Point 12: the selling of one option becomes the customer's target — a new version, back to draft (then "Send for approval" as usual). */
+export async function matchTarget(c: any, actor: Actor, x: any, lines: any[], b: any) {
+  if (!(actor.fin.buyingView && actor.fin.sellingView)) throw forbidden('You need to see cost and selling to change the margin');
+  const target = Math.round(Number(b.target) * 100);
+  if (!Number.isFinite(target) || target <= 0) throw bad('Enter the target price');
+  const routeId = isUuid(b.route_id) ? b.route_id : null;
+  const fils = (v: unknown) => Math.round(Number(v ?? 0) * 100);
+  const mine = lines.filter((l) => !l.optional && (!routeId || l.route_id === routeId));
+  const amt = (l: any) => Math.round(Number(l.quantity) * fils(l.sell_rate));
+  const gap = mine.reduce((t, l) => t + amt(l), 0) - target;
+  if (gap <= 0) throw bad('The target is not below the current selling');
+  // the whole cut goes into the biggest line it fits into exactly (so the lines still add up to the target)
+  const l = mine.filter((l) => { const n = Number(l.quantity); return Number.isInteger(n) && n > 0 && gap % n === 0 && amt(l) > gap; }).sort((a, z) => amt(z) - amt(a))[0];
+  if (!l) throw new ApiError(409, 'NO_LINE', 'No single line can take this cut — change the selling rates by hand');
+  const rate = ((fils(l.sell_rate) - gap / Number(l.quantity)) / 100).toFixed(2);
+  await c.query('update quotation_lines set sell_rate = $2, margin_type = null, margin_value = null where id = $1', [l.id, rate]);   // a fixed price now
+  return { line: l.description, from: l.sell_rate, to: rate, cut: gap / 100 };
+}

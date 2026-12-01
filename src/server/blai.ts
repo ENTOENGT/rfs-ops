@@ -33,6 +33,7 @@ const CHECK_TOOL = { name: 'bl_draft_check', description: 'Differences between t
   input_schema: { type: 'object', properties: {
     is_bl_draft: { type: 'boolean', description: 'true when the document is a (draft) Bill of Lading or sea waybill; false for anything else (invoice, packing list, booking confirmation…)' },
     bl_no: { type: 'string', description: 'The B/L number on it, if shown.' },
+    is_final: { type: 'boolean', description: 'true when it is the final / original / issued B/L (or sea waybill) — not marked draft, usually with an on-board date and place / date of issue; false for a draft' },
     differences: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, on_draft: { type: 'string' }, on_record: { type: 'string' } }, required: ['field'] },
       description: 'Each field where the draft and our record clearly differ (a typo in a name, another port, other container numbers, a different count or weight). Leave out what only differs in spelling of capitals or punctuation.' },
     not_on_draft: { type: 'array', items: { type: 'string' }, description: 'Important BL fields that are empty on the draft (shipper, consignee, notify party, ports, vessel, containers / seals, packages, weight, description).' },
@@ -51,7 +52,7 @@ If it is, compare it with our shipment record: list only real differences and em
     [block, { type: 'text', text: `OUR SHIPMENT RECORD\n${record || '(little is recorded)'}` }], CHECK_TOOL as any, 1200, 9500);
   const clean = (v: unknown, n = 200) => String(v ?? '').slice(0, n);
   return {
-    is_bl: x?.is_bl_draft !== false, bl_no: clean(x?.bl_no, 60) || null,
+    is_bl: x?.is_bl_draft !== false, is_final: x?.is_final === true, bl_no: clean(x?.bl_no, 60) || null,
     differences: (Array.isArray(x?.differences) ? x.differences : []).slice(0, 15).map((d: any) => ({ field: clean(d.field, 60), on_draft: clean(d.on_draft), on_record: clean(d.on_record) })),
     not_on_draft: (Array.isArray(x?.not_on_draft) ? x.not_on_draft : []).slice(0, 10).map((v: any) => clean(v, 80)),
     summary: clean(x?.summary, 300),
@@ -71,7 +72,7 @@ export async function checkBlDraft(actor: Actor, fileId: string) {
   if (!/pdf|image\/(png|jpe?g|gif|webp)/.test(type)) throw bad('The AI can read a PDF or a picture of the draft');
   const { fileStore } = await import('./storage');
   const r = await readDraft(f, blockOf(await fileStore().read(cur.storage_path), type));
-  const { is_bl, bl_no, ...result } = r;
+  const { is_bl, is_final, bl_no, ...result } = r;
   await q('update bl_drafts set ai_check = $2, ai_checked_at = now() where id = $1', [cur.id, JSON.stringify({ ...result, version: cur.version })]);
   return blAiBox(actor, fileId);
 }
@@ -84,9 +85,10 @@ export async function checkBlDraft(actor: Actor, fileId: string) {
 export async function blDraftMails(n: number) {
   return q(`select e.id, e.job_file_id, coalesce(e.created_by, f.coordinator_id) uid from email_messages e join job_files f on f.id = e.job_file_id
     where e.direction = 'in' and e.vendor_request_id is not null and coalesce(e.attachment_count, 0) > 0 and e.message_id is not null
-      and f.enquiry_ref is not null and coalesce(f.mode, '') not in ('air', 'road') and f.bl_status in ('awaiting', 'correction_sent', 'correction_required')
+      and f.enquiry_ref is not null and coalesce(f.mode, '') not in ('air', 'road')
+      and (f.bl_status in ('awaiting', 'correction_sent', 'correction_required') or (f.bl_status = 'customer_confirmed' and f.final_bl_no is null))
       and e.created_at > now() - interval '5 days'
-      and not exists (select 1 from jf_documents d where d.email_id = e.id and d.doc_type = 'bl_draft')
+      and not exists (select 1 from jf_documents d where d.email_id = e.id and d.doc_type in ('bl_draft', 'bill_of_lading'))
       and not exists (select 1 from shipment_reminders r where r.job_file_id = f.id and r.kind = 'bl_mail_' || e.id)   -- opened once (its own mark: the booking reader counts tries too)
     order by e.created_at desc limit $1`, [n]);
 }
@@ -110,18 +112,32 @@ export async function readBlDraftMail(actor: Actor, emailId: string) {
     const type = String(a.contentType).toLowerCase();
     const r = await readDraft(f, blockOf(buf, type));
     if (!r.is_bl) continue;
+    const final = f.bl_status === 'customer_confirmed';           // after the customer's OK, the next BL from the agent is the final one
+    if (final && !r.is_final) continue;
     const { fileStore } = await import('./storage');
     const { randomUUID } = await import('crypto');
     const key = `jobfiles/${f.id}/${randomUUID()}.${type.includes('pdf') ? 'pdf' : type.includes('png') ? 'png' : 'jpg'}`;
     await fileStore().write(key, buf, type);
     const doc = await one(`insert into jf_documents (job_file_id, doc_type, file_name, storage_path, mime_type, size_bytes, version, description, uploaded_by, email_id)
-      values ($1, 'bl_draft', $2, $3, $4, $5, 1, $6, $7, $8) returning id`,
-      [f.id, String(a.name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150), key, type, buf.length, `BL draft from the email of ${e.from_name || e.from_addr} (read by AI)`, actor.id, e.id]);
+      values ($1, $9, $2, $3, $4, $5, 1, $6, $7, $8) returning id`,
+      [f.id, String(a.name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150), key, type, buf.length,
+        `${final ? 'Final BL' : 'BL draft'} from the email of ${e.from_name || e.from_addr} (read by AI)`, actor.id, e.id, final ? 'bill_of_lading' : 'bl_draft']);
     const { blAction } = await import('./routing');
+    const { is_bl, is_final, bl_no, ...result } = r;
+    const tell = (evt: string, detail: string) => import('./notify').then((n) => n.notifyGroup(pool(), null, f.id, evt, detail.slice(0, 160))).catch(() => {});
+    const diffs = result.differences.length ? `${result.differences.length} difference${result.differences.length > 1 ? 's' : ''} with the shipment: ${result.differences.map((d: any) => d.field).join(', ')}` : 'no differences with the shipment';
+    if (final) {
+      // the final BL: its number and file go on the shipment (the normal "Final BL received" step)
+      const no = r.bl_no || (await one('select bl_no from bl_drafts where job_file_id = $1 order by version desc limit 1', [f.id]))?.bl_no;
+      if (!no) return { saved: false, why: 'no BL number on the final BL' };
+      await blAction(actor, f.id, { step: 'final', bl_no: no, document_id: doc.id });
+      await tell('bl_final', `Final BL ${no} received and saved by the AI — ${diffs}`);
+      return { saved: true, final: true, bl_no: no, differences: result.differences.length };
+    }
     await blAction(actor, f.id, { step: 'receive', document_id: doc.id, bl_no: r.bl_no || undefined });
-    const { is_bl, bl_no, ...result } = r;
     const cur = await one('select id, version from bl_drafts where job_file_id = $1 order by version desc limit 1', [f.id]);
     await q('update bl_drafts set ai_check = $2, ai_checked_at = now() where id = $1', [cur.id, JSON.stringify({ ...result, version: cur.version })]);
+    await tell(cur.version > 1 ? 'bl_revised' : 'bl_draft_received', `${cur.version > 1 ? 'Revised BL draft' : 'BL draft'} v${cur.version} saved by the AI from ${e.from_name || e.from_addr} — ${diffs}`);
     return { saved: true, version: cur.version, differences: result.differences.length };
   }
   return { saved: false };
@@ -159,9 +175,14 @@ Decide what THEY answered (our earlier email is often quoted below — ignore it
   const answers = { answer, corrections: String(x?.corrections ?? '').slice(0, 2000) || null, quote: String(x?.quote ?? '').slice(0, 200) || null };
   await q(`insert into ai_suggestions (job_file_id, email_id, kind, status, summary, answers, model, read_by) values ($1, $2, 'bl_reply', $3, $4, $5, $6, $7)`,
     [e.job_file_id, emailId, answer === 'other' ? 'nothing' : 'open', String(x?.summary ?? '').slice(0, 300), JSON.stringify(answers), model, actor.id]);
-  if (answer !== 'other') await (await import('./notify')).notifyGroup(pool(), actor, e.job_file_id, answer === 'confirmed' ? 'bl_confirmed' : 'bl_correction',
-    answer === 'confirmed' ? 'the customer\'s email says the BL draft is OK — record it' : `the customer asks for corrections — ${answers.corrections ?? ''}`.slice(0, 160)).catch(() => {});
-  return { read: true, answer };
+  if (answer === 'other') return { read: true, answer };
+  // 30 Nov: recorded by itself (the normal BL step), and everyone handling the shipment is told — the coordinator too
+  const sug = await one(`select id from ai_suggestions where email_id = $1 and kind = 'bl_reply'`, [emailId]);
+  const done = await blReplyAction(actor, e.job_file_id, { action: 'record', id: sug.id }).then(() => true).catch(() => false);
+  const what = answer === 'confirmed' ? 'the customer confirmed the BL draft' : `the customer asks for corrections — ${answers.corrections ?? ''}`;
+  await (await import('./notify')).notifyGroup(pool(), null, e.job_file_id, answer === 'confirmed' ? 'bl_confirmed' : 'bl_correction',
+    `${what}${done ? ' (recorded by the AI)' : ' — open the BL tab to record it'}`.slice(0, 160)).catch(() => {});
+  return { read: true, answer, recorded: done };
 }
 
 /** "Record" / "Dismiss" on the customer's answer read by the AI. */

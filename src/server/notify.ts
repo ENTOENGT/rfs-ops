@@ -19,7 +19,7 @@ export const EVENTS: [string, string][] = [
   ['booking_requested', 'Booking requested'], ['booking_confirmed', 'Booking confirmed'],
   ['vessel_changed', 'Vessel details received or changed'], ['prealert_received', 'Pre-alert received'], ['prealert_verified', 'Pre-alert verified'],
   ['bl_draft_received', 'BL draft received'], ['bl_draft_sent', 'BL draft sent to customer'], ['bl_correction', 'Customer asks for BL correction'],
-  ['bl_revised', 'Revised BL draft received or sent'], ['bl_confirmed', 'BL draft confirmed by customer'],
+  ['bl_revised', 'Revised BL draft received or sent'], ['bl_confirmed', 'BL draft confirmed by customer'], ['bl_final', 'Final BL received'],
   ['handed_over', 'Operational job created and handed over'], ['email_saved', 'Email saved on the shipment'],
   // migration 042: tracking and reminders
   ['sailed', 'Vessel sailed'], ['arrived', 'Vessel arrived'], ['etd_passed', 'ETD passed — sailing not confirmed'],

@@ -39,7 +39,8 @@ export async function answerInfo(token: string) {
   const a = await byToken(token);
   const lines = await q(`select quantity, sell_rate, optional from quotation_lines where quotation_id = $1 and ($2::uuid is null or route_id = $2)`, [a.quotation_id, a.route_id]);
   const { quoteTotals } = await import('./quotations');
-  const t = quoteTotals(lines.map((l) => ({ ...l, cost_rate: '0' })));
+  const { customerRounded } = await import('../lib/quoteRound');
+  const t = quoteTotals(customerRounded(lines).lines.map((l) => ({ ...l, cost_rate: '0' })));   // the rounded total the customer was sent
   const others = await one(`select count(*)::int n from quote_answers where quotation_id = $1 and version_no = $2`, [a.quotation_id, a.version_no]);
   return {
     company: String(await getSetting('company_name', 'Reliance Freight Systems')), quote_no: a.quote_no, version_no: a.version_no, customer_name: a.customer_name,

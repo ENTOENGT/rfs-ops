@@ -26,6 +26,8 @@ const FIELDS: [string, string, string, string?][] = [
   ['company_trn', 'Company TRN (on quotations)', 'text'],
   ['quote_vat_note', 'VAT note on quotations', 'text', 'Printed under the total on every quotation'],
   ['jobfile_docs_required_to_close', 'Job Files need their documents to close', 'onoff', 'On: every required document must be approved or marked not needed before a Job File closes'],
+  ['quote_salesman_margin_pct', 'Quotations: Salesman approval below margin (%)', 'number', 'Below this margin, a quotation made by someone else needs the Salesman\'s approval'],
+  ['quote_salesman_value_aed', 'Quotations: Salesman approval above (AED)', 'number', 'Above this total (in AED), a quotation made by someone else needs the Salesman\'s approval'],
   ['quote_min_margin_pct', 'Quotations: minimum margin (%)', 'number', 'Below this, a quotation needs approval by a manager before it goes out'],
   ['quote_validity_days', 'Quotations: rates valid for (days)', 'number', 'Default validity of a new quotation'],
 ];

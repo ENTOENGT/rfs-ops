@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { AiQuoteReply } from '@/components/AiQuoteReply';
 import { QuoteAnswers, QuoteDetails } from '@/components/QuoteDetails';
+import { NegotiatePanel } from '@/components/NegotiatePanel';
 import { routeLabel } from '@/lib/routingRules';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -143,6 +144,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
         {d.enquiry_ref && <span className="muted small"> · Enquiry Ref {d.enquiry_ref}{d.shipping_ref && ` · Shipping Ref ${d.shipping_ref}`}{d.job_no && ` · Job No. ${d.job_no}`}</span>}</div>}
       {sellingView && d.job_file_id && ['sent', 'approved', 'accepted', 'rejected'].includes(d.status) && <AiQuoteReply quotationId={d.id} onChanged={load} />}
       <QuoteAnswers d={d} onSaved={(r) => { setD(r); setOk('Marked handled'); }} />
+      {['sent', 'approved'].includes(d.status) && d.totals.cost_total !== undefined && d.totals.sell_total !== undefined && <NegotiatePanel key={`${d.id}-${d.version_no}`} d={d} act={act} />}
       {confirmOpen && <ConfirmModal d={d} onClose={() => setConfirmOpen(false)} act={act} />}
       {d.rate_warnings?.length > 0 && <div className="msg warn"><b>Another vendor gave a lower price for the same request.</b>
         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{d.rate_warnings.map((w: string) => <li key={w}>{w}</li>)}</ul></div>}
@@ -188,7 +190,9 @@ export default function Quotation({ params }: { params: { id: string } }) {
                 <span className="spacer" />{o.sell_total && <b>{fmtMoney(o.sell_total, d.currency)}</b>}{o.margin && Number(o.margin) < 0 && <span className="flag">loss</span>}</div>)}</div>}
             <dl className="kv" style={{ marginTop: 12 }}>
               {d.totals.cost_total !== undefined && <><dt>Total cost</dt><dd>{fmtMoney(d.totals.cost_total, cur)}</dd></>}
-              {d.totals.sell_total !== undefined && <><dt>Total to customer</dt><dd><b>{fmtMoney(d.totals.sell_total, cur)}</b></dd></>}
+              {d.totals.sell_total !== undefined && <><dt>Total to customer</dt><dd><b>{fmtMoney(d.totals.sell_total, cur)}</b>
+                {d.round_off && Number(d.round_off.total) !== 0 && <div className="muted small" title="The customer copy, email and answer page show each total to the nearest 10. The difference is inside the biggest line; no rounding line is shown to the customer.">
+                  Customer sees it rounded: {fmtMoney(String(Number(d.totals.sell_total) + Number(d.round_off.total)), cur)} (round-off {Number(d.round_off.total) > 0 ? '+' : ''}{Number(d.round_off.total).toFixed(2)})</div>}</dd></>}
               {d.totals.margin !== undefined && <><dt>Margin</dt><dd>{fmtMoney(d.totals.margin, cur)}{d.totals.margin_pct !== null && ` (${d.totals.margin_pct}%)`}
                 {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}%</span>}</dd></>}
             </dl>

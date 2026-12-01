@@ -28,6 +28,8 @@ const notes = async (u: Actor, event?: string) => (await q(`select event, title 
 
 before(async () => {
   await resetDb();
+  // these flows check the Salesman's approval step: since 1 Dec it is needed only below 5% margin / above AED 100,000 — made always here
+  await (await import('../src/server/db')).q(`update settings set value = '100'::jsonb where key = 'quote_salesman_margin_pct'`);
   admin = (await loadActor((await one("select id from users where email='admin@company.local'")).id))!;
   mgr = await mkUser(admin, 'Manny Manager', 'commercials_manager', undefined, { division: 'imports' });
   mgrX = await mkUser(admin, 'Exa Manager', 'commercials_manager', undefined, { division: 'exports' });

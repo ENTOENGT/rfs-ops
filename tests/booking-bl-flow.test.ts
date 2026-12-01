@@ -86,7 +86,7 @@ test('BL draft: goes to the customer with its file; the AI checks it and reads t
   await rt.blAction(cora, fileId, { step: 'receive', document_id: doc, bl_no: 'MSCUNB1' });
   const d: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'bl_draft_to_customer' });
   assert.deepEqual(d.attach, { name: 'bl-draft-1.pdf', href: `/api/jf-files/${doc}` });
-  const { checkBlDraft, readBlReply, blAiBox, blReplyAction, blReplies } = await import('../src/server/blai');
+  const { checkBlDraft, readBlReply, blAiBox, blReplies } = await import('../src/server/blai');
   ai.bl_draft_check = { differences: [{ field: 'Shipper', on_draft: 'Ganesh Rice Mill', on_record: 'Ganesh Rice Mills, Plot 4' }], not_on_draft: ['Notify party'], summary: 'Two points to check' };
   const box: any = await checkBlDraft(cora, fileId);
   assert.equal(box.draft.ai_check.differences[0].field, 'Shipper');
@@ -98,10 +98,9 @@ test('BL draft: goes to the customer with its file; the AI checks it and reads t
   const waiting = await blReplies(5);
   assert.equal(waiting.length, 1);
   ai.bl_customer_answer = { answer: 'corrections', corrections: 'Notify party: Red Chief Trading', quote: 'Please change the notify party' };
-  await readBlReply(cora, waiting[0].id);
-  const b2: any = await blAiBox(cora, fileId);
-  assert.equal(b2.replies[0].answers.answer, 'corrections');
-  await blReplyAction(cora, fileId, { action: 'record', id: b2.replies[0].id });
+  // 30 Nov: recorded by itself, and the coordinator is told too
+  assert.equal((await readBlReply(cora, waiting[0].id) as any).recorded, true);
+  assert.ok(await one(`select 1 from notifications where user_id = $1 and job_file_id = $2 and event = 'bl_correction' and title like '%recorded by the AI%'`, [cora.id, fileId]));
   const g: any = await getJobFile(cora, fileId);
   assert.equal(g.bl_status, 'correction_required');
   assert.equal(g.bl_drafts[0].correction_notes, 'Notify party: Red Chief Trading');
@@ -149,4 +148,23 @@ test('30 Nov: the agent emails the BL draft — the AI sees it is a BL, saves it
   const chk = (await one('select ai_check from bl_drafts where job_file_id = $1', [f2])).ai_check;
   assert.equal(chk.differences[0].on_draft, 'ENTOEN GENERAL TRADNG');
   assert.deepEqual(await blDraftMails(5), [], 'each email is opened once');
+  assert.ok(await one(`select 1 from notifications where user_id = $1 and job_file_id = $2 and event = 'bl_draft_received' and title like '%saved by the AI%'`, [cora.id, f2]));
+  // the customer confirms; then the agent's next BL is the final one: number and file saved, everyone told
+  await rt.blAction(cora, f2, { step: 'send', sent_to: 'buy@redchief.in' });
+  await rt.blAction(cora, f2, { step: 'confirm', evidence_note: 'Customer confirmed by email 30 Nov' });
+  await q(`insert into outlook_inbox (user_id, ms_message_id, internet_message_id, from_addr, subject, received_at, status) values ($1, 'MS-fin1', '<fin1@agent>', 'rates@msc-agency.com', 's', now(), 'filed')`, [cora.id]);
+  await tx((c) => fileOnShipment(c, cora, f2, mail('fin1'), 'tag'));
+  await q(`update email_messages set vendor_request_id = $1 where message_id = '<fin1@agent>'`, [book.id]);
+  ol.setNetwork((async (u: any) => {
+    const s = String(u); const j = (x: any) => new Response(JSON.stringify(x), { status: 200 });
+    if (/MS-fin1\/attachments\?/.test(s)) return j({ value: [{ id: 'A1', name: 'Original BL HLDUB3011260.pdf', contentType: 'application/pdf', size: 900, isInline: false }] });
+    if (/MS-fin1\/attachments\/A1/.test(s)) return j({ contentBytes: Buffer.alloc(900, 2).toString('base64') });
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch);
+  ai.bl_draft_check = { is_bl_draft: true, is_final: true, bl_no: 'HLDUB3011260', differences: [], not_on_draft: [] };
+  await runBackgroundReads(3);
+  const fin: any = await getJobFile(cora, f2);
+  assert.equal(fin.final_bl_no, 'HLDUB3011260');
+  assert.ok(fin.final_bl_document_id);
+  assert.ok(await one(`select 1 from notifications where user_id = $1 and job_file_id = $2 and event = 'bl_final'`, [cora.id, f2]));
 });

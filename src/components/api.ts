@@ -26,3 +26,21 @@ export const fmtDate = (v?: string | null) =>
 export const fmtDateTime = (v?: string | null) =>
   v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
 export const slot = (a?: string | null, b?: string | null) => (a ? `${a.slice(0, 5)}${b ? '–' + b.slice(0, 5) : ''}` : '—');
+
+/**
+ * Point 5 (1 Dec): after "Fill in", go to what was filled — the first row whose heading is one of these labels (page shown, not
+ * the top) — and light it up for a moment. Nothing happens when it is not on the page.
+ */
+export function flashField(labels: string[], wait = 450) {
+  if (typeof document === 'undefined' || !labels.length) return;
+  setTimeout(() => {
+    const want = labels.map((l) => l.toLowerCase());
+    const el = [...document.querySelectorAll<HTMLElement>('dt, label.f > span, h2, h3')].find((x) => want.includes((x.textContent ?? '').replace(/\s*\*$/, '').trim().toLowerCase()));
+    if (!el) return;
+    const box = el.tagName === 'SPAN' ? el.parentElement! : el;
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const all = [box, ...(box.tagName === 'DT' && box.nextElementSibling ? [box.nextElementSibling as HTMLElement] : [])];
+    all.forEach((x) => x.classList.add('ai-flash'));
+    setTimeout(() => all.forEach((x) => x.classList.remove('ai-flash')), 3000);
+  }, wait);
+}

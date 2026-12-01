@@ -1,4 +1,15 @@
-RFS CRM — fix 30 Nov: the AI reads the BL draft from the agent's email
+RFS CRM — 1 Dec, commit 4 part 1 (quotation)
+Includes the 30 Nov BL files too, so it works whether or not you uploaded rfs-crm-30nov-bl-automatic.zip.
 
-No database change. Upload these files to GitHub in ONE commit (same folders).
-Commit message: "Read the BL draft from the agent email"
+1. Supabase → SQL Editor → paste db/migrations/049_quotation_rules.sql → Run. (Safe to run twice.)
+2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, docs, src, tests).
+   Commit message: "Commit 4 part 1 – quotation". One commit.
+3. Wait for Netlify to finish, then open the CRM.
+
+What changed:
+- Point 1: the Salesman approves only below 5% margin or above AED 100,000 (Settings). The manager step below the Settings minimum stays.
+- Point 4: emails end with "Thanks and Regards," above your signature picture (no second name card).
+- Point 10: vendor lines in two currencies are kept, each in its own currency, with the Settings exchange rate shown.
+- Points 11/12: quotation page → "Customer's target price": match it from our margin, or ask the vendor a rate worked out from THEIR rate.
+- Point 13: the customer sees totals to the nearest 10 (no rounding line); the CRM shows the real figure and the round-off.
+- Points 5/14: AI suggestions grouped by section, no repeats, a Close button; after "Fill in" the page goes to the filled row.

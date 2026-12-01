@@ -77,7 +77,9 @@ async function signature(actor: Actor) {
   const me = await one('select full_name, email, mobile from users where id = $1', [actor.id]);
   const co: Record<string, string> = {};
   for (const k of ['company_name', 'company_phone', 'company_email']) co[k] = String(await getSetting(k, ''));
-  return ['Best regards,', me?.full_name ?? actor.full_name, co.company_name, [co.company_phone && `Tel: ${co.company_phone}`, me?.mobile && `Mobile: ${me.mobile}`].filter(Boolean).join(' · '),
+  // point 4: with a signature picture (it goes under the email), only "Thanks and Regards," — no second name card
+  if (await one('select 1 from user_signatures where user_id = $1', [actor.id])) return 'Thanks and Regards,';
+  return ['Thanks and Regards,', me?.full_name ?? actor.full_name, co.company_name, [co.company_phone && `Tel: ${co.company_phone}`, me?.mobile && `Mobile: ${me.mobile}`].filter(Boolean).join(' · '),
     me?.email && !String(me.email).endsWith('.local') ? me.email : co.company_email].filter(Boolean).join('\n');
 }
 
@@ -172,16 +174,14 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
           Shipper: p?.shipper || null, Consignee: p?.consignee || [p?.customer_name, p?.customer_address].filter(Boolean).join(', ') || null, NotifyParty: p?.notify_party || null,
         };
       })() : {}),
-      // 27 Nov: the customer's target from "Negotiate" on the quotation email (the person changes it to the cost needed)
-      TargetRate: await (async () => { const t = await one(`select a.target_rate, a.target_currency from quote_answers a join quotation_lines l on l.quotation_id = a.quotation_id
-          and (a.route_id is null or l.route_id = a.route_id) where l.vendor_request_id = $1 and a.answer = 'negotiate' and a.target_rate is not null order by a.answered_at desc limit 1`, [r.id]);
-        return t ? `a rate of ${money(t.target_rate, t.target_currency || 'USD')}` : '[the rate you need]'; })(),
+      // point 11 (1 Dec): the rate worked out from the vendor's own rate (Negotiate on the quotation) — never the customer's selling target
+      TargetRate: r.target_cost && actor.fin.buyingView ? `a rate of ${money(r.target_cost, r.target_currency || r.currency || 'USD')}` : '[the rate you need]',
       // 26 Nov: the rate we are booking on, as the vendor quoted it (their own figure; only people who see cost get the amount)
       AgreedRate: `Your quotation: ${[r.vendor_reference && `ref. ${r.vendor_reference}`, `our request ${r.request_no}`, r.carrier, r.routing,
         actor.fin.buyingView && r.quoted_cost ? `${money(r.quoted_cost, r.currency || 'USD')}` : null, r.rate_valid_until && `valid until ${D(r.rate_valid_until)}`].filter(Boolean).join(' · ')}`,
       Greeting: `Dear ${r.vendor_contact ? r.vendor_contact.split(' ')[0] : `${r.vendor_name} team`},`, Signature: await signature(actor) };
     const t = await fromTemplate(key!, f, vals);
-    const warn = key === 'target_rate_request' ? 'The figure is the customer\'s target (selling price). Change it to the cost you need from the vendor before sending.' : undefined;
+    const warn = key === 'target_rate_request' && !r.target_cost ? 'Work out the rate to ask for first: "Negotiate" on the quotation. The customer\'s target has our margin in it — never send it to the vendor.' : undefined;
     return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key };
   }
   // other services (trucking, customs, storage…) keep the plain request
@@ -201,7 +201,14 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
 // ------------------------------------------------------------ quotation (selling only)
 async function quotationDraft(actor: Actor, id: string, key?: string): Promise<Draft> {
   if (!actor.fin.sellingView) throw new ApiError(403, 'FORBIDDEN', 'You need to see selling prices to send a quotation');
-  const d = await getQuotation(actor, id);
+  const d: any = await getQuotation(actor, id);
+  { // point 13: the customer sees each total rounded to the nearest 10, no rounding line
+    const { customerRounded } = await import('../lib/quoteRound');
+    const r = customerRounded(d.lines);
+    const tot = (ls: any[]) => (ls.filter((l) => !l.optional).reduce((t, l) => t + Math.round(Number(l.sell_amount) * 100), 0) / 100).toFixed(2);
+    d.lines = r.lines; d.totals = { ...d.totals, sell_total: tot(r.lines) };
+    d.options = (d.options ?? []).map((o: any) => ({ ...o, sell_total: tot(r.lines.filter((l: any) => l.route_id === o.id)) }));
+  }
   if (!d.can.customer_copy) throw new ApiError(409, 'QUOTE_NOT_READY', 'Only an approved quotation that has not expired can go to the customer.');
   const recipients = await customerRecipients(actor, d.customer_id, d.job_file_id ?? null);
   const cur = d.currency;
