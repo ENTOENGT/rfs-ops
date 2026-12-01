@@ -17,6 +17,8 @@ export const EMAIL_TEMPLATES: [string, string, EmailContext, string, string][] =
   ['booking_query', 'Booking confirmation — please check', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nThank you for the booking confirmation. Before we proceed, please check the following:\n\n{{BookingQuestions}}\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   // 27 Nov: the cut-off / loading date has passed and no BL draft has come
+  ['bl_release_instruction', 'BL release instruction', 'vendor', '{{ThreadSubject}}',
+    '{{Greeting}}\n\nOur customer has confirmed the BL release for booking {{BookingReference}} (BL {{BLNumber}}): {{BLRelease}}.\n\nPlease issue / release the BL accordingly and confirm.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   ['bl_draft_followup', 'Loading status and BL draft', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nPlease confirm the loading status of booking {{BookingReference}} (vessel {{VesselName}}, ETD {{ETD}}) and send us the BL draft for checking.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   ['booking_followup', 'Booking confirmation follow-up', 'vendor', '{{ThreadSubject}}',
@@ -48,7 +50,7 @@ export const EMAIL_TEMPLATES: [string, string, EmailContext, string, string][] =
   ['bl_revised_to_customer', 'Revised BL draft to customer', 'shipment', '{{ThreadSubject}}',
     '{{Greeting}}\n\nPlease find attached the revised BL draft with the corrections you asked for.\n\nPlease check it and reply to confirm.\n\n{{Signature}}'],
   ['bl_final_confirmation', 'Final BL confirmation', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for confirming the BL draft. The final BL {{BLNumber}} will be issued on that basis.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for confirming the BL draft. The final BL {{BLNumber}} will be issued on that basis.\n\nPlease confirm how you would like the BL to be released:\n- Original BL\n- Telex release\n- Sea waybill\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   ['handover_notification', 'Handover notification', 'shipment', '{{ThreadSubject}}',
     '{{Greeting}}\n\nYour shipment is booked and has been handed over to our operations team under Job No. {{OperationalJobNumber}}. Please use this number with {{EnquiryReference}} in all messages.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
 ];
@@ -78,6 +80,7 @@ export const PLACEHOLDERS: [string, string, EmailContext[]][] = [
   ['Greeting', '"Dear …," for the ticked recipient', ['vendor', 'quotation', 'shipment']],
   ['Signature', 'Your name, company, phone and email', ['vendor', 'quotation', 'shipment']],
   ['VendorName', 'Agent / carrier name', ['vendor']],
+  ['BLRelease', 'How the BL is released (Original BL, Telex release, Sea waybill) as the customer confirmed', ['vendor', 'shipment']],
   ['RequestNumber', 'Rate / booking request number', ['vendor']],
   ['RequestDetails', 'What was asked of the vendor', ['vendor']],
   ['NeededBy', '"We need your rate by …" line', ['vendor']],

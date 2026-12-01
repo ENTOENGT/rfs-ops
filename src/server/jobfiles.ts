@@ -358,7 +358,7 @@ export const COMMERCIAL_VIEWS: Record<string, string> = {
   c_open: `f.stage not in ('handed_over','lost','cancelled')`,
   c_enquiry: `f.stage = 'enquiry'`, c_rates: `f.stage = 'rates_requested'`, c_quoting: `f.stage in ('rates_received','quotation_draft')`,
   c_approval: `f.stage = 'pending_approval'`, c_sent: `f.stage = 'sent_to_customer'`, c_confirmed: `f.stage = 'customer_confirmed'`,
-  c_booking: `f.stage = 'booking_requested'`, c_prealert: `f.stage in ('booking_confirmed','prealert_awaited','prealert_received')`,
+  c_booking: `f.stage = 'booking_requested'`, c_prealert: `f.stage in ('prealert_awaited','prealert_received')`,   // point 2: after sailing
   c_prealert_received: `f.stage = 'prealert_received'`, c_awaiting_job: `f.stage = 'prealert_verified'`,
   c_handed_over: `f.stage = 'handed_over' and f.handed_over_at is not null`, c_lost: `f.stage in ('lost','cancelled')`,
   // UI redesign: dashboard and Bookings menu views (Part G2 data)
@@ -525,6 +525,8 @@ export async function getJobFile(actor: Actor, id: string) {
       (select count(*)::int from quote_answers a join quotations x on x.id = a.quotation_id where x.job_file_id = $1 and a.answer is not null and a.handled_at is null) answers`, [id]) : null;
   return {
     availability, approved_rate: approvedRate, open_items: open,
+    // point 17: the vendor's invoice against the agreed rate (people who see cost only)
+    vendor_invoices: actor.fin.buyingView ? await (await import('./prealertai')).invoiceChecks(id) : [],
     ...shape({ ...f, ...extra }), search_text: undefined, quotation_id: quotation ? f.quotation_id : undefined, quotation,
     prealert, booking, lcl, old_cases: oldCases, cargo_lines: cargoLines, routes, legs, bl_drafts: blDrafts, email_subject: (await import('./emails')).threadSubject({ ...f, ...extra }), containers, milestones, events, ...work, checklist: docList, documents, docs_required_to_close: docsRequired,
     quotations: quotations?.map((x) => ({ ...x, status_name: qStatusName(x.status), status_color: qStatusColor(x.status) })) ?? null, vendor_requests: vendorRequests,

@@ -35,6 +35,8 @@ export const RATE_SOURCES: [string, string][] = [['shipping_line', 'Direct shipp
   ['overseas_agent', 'Overseas agent'], ['agent_coordinator', 'Through Agent Coordinator'], ['other', 'Other']];
 export const rateSourceName = (c: string | null | undefined) => RATE_SOURCES.find(([s]) => s === c)?.[1] ?? '—';
 export const CHARGE_SECTIONS: [string, string][] = [['freight', 'Freight'], ['origin', 'Origin charges'], ['destination', 'Destination charges'], ['other', 'Other']];
+/** Point 15: how the BL is released to the consignee — only what the customer confirms, never assumed. */
+export const BL_RELEASE: [string, string][] = [['original', 'Original BL'], ['telex', 'Telex release'], ['seaway', 'Sea waybill'], ['express', 'Express release'], ['other', 'Other']];
 export const PREALERT_CHECKS: [string, string][] = [['check_vessel', 'Vessel / flight'], ['check_voyage', 'Voyage'], ['check_containers', 'Containers'],
   ['check_bl', 'BL / AWB'], ['check_etd', 'ETD'], ['check_eta', 'ETA']];
 export const RESPONSES: [string, string][] = [['accepted', 'Accepted'], ['revision_requested', 'Asked for changes'], ['declined', 'Declined'],
@@ -87,7 +89,12 @@ export function progressOf(d: any, today: string = new Date().toLocaleDateString
       : bl && ['sent_to_customer', 'revised_sent'].includes(bl) ? { text: 'BL draft with the customer. Waiting for their confirmation or corrections.', label: 'Open BL draft', tab: 'bl' }
       : bl === 'correction_required' ? { text: 'The customer asked for corrections. Send them to the agent.', label: 'Send corrections', tab: 'bl' }
       : bl === 'correction_sent' ? { text: 'Corrections sent to the agent. Waiting for the revised BL draft.', label: 'Open BL draft', tab: 'bl' }
-      : { text: 'Booking confirmed. Waiting for the pre-alert.', label: 'Open pre-alert', tab: 'overview' };
+      // point 15: after the customer confirms the BL — how it is released, asked and passed to the agent
+      : bl === 'customer_confirmed' && !d.bl_release_method ? { text: 'BL confirmed by the customer. Ask them how the BL is released: Original BL, Telex release or Sea waybill.', label: 'BL release', tab: 'bl' }
+      : bl === 'customer_confirmed' && !d.bl_release_sent_at ? { text: `Customer chose ${BL_RELEASE.find(([k]) => k === d.bl_release_method)?.[1] ?? d.bl_release_method}. Send the release instruction to the agent.`, label: 'BL release', tab: 'bl' }
+      // point 2: the pre-alert is followed up only once the sailing is confirmed
+      : !d.atd ? { text: `${bl ? 'BL done' : 'Booking confirmed'}. Confirm the ${d.mode === 'air' ? 'flight departed' : 'vessel sailed'}${d.etd ? ` (ETD ${String(d.etd).slice(0, 10)})` : ''} and check the details — the pre-alert comes after sailing.`, label: 'Confirm sailing', tab: 'overview' }
+      : { text: `Sailed on ${String(d.atd).slice(0, 10)}. Waiting for the pre-alert (MBL / HBL / invoice) from the agent.`, label: 'Open pre-alert', tab: 'overview' };
   }
   else if (now === 7) next = st === 'booking_requested' ? { text: `Booking sent${d.booking ? ` to ${d.booking.vendor_name}` : ''}. Waiting for the confirmation.`, label: 'Open booking', tab: 'booking' }
     : { text: 'Vendor confirmed availability.', label: 'Proceed to booking', tab: 'booking' };

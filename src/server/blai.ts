@@ -6,7 +6,7 @@
  *            suggestion; "Record" uses the normal BL steps in the person's name.
  */
 import { Actor } from './auth';
-import { bad, forbidden, notFound, one, pool, q } from './db';
+import { bad, forbidden, notFound, one, pool, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
 import { canEdit, loadFile } from './jobfiles';
 
@@ -118,10 +118,11 @@ export async function readBlDraftMail(actor: Actor, emailId: string) {
     const { randomUUID } = await import('crypto');
     const key = `jobfiles/${f.id}/${randomUUID()}.${type.includes('pdf') ? 'pdf' : type.includes('png') ? 'png' : 'jpg'}`;
     await fileStore().write(key, buf, type);
-    const doc = await one(`insert into jf_documents (job_file_id, doc_type, file_name, storage_path, mime_type, size_bytes, version, description, uploaded_by, email_id)
-      values ($1, $9, $2, $3, $4, $5, 1, $6, $7, $8) returning id`,
+    const doc = await one(`insert into jf_documents (job_file_id, doc_type, file_name, storage_path, mime_type, size_bytes, version, description, uploaded_by, email_id, content_hash, side)
+      values ($1, $9, $2, $3, $4, $5, 1, $6, $7, $8, $10, 'vendor') returning id`,
       [f.id, String(a.name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150), key, type, buf.length,
-        `${final ? 'Final BL' : 'BL draft'} from the email of ${e.from_name || e.from_addr} (read by AI)`, actor.id, e.id, final ? 'bill_of_lading' : 'bl_draft']);
+        `${final ? 'Final BL' : 'BL draft'} from the email of ${e.from_name || e.from_addr} (read by AI)`, actor.id, e.id, final ? 'bill_of_lading' : 'bl_draft',
+        (await import('crypto')).createHash('sha256').update(buf).digest('hex')]);   // point 18: the same file is not saved again
     const { blAction } = await import('./routing');
     const { is_bl, is_final, bl_no, ...result } = r;
     const tell = (evt: string, detail: string) => import('./notify').then((n) => n.notifyGroup(pool(), null, f.id, evt, detail.slice(0, 160))).catch(() => {});
@@ -149,6 +150,7 @@ const REPLY_TOOL = { name: 'bl_customer_answer', description: 'What the customer
     corrections: { type: 'string', description: 'When corrections: every change they ask for, in their words, one per line.' },
     quote: { type: 'string', description: 'The few words that show their answer (max 160 characters).' },
     summary: { type: 'string', description: 'One short sentence.' },
+    release_method: { type: 'string', enum: ['original', 'telex', 'seaway', 'express', 'other', 'not_said'], description: 'Point 15: how they want the BL released, ONLY if they say it (original BLs, telex / surrender, sea waybill, express). not_said otherwise.' },
   }, required: ['answer'] } };
 
 /** For the background reader: customer emails received after the draft went to them, not read yet. */
@@ -179,6 +181,9 @@ Decide what THEY answered (our earlier email is often quoted below — ignore it
   // 30 Nov: recorded by itself (the normal BL step), and everyone handling the shipment is told — the coordinator too
   const sug = await one(`select id from ai_suggestions where email_id = $1 and kind = 'bl_reply'`, [emailId]);
   const done = await blReplyAction(actor, e.job_file_id, { action: 'record', id: sug.id }).then(() => true).catch(() => false);
+  // point 15: they also said how the BL is released
+  if (done && answer === 'confirmed' && ['original', 'telex', 'seaway', 'express'].includes(x?.release_method))
+    await tx((c) => import('./blrelease').then((r) => r.recordRelease(c, null, e.job_file_id, { method: x.release_method, source: `read by the AI from ${e.from_name || e.from_addr}'s email` }))).catch(() => {});
   const what = answer === 'confirmed' ? 'the customer confirmed the BL draft' : `the customer asks for corrections — ${answers.corrections ?? ''}`;
   await (await import('./notify')).notifyGroup(pool(), null, e.job_file_id, answer === 'confirmed' ? 'bl_confirmed' : 'bl_correction',
     `${what}${done ? ' (recorded by the AI)' : ' — open the BL tab to record it'}`.slice(0, 160)).catch(() => {});

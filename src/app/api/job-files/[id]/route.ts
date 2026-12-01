@@ -20,6 +20,8 @@ const ACTIONS: Record<string, (a: any, id: string, b: any) => Promise<unknown>> 
   // Part G2: route options, vessel legs, BL drafts
   route: routeAction, vessel: vesselAction, bl: blAction,
   availability: availabilityAction,   // 26 Nov (Point 13)
+  'invoice-check': (a, id, b) => import('@/server/prealertai').then(async (m) => { await m.invoiceDecision(a, id, b); return getJobFile(a, id); }),   // point 17
+  'bl-release': (a, id, b) => import('@/server/blrelease').then((m) => m.blReleaseAction(a, id, b)),   // 1 Dec (point 15)
 };
 export const POST = route(async (req, { params }) => {
   const a = await requireActor(req);

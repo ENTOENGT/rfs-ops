@@ -13,7 +13,7 @@
  * People who can change the shipment only.
  */
 import { Actor } from './auth';
-import { ApiError, bad, forbidden, notFound, one, q, tx } from './db';
+import { ApiError, bad, forbidden, notFound, one, pool, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
 import { emailText } from './agent';
 import { readAttachments } from './attachments';
@@ -163,6 +163,9 @@ const TOOL = {
       containers: { type: 'array', items: { type: 'object', properties: { container_no: { type: 'string', description: '4 letters + 7 digits' }, size_type: { type: 'string' }, seal_no: { type: 'string' } } } },
       sailed_on: { type: 'string', description: 'YYYY-MM-DD — only when they say the vessel HAS sailed / departed' },
       arrived_on: { type: 'string', description: 'YYYY-MM-DD — only when they say it HAS arrived / discharged' },
+      change_reason: { type: 'string', description: 'Point 16: when they change something (vessel, dates, port, transshipment, line), the reason THEY give (rolled over, port congestion, blank sailing, omission…). Empty if no reason given.' },
+      loading_status: { type: 'string', description: 'Point 16: what they say about the container loading (loaded on …, delayed because …). Empty if not said.' },
+      bl_amendment: { type: 'string', description: 'Point 16: any change they make or ask on the BL. Empty if none.' },
       summary: { type: 'string', description: 'One short sentence: what this email says' },
       quote: { type: 'string', description: 'Their exact words that matter most (max 200 characters)' },
     },
@@ -226,11 +229,25 @@ Leave a field out when the email does not say it — never write "not stated", "
     if (!containers.some((c) => c.container_no === no)) containers.push({ container_no: no, size_type: txt(k?.size_type, 20), seal_no: txt(k?.seal_no, 40) });
   }
   const useful = Object.keys(fields).length > 0 || containers.length > 0;
-  const answers = { kind, fields, legs, containers, quote: txt(x?.quote, 200), email_date: iso(e.sent_at) };
+  const answers = { kind, fields, legs, containers, quote: txt(x?.quote, 200), email_date: iso(e.sent_at),
+    reason: txt(x?.change_reason, 300), loading: txt(x?.loading_status, 300), bl_amendment: txt(x?.bl_amendment, 300) };
   const s = await one(`insert into ai_suggestions (job_file_id, email_id, kind, vendor_request_id, status, summary, answers, unclear, model, read_by)
       values ($1, $2, 'booking', $3, $4, $5, $6, $7, $8, $9) on conflict (email_id, kind) do nothing returning *`,
     [fileId, emailId, vr.id, useful && !['declined', 'other'].includes(kind) ? 'open' : 'nothing', txt(x?.summary, 300) ?? '', JSON.stringify(answers), JSON.stringify(unclear), model, actor.id]);
+  // point 16: after the booking, a real change (not a routine email) is told to the coordinator at once, with what changed
+  const changes = s && f.stage !== 'booking_requested' ? customerChanges(f, fields) : [];
+  if (changes.length || (s && (answers.loading && /delay|roll|short|not loaded|shut ?out/i.test(answers.loading) || answers.bl_amendment)))
+    await (await import('./notify')).notifyGroup(pool(), null, fileId, 'shipment_change',
+      [changes.map((c) => `${c.label}: ${c.old ?? '—'} → ${c.new}`).join('; '), answers.loading, answers.bl_amendment && `BL: ${answers.bl_amendment}`, answers.reason && `reason: ${answers.reason}`]
+        .filter(Boolean).join(' · ').slice(0, 160) + ' — check and save', { also: [f.coordinator_id] }).catch(() => {});
   return { suggestion: s ?? await one(`select * from ai_suggestions where email_id = $1 and kind = 'booking'`, [emailId]) };
+}
+
+/** Point 16: the details the customer cares about (sailing, dates, ports, line, transshipment) that differ from the shipment. */
+const CUSTOMER_KEYS = ['vessel_flight', 'voyage', 'etd', 'eta', 'port_of_loading', 'port_of_discharge', 'carrier', 'routing_type'];
+export function customerChanges(f: any, fields: Record<string, unknown>) {
+  return CUSTOMER_KEYS.filter((k) => fields[k] !== undefined && current(f, k) && !same(current(f, k), fields[k]))
+    .map((k) => ({ key: k, label: fieldOf(k)![1], old: current(f, k), new: fields[k] }));
 }
 
 // ------------------------------------------------------------------ Save booking / Dismiss
@@ -258,6 +275,7 @@ export async function applyBooking(actor: Actor, id: string, b: any) {
     .filter((no: string) => /^[A-Z]{4}\d{7}$/.test(no)).map((no: string) => (s.answers.containers ?? []).find((k: any) => k.container_no === no) ?? { container_no: no });
   for (const k of conts) if (!containerCheckOk(k.container_no)) throw bad(`Container ${k.container_no}: the last digit does not match (check digit) — check the number`);
   if (!Object.keys(want).length && !conts.length) throw bad('Nothing new to save — tick at least one detail, or Dismiss');
+  const forCustomer = f.stage !== 'booking_requested' ? customerChanges(f, want) : [];
   const who = s.answers?.email_date ? `the line's / agent's email of ${s.answers.email_date}` : "the line's / agent's email";
   const note = `From ${who} (AI reading, checked)`;
   const done = new Set<string>();
@@ -295,9 +313,12 @@ export async function applyBooking(actor: Actor, id: string, b: any) {
     }
     if (added.length) await event(c, actor, f.id, { kind: 'edit', title: `Container${added.length === 1 ? '' : 's'} added`, field: 'Containers', new_value: added.join(', '), remarks: note });
     const n = (await import('./notify')).notifyGroup;
-    if (want.atd) await n(c, actor, f.id, 'sailed', `on ${want.atd}`);
+    if (want.atd) { await n(c, actor, f.id, 'sailed', `on ${want.atd}`); await (await import('./commercial')).sailedNow(c, actor, f.id, want.atd); }
     if (want.ata) await n(c, actor, f.id, 'arrived', `on ${want.ata}`);
     if (want.etd || want.eta) await c.query(`insert into shipment_reminders (job_file_id, kind, for_date) values ($1, 'eta', $2) on conflict do nothing`, [f.id, want.eta ?? iso(g.eta)]);
+    // point 16: what changed for the customer waits on the shipment until they are told ("Tell the customer")
+    if (forCustomer.length) await c.query(`update job_files set customer_change = $2 where id = $1`,
+      [f.id, JSON.stringify({ changes: forCustomer, reason: s.answers?.reason ?? null, at: new Date().toISOString(), source: who })]);
     await c.query(`update ai_suggestions set status = 'applied', applied_keys = $2, decided_by = $3, decided_at = now() where id = $1`,
       [id, JSON.stringify([...Object.keys(want), ...(added.length ? ['containers'] : [])]), actor.id]);
     await c.query(`insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1, $2, $3, $4, $5)`,
@@ -368,6 +389,7 @@ export async function markTracking(actor: Actor, fileId: string, b: any) {
     await c.query(`update job_files set ${col} = $2, updated_at = now() where id = $1`, [fileId, d]);
     await event(c, actor, fileId, { kind: 'edit', title: d ? label : `${label} taken off`, field: label, old_value: iso(f[col]), new_value: d, remarks: String(b?.note ?? '').slice(0, 300) || null });
     if (d) await (await import('./notify')).notifyGroup(c, actor, fileId, what, `on ${d}`);
+    if (d && what === 'sailed') await (await import('./commercial')).sailedNow(c, actor, fileId, d);
   });
   return trackingFor(actor, fileId);
 }

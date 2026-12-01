@@ -167,6 +167,7 @@ async function shipmentVals(f: any, forVendor: boolean) {
     CoordinatorName: f.coordinator_name, Origin: f.origin ?? f.port_of_loading, Destination: f.destination ?? f.port_of_discharge,
     ShipmentMode: label(MODES, f.mode), CargoDetails: cargo, BookingReference: f.booking_reference, VesselName: f.vessel_flight, VoyageNumber: f.voyage,
     ETD: D(f.etd), ETA: D(f.eta), BLNumber: f.mbl_mawb ?? f.hbl_hawb, ShipmentDetails: details,
+    BLRelease: f.bl_release_method ? `${(await import('./blrelease')).releaseName(f.bl_release_method)}${f.bl_release_note ? ` (${f.bl_release_note})` : ''}` : null,
   } as Record<string, string | null>;
 }
 /** Fill a template; returns the draft fields. */
@@ -317,7 +318,7 @@ async function quotationDraft(actor: Actor, id: string, key?: string): Promise<D
 }
 
 // ------------------------------------------------------------ shipment emails to the customer
-const UPDATES: [string, string][] = [['parties_needed', 'Shipper / consignee details needed'], ['space_unavailable', 'Quoted sailing not available'], ['booking_confirmed', 'Booking confirmed'], ['departed', 'Departed'], ['arrived', 'Arrived'],
+const UPDATES: [string, string][] = [['schedule_change', 'Change to your shipment'], ['parties_needed', 'Shipper / consignee details needed'], ['space_unavailable', 'Quoted sailing not available'], ['booking_confirmed', 'Booking confirmed'], ['departed', 'Departed'], ['arrived', 'Arrived'],
   ['customs_cleared', 'Customs cleared'], ['delivered', 'Delivered'], ['documents_needed', 'Documents needed from customer'], ['general', 'General update']];
 async function jobFileDraft(actor: Actor, id: string, choice: string): Promise<Draft> {
   const g = await getJobFile(actor, id);
@@ -342,6 +343,9 @@ async function jobFileDraft(actor: Actor, id: string, choice: string): Promise<D
     documents_needed: missing.length ? `To avoid delays, please send us the following documents for your shipment:\n${missing.join('\n')}` : 'Please send us the documents for your shipment.',
     general: 'Please see the latest update on your shipment below.',
     // 27 Nov: before booking — the shipper (collection) and notify party, asked once
+    // point 16: what changed (old → new) and the reason the agent / line gave
+    schedule_change: (() => { const ch = f.customer_change; if (!ch?.changes?.length) return 'Please note a change to your shipment, as below.';
+      return `Please note the following change to your shipment:\n${ch.changes.map((x: any) => `- ${x.label}: ${/^\d{4}-\d{2}-\d{2}$/.test(String(x.old)) ? D(x.old) : x.old} → ${/^\d{4}-\d{2}-\d{2}$/.test(String(x.new)) ? D(x.new) : x.new}`).join('\n')}${ch.reason ? `\n\nReason given by the carrier / agent: ${ch.reason}` : ''}\n\nWe are following it closely and will update you on any further change.`; })(),
     // point 3 (1 Dec): only what is still missing — never what we already have
     parties_needed: (() => { const m = partiesMissing(f); return m.length
       ? `Thank you for confirming. To place the booking we still need:\n${m.map((x) => `- ${x.ask}`).join('\n')}`
@@ -565,6 +569,11 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
   await tx(async (c) => {
     let fileId: string | null = null, vr: string | null = null, qid: string | null = null;
     if (b.kind === 'vendor_request' && b.update === 'availability_check' && !failed) await (await import('./availability')).markAvailabilityAsked(c, actor, b.id);
+    if (!failed && b.kind === 'job_file' && b.update === 'shipment_update:schedule_change') await c.query('update job_files set customer_change = null, customer_change_sent_at = now() where id = $1', [b.id]);
+    // point 15: the release method asked from the customer / the instruction sent to the agent
+    if (!failed && b.kind === 'job_file' && b.update === 'bl_final_confirmation') await c.query('update job_files set bl_release_asked_at = coalesce(bl_release_asked_at, now()) where id = $1 and bl_release_method is null', [b.id]);
+    if (!failed && b.kind === 'vendor_request' && b.update === 'bl_release_instruction')
+      await c.query('update job_files set bl_release_sent_at = now() where booking_vendor_request_id = $1 and bl_release_method is not null', [b.id]);
     // 27 Nov: emailing the BL draft or the corrections moves the BL step on by itself (the person no longer types who it went to)
     if (sent && !failed && ((b.kind === 'job_file' && ['bl_draft_to_customer', 'bl_revised_to_customer'].includes(String(b.update)))
       || (b.kind === 'vendor_request' && b.update === 'bl_correction_request'))) blMail = { fileId: b.kind === 'job_file' ? b.id : (await one('select job_file_id from vendor_requests where id = $1', [b.id], c))?.job_file_id, to: to.join(', '), corr: b.kind === 'vendor_request' };

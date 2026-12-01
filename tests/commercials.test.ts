@@ -178,7 +178,7 @@ test('6. Customer confirms (evidence) → Shipping Ref; booking with the chosen 
   await rejects(cm.prealertAction(coord, fileId, { action: 'receive' }), 'STAGE');
   await cm.confirmBooking(coord, fileId, { booking_reference: 'MSCBK123', vessel_flight: 'MSC ANNA', voyage: '045E', etd: D(5), eta: D(25), prealert_expected: D(6) });
   g = await getJobFile(coord, fileId);
-  assert.deepEqual([g.stage, g.booking_reference, g.vessel_flight, g.prealert.status], ['prealert_awaited', 'MSCBK123', 'MSC ANNA', 'awaited']);
+  assert.deepEqual([g.stage, g.booking_reference, g.vessel_flight, g.prealert.status], ['booking_confirmed', 'MSCBK123', 'MSC ANNA', 'awaited']);
   await rejects(cm.createOperationalJob(coord, fileId, { job_no: 'IMP-26-0001' }), 'STAGE', /pre-alert/);
   await cm.prealertAction(coord, fileId, { action: 'receive', source: 'shipping_line', vessel_flight: 'MSC ANNA', voyage: '045E', containers: 'MSCU1234565', mbl_mawb: 'MEDUSH001', etd: D(5), eta: D(26) });
   await cm.prealertAction(coord, fileId, { action: 'correction', note: 'Consignee name wrong on BL', follow_up_date: D(1) });

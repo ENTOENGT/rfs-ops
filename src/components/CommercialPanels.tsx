@@ -242,6 +242,11 @@ export function BookingPanel({ d, act, reload }: { d: any; act: (b: any, done?: 
       {!d.booking_mail_at && d.booking_mail_error && <div className="msg warn small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <span>The customer was not emailed about the booking: {d.booking_mail_error}</span>
         <EmailButton kind="job_file" id={d.id} update="shipment_update:booking_confirmed" className="btn small" label="Email customer" /></div>}
+      {/* point 16: a change from the line / agent that the customer should hear about */}
+      {d.customer_change?.changes?.length > 0 && <div className="msg warn small"><b>Change from the line / agent</b> ({d.customer_change.source}):
+        <ul style={{ margin: '4px 0', paddingLeft: 18 }}>{d.customer_change.changes.map((x: any) => <li key={x.key}>{x.label}: <s>{x.old}</s> → <b>{x.new}</b></li>)}</ul>
+        {d.customer_change.reason && <div>Reason: {d.customer_change.reason}</div>}
+        <EmailButton kind="job_file" id={d.id} update="shipment_update:schedule_change" className="btn small primary" label="Tell the customer" /></div>}
       {/* point 3: only the missing shipper / consignee is asked, by itself; the AI reads the answer */}
       {d.parties_mail_at && <div className="msg ok small">Shipper / consignee details asked from the customer {fmtDateTime(d.parties_mail_at)} — the AI fills them in when they reply.</div>}
       {!d.parties_mail_at && d.parties_mail_error && d.stage === 'customer_confirmed' && <div className="msg warn small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -365,6 +370,13 @@ export function PrealertPanel({ d, act, onError }: { d: any; act: (b: any, done?
       <p className="small" style={{ marginTop: 0 }}>Status: <b>{status}</b>{p?.expected_date && <> · expected {fmtDate(p.expected_date)}</>}{p?.follow_up_date && <> · follow up {fmtDate(p.follow_up_date)}</>}
         {p?.received_at && <> · received {fmtDateTime(p.received_at)}</>}{p?.verified_at && <> · verified by {p.verified_by_name} {fmtDateTime(p.verified_at)}</>}</p>
       {p?.status === 'correction' && <div className="msg warn small">Correction asked: {p.correction_note}</div>}
+      {/* point 17: what the AI found comparing the agent's documents with the booking */}
+      {p?.ai_check && p.status !== 'verified' && (p.ai_check.diffs?.length > 0 || p.ai_check.missing?.length > 0) && <div className="ai-box small"><span className="ai-tag">AI</span> <b>Checked against the booking</b>
+        {p.ai_check.diffs?.length > 0 && <table className="t compact" style={{ marginTop: 4 }}><thead><tr><th>Detail</th><th>Our shipment</th><th>Documents say</th></tr></thead>
+          <tbody>{p.ai_check.diffs.map((x: any, i: number) => <tr key={i} className="loss"><td>{x.field}</td><td>{x.ours}</td><td>{x.theirs}</td></tr>)}</tbody></table>}
+        {p.ai_check.missing?.length > 0 && <div>Not shown on the documents: {p.ai_check.missing.join(', ')}</div>}</div>}
+      {p?.ai_check && !p.ai_check.diffs?.length && !p.ai_check.missing?.length && <div className="msg ok small">The AI read the pre-alert: everything matches the booking.</div>}
+      {(d.vendor_invoices ?? []).length > 0 && <VendorInvoices d={d} act={act} />}
       {d.can.prealert && p?.status !== 'verified' && <>
         {(!p || ['awaited', 'correction'].includes(p.status)) && <>
           <div className="grid g3">
@@ -381,7 +393,8 @@ export function PrealertPanel({ d, act, onError }: { d: any; act: (b: any, done?
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button className="btn primary small" disabled={busy} onClick={receive}>{busy ? 'Saving…' : p?.status === 'correction' ? 'Corrected pre-alert received' : 'Pre-alert received'}</button>
-            <button className="btn small" onClick={() => { const dt = prompt('Expected date (YYYY-MM-DD):', p?.expected_date ?? ''); if (dt !== null) act({ action: 'prealert', step: 'expected', expected_date: dt, follow_up_date: dt }, 'Follow-up saved'); }}>Set expected / follow-up date</button>
+            {/* point 2: the pre-alert is followed up once the vessel / flight has sailed */}
+            {(d.atd || d.stage !== 'booking_confirmed') && <button className="btn small" onClick={() => { const dt = prompt('Expected date (YYYY-MM-DD):', p?.expected_date ?? ''); if (dt !== null) act({ action: 'prealert', step: 'expected', expected_date: dt, follow_up_date: dt }, 'Follow-up saved'); }}>Set expected / follow-up date</button>}
           </div>
         </>}
         {p?.status === 'received' && <>
@@ -450,4 +463,26 @@ function VendorEmailStatus({ r }: { r: any }) {
     <span style={{ color, fontWeight: 600, whiteSpace: 'nowrap' }}>{icon} {txt}</span>
     {st && <span className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(r.email_at)}</span>}
     {st && r.email_to && <span className="muted" style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.email_to}</span>}</span>;
+}
+
+/** Point 17 (1 Dec): the vendor's invoice against the agreed rate — agreed, invoiced, difference; a person accepts, rejects or queries. */
+function VendorInvoices({ d, act }: { d: any; act: (b: any, done?: string) => Promise<unknown> }) {
+  const decide = (id: string, decision: string) => {
+    const note = decision === 'accepted' ? '' : prompt(decision === 'rejected' ? 'Why is it rejected?' : 'What do you ask the vendor?');
+    if (decision !== 'accepted' && !note) return;
+    act({ action: 'invoice-check', check_id: id, decision, note }, `Invoice ${decision}`);
+  };
+  return <div style={{ marginTop: 8 }}>{d.vendor_invoices.map((x: any) => <div key={x.id} className={Number(x.difference) || x.issues?.length ? 'msg warn small' : 'msg ok small'}>
+    <b>Vendor invoice</b>{x.invoice_no && ` ${x.invoice_no}`}{x.file_name && <> · <a href={`/api/jf-files/${x.document_id}`} target="_blank" rel="noreferrer">{x.file_name}</a></>}
+    <table className="t compact" style={{ margin: '4px 0' }}><tbody>
+      <tr><td>Agreed</td><td className="num">{x.currency} {Number(x.agreed_total).toLocaleString()}</td></tr>
+      <tr><td>Invoiced</td><td className="num">{x.invoiced_total === null ? '—' : `${x.currency} ${Number(x.invoiced_total).toLocaleString()}`}</td></tr>
+      <tr><td><b>Difference</b></td><td className="num"><b>{x.difference === null ? '—' : `${Number(x.difference) > 0 ? '+' : ''}${x.currency} ${Number(x.difference).toLocaleString()}`}</b></td></tr></tbody></table>
+    {x.issues?.length > 0 && <ul style={{ margin: '2px 0', paddingLeft: 18 }}>{x.issues.map((t: string, i: number) => <li key={i}>{t}</li>)}</ul>}
+    {x.status !== 'pending' && <div>{x.status === 'accepted' ? 'Accepted' : x.status === 'rejected' ? 'Rejected' : 'Queried'} by {x.decided_by_name} {fmtDateTime(x.decided_at)}{x.note && ` — ${x.note}`}</div>}
+    {['pending', 'queried'].includes(x.status) && d.can.edit && <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+      <button className="btn small primary" onClick={() => decide(x.id, 'accepted')}>Accept</button>
+      <button className="btn small" onClick={() => decide(x.id, 'rejected')}>Reject</button>
+      <button className="btn small" onClick={() => decide(x.id, 'queried')}>Query</button></div>}
+  </div>)}</div>;
 }

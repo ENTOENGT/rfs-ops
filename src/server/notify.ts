@@ -24,6 +24,9 @@ export const EVENTS: [string, string][] = [
   // migration 042: tracking and reminders
   ['sailed', 'Vessel sailed'], ['arrived', 'Vessel arrived'], ['etd_passed', 'ETD passed — sailing not confirmed'],
   ['eta_soon', 'Arriving in 2 days'], ['eta_changed', 'ETA changed'], ['cutoff_soon', 'Cut-off tomorrow'], ['bl_draft_late', 'BL draft not received'],
+  // 1 Dec (commit 4): BL release, shipment changes, pre-alert check and vendor invoice, documents
+  ['bl_release', 'BL release method confirmed'], ['bl_release_late', 'BL release method not confirmed'], ['shipment_change', 'Shipment change from an email'],
+  ['prealert_check', 'Pre-alert checked by AI'], ['invoice_difference', 'Vendor invoice differs from the agreed rate'], ['document_saved', 'Document saved from an email'],
 ];
 export const eventName = (c: string | null | undefined) => EVENTS.find(([k]) => k === c)?.[1] ?? c ?? '';
 

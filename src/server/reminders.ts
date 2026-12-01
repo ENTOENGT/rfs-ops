@@ -26,7 +26,7 @@ export async function runShipmentReminders(today = dubai()) {
   const rows = await q(`select f.id, f.bl_status, f.enquiry_ref, to_char(f.etd, 'YYYY-MM-DD') etd, to_char(f.eta, 'YYYY-MM-DD') eta, f.atd, f.ata, f.vessel_flight, f.voyage, f.mode,
       to_char(f.cutoff_si, 'YYYY-MM-DD HH24:MI') cutoff_si, to_char(f.cutoff_vgm, 'YYYY-MM-DD HH24:MI') cutoff_vgm, to_char(f.cutoff_gate, 'YYYY-MM-DD HH24:MI') cutoff_gate
     from job_files f where ${live} limit 2000`);
-  const sent: Record<string, number> = { etd_passed: 0, eta_soon: 0, eta_changed: 0, cutoff_soon: 0, bl_draft_late: 0 };
+  const sent: Record<string, number> = { etd_passed: 0, eta_soon: 0, eta_changed: 0, cutoff_soon: 0, bl_draft_late: 0, bl_release_late: 0 };
   for (const f of rows) {
     await tx(async (c) => {
       const what = f.mode === 'air' ? 'flight' : 'vessel';
@@ -58,5 +58,10 @@ export async function runShipmentReminders(today = dubai()) {
       }
     });
   }
+  // point 15: the customer has not said how the BL is released — once a day after 2 days
+  const { releaseLate } = await import('./blrelease');
+  for (const f of await releaseLate()) await tx(async (c) => {
+    if (await once(c, f.id, 'bl_release_late', today)) { await notifyGroup(c, null, f.id, 'bl_release_late', `asked on ${fmt(f.asked)} — follow up with the customer (Original BL / Telex / Sea waybill)`); sent.bl_release_late++; }
+  });
   return { checked: rows.length, sent };
 }

@@ -78,7 +78,7 @@ test('confirmation read by AI → old → new; Save booking = the normal "Bookin
   const fields = Object.fromEntries(ch.filter((c: any) => c.key !== 'empty_pickup').map((c: any) => [c.key, c.key === 'voyage' ? '046W' : c.new]));
   await applyBooking(cora, s.id, { fields, containers: ['MSCU1234566'] });
   const f = await one(`select stage, booking_reference, vessel_flight, voyage, etd::text, empty_pickup, to_char(cutoff_si, 'YYYY-MM-DD HH24:MI') si from job_files where id = $1`, [fileId]);
-  assert.deepEqual([f.stage, f.booking_reference, f.vessel_flight, f.voyage, f.etd, f.empty_pickup, f.si], ['prealert_awaited', 'MSCBK7788', 'MSC ANNA', '046W', D(5), null, `${D(3)} 12:00`]);
+  assert.deepEqual([f.stage, f.booking_reference, f.vessel_flight, f.voyage, f.etd, f.empty_pickup, f.si], ['booking_confirmed', 'MSCBK7788', 'MSC ANNA', '046W', D(5), null, `${D(3)} 12:00`]);
   assert.equal((await one('select status from vendor_requests where id = (select booking_vendor_request_id from job_files where id = $1)', [fileId])).status, 'confirmed');
   assert.equal((await one('select count(*)::int n from job_file_containers where job_file_id = $1', [fileId])).n, 1);
   assert.ok(await one(`select 1 from job_file_events where job_file_id = $1 and title = 'SI / documents cut-off filled in'`, [fileId]));

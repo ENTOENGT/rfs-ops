@@ -1,16 +1,21 @@
-RFS CRM — 1 Dec, commit 4 part 2 (enquiry AI). Upload AFTER part 1.
+RFS CRM — 1 Dec, commit 4 part 3 (after booking). Upload AFTER part 2.
 
-1. Supabase → SQL Editor → paste db/migrations/050_enquiry_ai.sql → Run. (Safe to run twice.)
+1. Supabase → SQL Editor → paste db/migrations/051_after_booking.sql → Run. (Safe to run twice.)
 2. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (db, src, tests).
-   Commit message: "Commit 4 part 2 – enquiry AI". One commit.
+   Commit message: "Commit 4 part 3 – after booking". One commit.
 3. Wait for Netlify to finish.
 
 What changed:
-- Point 3: after the customer confirms, the CRM emails them by itself (from the coordinator's Outlook) asking ONLY for the missing
-  shipper / consignee. The AI reads their reply and fills the details in (never over what you typed). The booking-confirmed email
-  gives the customer our origin agent's name, email and phone for the collection (no prices).
-- Point 6: no Incoterm in the email → the AI suggests the likely one with its reason and asks you to confirm. Two addresses alone are not EXW.
-- Point 7: no port named → the AI suggests the nearest real port to the collection / delivery address (checked against the ports list).
-  An address never goes into POL / POD.
-- Point 8: the vendor rate email offers the customer's documents (invoice, packing list, MSDS, DG declaration…) with tick boxes.
-- Point 9: a long cargo description goes to vendors shortened by the AI (all technical details kept); customers see their full text.
+- Point 2: booking confirmed → loading / BL draft → BL release → "Confirm the vessel sailed". The pre-alert follow-up starts only
+  after sailing (from the agent's email or the Sailed date you enter). The "Pre-alert pending" list shows only sailed shipments.
+- Point 15: the "Final BL confirmation" email asks Original BL / Telex release / Sea waybill. The AI reads the answer (or you pick it
+  on the BL tab), then "Send to the agent". Not answered in 2 days → everyone is reminded. Never assumed.
+- Point 16: the agent's / line's emails are watched for vessel, ETD/ETA, port, line, transshipment changes, loading delays and BL
+  amendments. Real changes are told to the coordinator at once; after "Save booking" a yellow box on the Booking tab shows old → new
+  with the reason, and "Tell the customer" writes the email. Routine emails send nothing.
+- Point 17: the agent's pre-alert email (after sailing) is read: MBL / HBL / invoice saved, the BL compared with the booking
+  (shipper, consignee, notify, containers, seals, ports, vessel, dates, packages, weight, volume). All matches → verified by itself.
+  Anything differs → listed on the Pre-alert box. The vendor invoice is compared with the agreed rate (agreed, invoiced, difference,
+  extra / changed / double charges, wrong currency): Accept / Reject / Query — never accepted by itself.
+- Point 18: files on emails filed on a shipment are saved by themselves (30 minutes after arrival), with their type (customer or
+  vendor side). The same file is never saved twice; a changed one becomes version 2 and the old one is kept.

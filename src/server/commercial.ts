@@ -301,7 +301,8 @@ export async function confirmBooking(actor: Actor, fileId: string, b: any) {
     await c.query(`insert into prealerts (job_file_id, expected_date, created_by) values ($1,$2,$3)
       on conflict (job_file_id) do update set expected_date = coalesce(excluded.expected_date, prealerts.expected_date), updated_at = now()`, [fileId, expected, actor.id]);
     await jfEvent(c, actor, fileId, { kind: 'status', title: `Booking confirmed — ${ref}`, new_value: expected ? `Pre-alert expected ${expected}` : null, remarks: txt(b.note, 500) });
-    await setStage(c, actor, fileId, 'prealert_awaited');
+    // point 2 (1 Dec): loading, BL and sailing come first — the pre-alert is followed up only once the sailing is confirmed (sailedNow)
+    await setStage(c, actor, fileId, 'booking_confirmed');
   });
   await bookingMail(actor, fileId);
   const { getJobFile } = await import('./jobfiles');
@@ -327,6 +328,13 @@ export async function bookingMail(actor: Actor, fileId: string) {
     await emailSend(actor, { kind: 'job_file', id: fileId, update, to: pick('to'), cc: pick('cc'), subject: d.subject, body: d.body });
     await q('update job_files set booking_mail_at = now(), booking_mail_error = null where id = $1', [fileId]);
   } catch (e: any) { await fail(`Not sent: ${String(e?.message ?? e)}`); }
+}
+
+/** Point 2: the vessel / flight has sailed (confirmed by a person or from the agent's email) → now the pre-alert is followed up. */
+export async function sailedNow(db: Db, actor: Actor | null, fileId: string, on: string) {
+  const f = await one('select stage from job_files where id = $1', [fileId], db);
+  if (f?.stage !== 'booking_confirmed') return;
+  await setStage(db, actor, fileId, 'prealert_awaited', { note: `Sailed on ${on} — follow up the pre-alert` });
 }
 
 // ------------------------------------------------------------ pre-alert
@@ -487,7 +495,7 @@ export const COMMERCIAL_TILES: [string, string, string][] = [
   ['c_sent', 'Quotations with customers', `f.stage = 'sent_to_customer'`],
   ['c_confirmed', 'Customer confirmed — book', `f.stage = 'customer_confirmed'`],
   ['c_booking', 'Booking pending', `f.stage = 'booking_requested'`],
-  ['c_prealert', 'Pre-alert pending', `f.stage in ('booking_confirmed','prealert_awaited','prealert_received')`],
+  ['c_prealert', 'Pre-alert pending', `f.stage in ('prealert_awaited','prealert_received')`],
   ['c_awaiting_job', 'Awaiting job creation', `f.stage = 'prealert_verified'`],
   ['c_handed_over', 'Handed over (30 days)', `f.stage = 'handed_over' and f.handed_over_at > now() - interval '30 days'`],
 ];

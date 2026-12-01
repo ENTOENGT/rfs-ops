@@ -4,7 +4,7 @@ import { api, fmtDate, fmtDateTime } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import { EmailButton } from '@/components/EmailButton';
 import { uploadToShipment } from '@/components/CommercialPanels';
-import { PRE_CONFIRM } from '@/lib/commercialRules';
+import { BL_RELEASE, PRE_CONFIRM } from '@/lib/commercialRules';
 import { BL_WITH_CUSTOMER, blStatusColor, blStatusName, routeLabel, vesselStatusName } from '@/lib/routingRules';
 import { noVessel } from '@/lib/jobfileRules';
 
@@ -129,6 +129,7 @@ export function BlPanel({ d, act }: { d: any; act: Act }) {
             : b.customer_reply === 'correction' ? <><b style={{ color: '#C53030' }}>Corrections</b><div>{b.correction_notes}</div></> : '—'}</td>
           <td className="small">{b.correction_sent_at ? <>{fmtDateTime(b.correction_sent_at)}<div className="muted">{b.correction_sent_to}</div></> : '—'}</td></tr>)}</tbody></table></div>}
       {d.can.edit && <BlAi d={d} reload={() => {}} />}
+      {st === 'customer_confirmed' && <BlRelease d={d} act={act} />}
       {d.can.edit && <div style={{ marginTop: 10 }}>
         {(st === 'awaiting' || ['correction_required', 'correction_sent'].includes(st) || amend) && <div className="grid g4" style={{ alignItems: 'end' }}>
           {fileBox(st === 'awaiting' ? 'BL draft from the agent / line' : 'Revised BL draft')}
@@ -201,5 +202,25 @@ function BlAi({ d }: { d: any; reload: () => void }) {
         <button className="btn small primary" disabled={busy} onClick={() => post({ action: 'record', id: r.id, notes: notes[r.id] })}>{r.answers.answer === 'confirmed' ? 'Record: customer confirmed' : 'Record the corrections'}</button>
         <button className="btn small" disabled={busy} onClick={() => post({ action: 'dismiss', id: r.id })}>Dismiss</button></div>
     </div>)}
+  </div>;
+}
+
+/** Point 15 (1 Dec): how the customer wants the BL released — asked, recorded (by hand or by the AI), then sent to the agent. */
+function BlRelease({ d, act }: { d: any; act: Act }) {
+  const [m, setM] = useState(d.bl_release_method ?? '');
+  const [note, setNote] = useState(d.bl_release_note ?? '');
+  const name = BL_RELEASE.find(([k]) => k === d.bl_release_method)?.[1];
+  return <div className="panel" style={{ margin: '10px 0 0' }}><h3 style={{ marginTop: 0 }}>BL release</h3>
+    {name ? <p className="small" style={{ marginTop: 0 }}>Customer chose <b>{name}</b>{d.bl_release_note && <> — {d.bl_release_note}</>} ({fmtDateTime(d.bl_release_at)}).
+      {d.bl_release_sent_at ? <> Sent to the agent {fmtDateTime(d.bl_release_sent_at)}.</> : <b style={{ color: '#B7791F' }}> Not sent to the agent yet.</b>}</p>
+      : <p className="small" style={{ marginTop: 0 }}><b style={{ color: '#B7791F' }}>Pending</b> — {d.bl_release_asked_at ? `asked ${fmtDateTime(d.bl_release_asked_at)}; the AI reads their answer.` : 'not asked yet: the "Final BL confirmation" email asks for it.'} Never assumed.</p>}
+    {d.can.edit && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'end' }}>
+      {!d.bl_release_asked_at && !name && <EmailButton kind="job_file" id={d.id} update="bl_final_confirmation" className="btn small" label="Ask the customer" />}
+      <label className="f" style={{ margin: 0 }}><span>Customer's choice</span><select value={m} onChange={(e) => setM(e.target.value)}>
+        <option value="">Choose</option>{BL_RELEASE.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+      <label className="f" style={{ margin: 0 }}><span>Note</span><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 3 originals to the bank" /></label>
+      <button className="btn small" disabled={!m || (m === d.bl_release_method && note === (d.bl_release_note ?? ''))} onClick={() => act({ action: 'bl-release', method: m, note }, 'BL release method saved')}>Save</button>
+      {name && d.booking_vendor_request_id && <EmailButton kind="vendor_request" id={d.booking_vendor_request_id} update="bl_release_instruction" className="btn small primary" label="Send to the agent" />}
+    </div>}
   </div>;
 }

@@ -23,7 +23,12 @@ test('each stage gives the right step and next action', () => {
   assert.match(bk('awaiting', '2026-12-08').text, /Waiting for the BL draft .*cut-off \/ loading 2026-12-08/);
   assert.deepEqual([bk('awaiting', '2026-12-03').label, bk('awaiting', '2026-12-03').tab], ['Ask the agent', 'bl']);
   assert.match(bk('sent_to_customer').text, /with the customer/);
-  assert.match(bk('customer_confirmed').text, /Waiting for the pre-alert/);
-  assert.match(progressOf({ stage: 'prealert_awaited', mode: 'air' }).next.text, /pre-alert/);
+  // 1 Dec: BL release method, then sailing, then the pre-alert (points 2 and 15)
+  assert.match(bk('customer_confirmed').text, /how the BL is released/);
+  const after = (x: any) => progressOf({ stage: 'booking_confirmed', mode: 'sea_fcl', bl_status: 'customer_confirmed', bl_release_method: 'telex', bl_release_sent_at: '2026-12-04', ...x }, '2026-12-05').next.text;
+  assert.match(after({}), /Confirm the vessel sailed/);
+  assert.match(after({ atd: '2026-12-05', stage: 'prealert_awaited' }), /Waiting for the pre-alert/);
+  assert.match(progressOf({ stage: 'booking_confirmed', mode: 'air' }).next.text, /Confirm the flight departed/);
+  assert.match(progressOf({ stage: 'prealert_awaited', mode: 'air', atd: '2026-12-05' }).next.text, /pre-alert/);
   assert.deepEqual(progressOf({ stage: 'enquiry', enquiry_gaps: [1, 2], open_items: { clarifications: 1, answers: 0 } }).pending, ['2 missing details from the customer', '1 clarification open']);
 });
