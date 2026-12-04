@@ -1,6 +1,8 @@
-Commit 5 - Part B (Incoterm/job type, HS code search, earlier vendor rates, cost sheet tab)
+Commit 5 - Part C (currencies on quotations, revised option only)
 
-No SQL this time.
-1. Upload all files in this zip to GitHub in ONE commit (keep the folders), message:
-   Commit 5 part B
-2. Wait for Netlify to finish the deploy.
+1. In Supabase, SQL Editor: open db/migrations/055_quote_currencies.sql from this zip, paste it, press Run.
+   (Safe to run twice. Adds columns only.)
+2. Upload all other files in this zip to GitHub in ONE commit (keep the folders), message:
+   Commit 5 part C
+3. Wait for Netlify to finish the deploy.
+Order: Part A, then Part B, then Part C.

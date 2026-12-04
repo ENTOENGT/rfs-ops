@@ -29,7 +29,8 @@ export type Draft = { kind: string; id: string; file_id?: string | null; recipie
   template?: { key: string; name: string; source: string }; missing?: string[];
   /** 23 Nov: a file attached by itself when sent from Outlook (the quotation PDF; 27 Nov: the BL draft, href = its download) */ attach?: { name: string; href?: string };
   /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[];
-  /** point 8 (1 Dec): the customer's documents offered with a rate request — the person unticks what should not go */ files?: { id: string; name: string; doc_type: string }[] };
+  /** point 8 (1 Dec): the customer's documents offered with a rate request — the person unticks what should not go */ files?: { id: string; name: string; doc_type: string }[];
+  /** 4 Dec (point 10): a quotation's route options — which were revised, which go out */ route_options?: any[]; picked?: string[]; version_no?: number };
 
 /**
  * Point 8: the shipment documents that came from the customer (attached to their emails, or saved as invoice / packing list /
@@ -254,16 +255,19 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
 }
 
 // ------------------------------------------------------------ quotation (selling only)
-async function quotationDraft(actor: Actor, id: string, key?: string): Promise<Draft> {
+async function quotationDraft(actor: Actor, id: string, key?: string, pick?: string): Promise<Draft> {
   if (!actor.fin.sellingView) throw new ApiError(403, 'FORBIDDEN', 'You need to see selling prices to send a quotation');
   const d: any = await getQuotation(actor, id);
-  { // point 13: the customer sees each total rounded to the nearest 10, no rounding line
-    const { customerRounded } = await import('../lib/quoteRound');
-    const r = customerRounded(d.lines);
-    const tot = (ls: any[]) => (ls.filter((l) => !l.optional).reduce((t, l) => t + Math.round(Number(l.sell_amount) * 100), 0) / 100).toFixed(2);
-    d.lines = r.lines; d.totals = { ...d.totals, sell_total: tot(r.lines) };
-    d.options = (d.options ?? []).map((o: any) => ({ ...o, sell_total: tot(r.lines.filter((l: any) => l.route_id === o.id)) }));
-  }
+  const { customerView, totalsText, ratesText } = await import('../lib/quoteView');
+  // point 13: each total rounded to the nearest 10, no rounding line; 4 Dec (point 9): each line in its own currency, a total per currency
+  const view = customerView(d.lines, d.currency);
+  const T = (route?: string | null) => { const t = view.totals(route); return d.show_consolidated === false ? { ...t, consolidated: null } : t; };
+  d.lines = view.lines;
+  // 4 Dec (point 10): a revised quotation goes with the option(s) worked on, unless the person ticks others
+  const { sendableOptions } = await import('./quotations');
+  const sendable = (d.options ?? []).length > 1 ? await sendableOptions(actor, id, pick) : null;
+  const allOpts: any[] = d.options ?? [];
+  d.options = allOpts.filter((o: any) => !sendable || sendable.picked.includes(o.id)).map((o: any) => ({ ...o, revised: !!sendable?.options.find((x) => x.id === o.id)?.revised }));
   if (!d.can.customer_copy) throw new ApiError(409, 'QUOTE_NOT_READY', 'Only an approved quotation that has not expired can go to the customer.');
   const recipients = await customerRecipients(actor, d.customer_id, d.job_file_id ?? null);
   const cur = d.currency;
@@ -275,7 +279,9 @@ async function quotationDraft(actor: Actor, id: string, key?: string): Promise<D
     CustomerName: d.customer_name, CustomerReference: d.enquiry_reference, Origin: d.origin, Destination: d.destination,
     CargoDetails: d.cargo_description, ShipmentDetails: facts([['Route', [d.origin, d.destination].filter(Boolean).join(' to ')], ['Cargo', d.cargo_description]]) };
   // 23 Nov: one clean line per charge in the text; sent from Outlook, the charges become a table (see blocks)
-  const line = (l: any) => `• ${l.description}${l.note ? ` (${l.note})` : ''} – ${money(l.sell_rate, cur)} ${l.unit_name}${Number(l.quantity) !== 1 ? ` × ${Number(l.quantity)} = ${money(l.sell_amount, cur)}` : ''}`;
+  const line = (l: any) => `• ${l.description}${l.note ? ` (${l.note})` : ''} – ${money(l.rate, l.currency)} ${l.unit_name}${Number(l.quantity) !== 1 ? ` × ${Number(l.quantity)} = ${money(l.amount, l.currency)}` : ''}`;
+  const totText = (t: ReturnType<typeof T>) => `${totalsText(t)}${t.consolidated ? ` (all in ${money(t.consolidated.amount, t.consolidated.currency)} at ${ratesText(t)})` : ''}`;
+  const vat = String(await getSetting('quote_vat_note', '')) || 'VAT applicable as per UAE VAT law, where applicable.';
   // migration 044: our local charges under their own heading; "if applicable" lines listed after, not in the total
   const listOf = (ls: any[]) => { const main = ls.filter((l) => !l.optional), fr = main.filter((l) => l.section !== 'local'), lo = main.filter((l) => l.section === 'local');
     return [...fr.map(line), ...(lo.length ? [...(fr.length ? ['Local charges:'] : []), ...lo.map(line)] : [])].join('\n'); };
@@ -283,41 +289,46 @@ async function quotationDraft(actor: Actor, id: string, key?: string): Promise<D
   // Part G2: several route options → the charges are listed per option, each with its own total
   const opts: any[] = d.options ?? [];
   const { routeLabel } = await import('../lib/routingRules');
-  const multi = opts.length > 1;
+  const multi = allOpts.length > 1;                      // several options on the quotation, even when only one goes out
+  const optName = (o: any) => `${routeLabel(o)}${o.revised ? ` (revised, version ${d.version_no})` : ''}`;
   // 26 Nov: each option's POL, POD, line, transit, free days, ETD, ETA and validity under its heading
   const det = (o?: any) => detailText(multi ? d.details.find((x: any) => x.key === o.id) : d.details[0]);
   // 26 Nov: Accept / Reject / Negotiate for each option — a link the customer opens without signing in
   const { answerLinks } = await import('./quoteanswers');
-  const links = await answerLinks(d.id, d.version_no ?? 1, multi ? opts.map((o) => o.id) : [null]);
+  const links = await answerLinks(d.id, d.version_no ?? 1, multi ? opts.map((o) => o.id) : [null]);   // only the options that go out
   const linkOf = (o?: any) => links[multi ? o.id : 'main'];
   const answerText = (o?: any) => `To accept, reject or negotiate${multi ? ` option ${o.option_no}` : ''}: ${linkOf(o)}`;
   const answerHtml = (o?: any) => `<p style="margin:2px 0 14px">${([['accepted', 'Accept', '#22543d'], ['rejected', 'Reject', '#9b2c2c'], ['negotiate', 'Negotiate', '#1e3a5f']] as const)
     .map(([k, t, bg]) => `<a href="${esc(`${linkOf(o)}?a=${k}`)}" style="display:inline-block;padding:7px 16px;margin-right:8px;background:${bg};color:#ffffff;text-decoration:none;border-radius:4px;font-family:Arial,sans-serif;font-size:13px;font-weight:600">${t}${multi ? ` option ${o.option_no}` : ''}</a>`).join('')}</p>`;
   const vals = { ...base,
     QuoteNumber: d.quote_no, QuoteVersion: String(d.version_no ?? 1),
-    Charges: multi ? opts.map((o) => { const ls = d.lines.filter((l: any) => l.route_id === o.id); return [`${routeLabel(o)}${det(o) ? `\n${det(o)}` : ''}\n${listOf(ls)}\nOption ${o.option_no} total: ${money(o.sell_total, cur)}`, extraOf(ls), answerText(o)].filter(Boolean).join('\n'); }).join('\n\n')
-      : [det(), listOf(d.lines), extraOf(d.lines), answerText()].filter(Boolean).join('\n'),
-    Total: multi ? opts.map((o) => `Option ${o.option_no} ${money(o.sell_total, cur)}`).join(' / ') : money(d.totals.sell_total, cur),
-    RouteOptions: multi ? opts.map((o) => `${routeLabel(o)}: ${money(o.sell_total, cur)}`).join('\n') : '', ValidUntil: D(d.valid_until), Exclusions: d.exclusions ? `Not included: ${d.exclusions}` : '',
+    Charges: (multi ? opts.map((o) => { const ls = d.lines.filter((l: any) => l.route_id === o.id); return [`${optName(o)}${det(o) ? `\n${det(o)}` : ''}\n${listOf(ls)}\nOption ${o.option_no} total: ${totText(T(o.id))}`, extraOf(ls), answerText(o)].filter(Boolean).join('\n'); }).join('\n\n')
+      : [det(), listOf(d.lines), extraOf(d.lines), answerText()].filter(Boolean).join('\n')) + `\n${vat}`,
+    Total: multi ? opts.map((o) => `Option ${o.option_no} ${totText(T(o.id))}`).join(' / ') : totText(T(undefined)),
+    RouteOptions: multi ? opts.map((o) => `${optName(o)}: ${totText(T(o.id))}`).join('\n') : '', ValidUntil: D(d.valid_until), Exclusions: d.exclusions ? `Not included: ${d.exclusions}` : '',
     Greeting: dear(recipients, `${d.customer_name} team`), Signature: await signature(actor) };
   const t = await fromTemplate(key!, f, vals);
   // the charges block (with its "Charges:" heading and the "Total:" line) → one neat table per option in the sent email
-  const row = (l: any, i: number) => `<tr style="background:${i % 2 ? '#f6f8fb' : '#ffffff'}">${[esc(l.description) + (l.note ? ` <span style="color:#6b7280">(${esc(l.note)})</span>` : ''), esc(l.unit_name), String(Number(l.quantity)), money(l.sell_rate, '').trim(), money(l.sell_amount, '').trim()]
+  const row = (l: any, i: number) => `<tr style="background:${i % 2 ? '#f6f8fb' : '#ffffff'}">${[esc(l.description) + (l.note ? ` <span style="color:#6b7280">(${esc(l.note)})</span>` : ''), esc(l.unit_name), String(Number(l.quantity)), money(l.rate, l.currency).trim(), money(l.amount, l.currency).trim()]
       .map((v, j) => `<td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;text-align:${j > 1 ? 'right' : 'left'}">${v}</td>`).join('')}</tr>`;
   const sub = (t: string) => `<tr><td colspan="5" style="padding:7px 10px;background:#eef2f7;font-weight:600;color:#1e3a5f">${esc(t)}</td></tr>`;
-  const table = (ls: any[], totalLabel: string, total: unknown) => `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:6px 0 12px;font-family:Arial,sans-serif;font-size:13px;min-width:520px">`
-    + `<tr style="background:#1e3a5f;color:#fff">${['Description', 'Charged', 'Qty', `Rate (${cur})`, `Amount (${cur})`].map((h, i) => `<th style="padding:7px 10px;text-align:${i > 1 ? 'right' : 'left'};font-weight:600">${h}</th>`).join('')}</tr>`
+  const table = (ls: any[], totalLabel: string, t: ReturnType<typeof T>) => `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:6px 0 12px;font-family:Arial,sans-serif;font-size:13px;width:100%;max-width:640px">`
+    + `<tr style="background:#1e3a5f;color:#fff">${['Description', 'Charged', 'Qty', 'Rate', 'Amount'].map((h, i) => `<th style="padding:7px 10px;text-align:${i > 1 ? 'right' : 'left'};font-weight:600">${h}</th>`).join('')}</tr>`
     + (() => { const main = ls.filter((l: any) => !l.optional), fr = main.filter((l: any) => l.section !== 'local'), lo = main.filter((l: any) => l.section === 'local');
-      return [...fr.map(row), ...(lo.length && fr.length ? [sub('Local charges')] : []), ...lo.map(row)].join(''); })()
-    + `<tr><td colspan="4" style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f">${totalLabel}</td><td style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f;white-space:nowrap">${money(total, cur)}</td></tr>`
+      const lc = [...new Set(lo.map((l: any) => l.currency))];
+      return [...fr.map(row), ...(lo.length && fr.length ? [sub(`Local charges${lc.length === 1 ? ` (in ${lc[0]})` : ''}`)] : []), ...lo.map(row)].join(''); })()
+    + t.by_currency.map((b) => `<tr><td colspan="4" style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f">${totalLabel}${t.by_currency.length > 1 ? ` ${b.currency}` : ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f;white-space:nowrap">${money(b.amount, b.currency)}</td></tr>`).join('')
+    + (t.consolidated ? `<tr><td colspan="4" style="padding:2px 10px 8px;text-align:right;color:#6b7280;font-size:12px">All in ${t.consolidated.currency} at ${esc(ratesText(t))}</td><td style="padding:2px 10px 8px;text-align:right;color:#6b7280;font-size:12px;white-space:nowrap">${money(t.consolidated.amount, t.consolidated.currency)}</td></tr>` : '')
     + (ls.some((l: any) => l.optional) ? sub('If applicable (not included in the total)') + ls.filter((l: any) => l.optional).map(row).join('') : '') + `</table>`;
   const detHtml = (t: string) => (t ? `<p style="margin:2px 0 4px;color:#4b5563;font-size:12px">${esc(t)}</p>` : '');
-  const html = multi ? opts.map((o) => `<p style="margin:10px 0 2px;font-weight:600">${esc(routeLabel(o))}</p>${detHtml(det(o))}${table(d.lines.filter((l: any) => l.route_id === o.id), `Option ${o.option_no} total (excluding VAT)`, o.sell_total)}${answerHtml(o)}`).join('')
-    : detHtml(det()) + table(d.lines, 'Total (excluding VAT)', d.totals.sell_total) + answerHtml();
+  const vatHtml = `<p style="margin:2px 0 12px;color:#1e3a5f;font-size:12px;font-weight:600">${esc(vat)}</p>`;
+  const html = (multi ? opts.map((o) => `<p style="margin:10px 0 2px;font-weight:600">${esc(optName(o))}</p>${detHtml(det(o))}${table(d.lines.filter((l: any) => l.route_id === o.id), `Option ${o.option_no} total (excluding VAT)`, T(o.id))}${answerHtml(o)}`).join('')
+    : detHtml(det()) + table(d.lines, 'Total (excluding VAT)', T(undefined)) + answerHtml()) + vatHtml;
   const gaps = d.details.filter((x: any) => x.missing.length).map((x: any) => `${x.option_no && multi ? `Option ${x.option_no}: ` : ''}${x.missing.join(', ')}`);
   t.missing = [...(t.missing ?? []), ...gaps];
   const blocks = [{ text: `Charges:\n${vals.Charges}\nTotal: ${vals.Total} (excluding VAT)`, html }, { text: String(vals.Charges), html }];
   return { kind: 'quotation', id, recipients, ...t, options, update: key, blocks, attach: { name: `Quotation ${d.quote_no}.pdf` },
+    ...(sendable ? { route_options: sendable.options.map((o) => ({ ...o, name: routeLabel(o) })), picked: sendable.picked, version_no: d.version_no } : {}),
     note: recipients.length ? undefined : 'This customer has no email saved — add one under Customers → contacts.' };
 }
 
@@ -469,6 +480,9 @@ async function caseDraft(actor: Actor, id: string): Promise<Draft> {
   return { kind: 'case', id, recipients, subject, body, note: 'Replace the text in [brackets] before sending.' };
 }
 
+/** 4 Dec (point 10): the quotation options picked in the email window ("id,id"). */
+const optParam = (b: any) => (Array.isArray(b.options) ? b.options.map(String).join(',') : typeof b.options === 'string' ? b.options : '');
+
 export async function emailDraft(actor: Actor, p: Record<string, string>): Promise<Draft> {
   const d = await draftOf(actor, p);
   // the shipment whose To / CC people this email uses (for × on a person)
@@ -480,7 +494,7 @@ export async function emailDraft(actor: Actor, p: Record<string, string>): Promi
 async function draftOf(actor: Actor, p: Record<string, string>): Promise<Draft> {
   switch (p.kind) {
     case 'vendor_request': return vendorDraft(actor, p.id, p.update);
-    case 'quotation': return quotationDraft(actor, p.id, p.update);
+    case 'quotation': return quotationDraft(actor, p.id, p.update, p.options);
     case 'job_file': return jobFileDraft(actor, p.id, p.update ?? '');
     case 'enquiry_missing': return missingDraft(actor, p.id);
     case 'vendor_missing': return vendorMissingDraft(actor, p.id);
@@ -493,7 +507,7 @@ async function draftOf(actor: Actor, p: Record<string, string>): Promise<Draft> 
 
 /** Record that the email was prepared (opened in the user's email program): in that record's history and on the shipment's Emails tab. */
 export async function emailPrepared(actor: Actor, b: any) {
-  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update }); // also re-checks permission
+  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update, options: optParam(b) }); // also re-checks permission
   const clean = (l: unknown) => (Array.isArray(l) ? l : []).map((x: unknown) => String(x).trim()).filter((x: string) => EMAIL.test(x)).slice(0, 20);
   const to = clean(b.to), cc = clean(b.cc).filter((x) => !to.includes(x));
   await recordEmail(actor, b, draft, to, cc, String(b.subject ?? draft.subject).slice(0, 300), null);
@@ -523,12 +537,12 @@ export async function threadAnchor(kind: string, id: string): Promise<string | n
 }
 
 export async function emailSend(actor: Actor, b: any) {
-  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update }); // also re-checks permission
+  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update, options: optParam(b) }); // also re-checks permission
   const { sendMail } = await import('./outlook');
   const text = String(b.body ?? draft.body);
   // 23 Nov: the quotation PDF goes with it (unless unticked), and the charges as a table
   const attachments = draft.attach && b.attach_pdf !== false && b.kind === 'quotation'
-    ? await (async () => { const { quotationPdf } = await import('./quotepdf'); const p = await quotationPdf(actor, b.id);
+    ? await (async () => { const { quotationPdf } = await import('./quotepdf'); const p = await quotationPdf(actor, b.id, draft.picked);
       return [{ name: p.filename, contentType: 'application/pdf', contentBytes: Buffer.from(p.bytes).toString('base64') }]; })()
     // 27 Nov: a stored file (the BL draft) goes as it is
     : draft.attach?.href && b.attach_pdf !== false ? await (async () => {
@@ -573,6 +587,8 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
   await tx(async (c) => {
     let fileId: string | null = null, vr: string | null = null, qid: string | null = null;
     if (b.kind === 'vendor_request' && b.update === 'availability_check' && !failed) await (await import('./availability')).markAvailabilityAsked(c, actor, b.id);
+    // 4 Dec (point 10): which options and version went to the customer (the quotation page shows the latest)
+    if (!failed && b.kind === 'quotation') await c.query('update quotations set sent_options = $2, sent_version = version_no where id = $1', [b.id, draft.picked ?? null]);
     if (!failed && b.kind === 'job_file' && b.update === 'shipment_update:schedule_change') await c.query('update job_files set customer_change = null, customer_change_sent_at = now() where id = $1', [b.id]);
     // point 15: the release method asked from the customer / the instruction sent to the agent
     if (!failed && b.kind === 'job_file' && b.update === 'bl_final_confirmation') await c.query('update job_files set bl_release_asked_at = coalesce(bl_release_asked_at, now()) where id = $1 and bl_release_method is null', [b.id]);
@@ -589,7 +605,8 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
         [b.id, b.kind === 'vendor_missing' ? 'Missing quote details asked from the agent' : t('Email prepared', 'Email sent'), detail, actor.id, actor.full_name]);
       fileId = (await one('select job_file_id from vendor_requests where id = $1', [b.id], c))?.job_file_id ?? null; vr = b.id;
     } else if (b.kind === 'quotation') {
-      await c.query('insert into quotation_events (quotation_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [b.id, t('Email prepared for the customer', 'Email sent to the customer'), detail, actor.id, actor.full_name]);
+      await c.query('insert into quotation_events (quotation_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [b.id, t('Email prepared for the customer', 'Email sent to the customer'),
+        detail + (draft.route_options ? ` — version ${draft.version_no}, ${draft.route_options.filter((o) => draft.picked?.includes(o.id)).map((o) => `option ${o.option_no}${o.revised ? ' (revised)' : ''}`).join(', ')}` : ''), actor.id, actor.full_name]);
       fileId = (await one('select job_file_id from quotations where id = $1', [b.id], c))?.job_file_id ?? null; qid = b.id;
     } else if (b.kind === 'job_file' || b.kind === 'enquiry_missing') {
       await loadFile(actor, b.id, c);

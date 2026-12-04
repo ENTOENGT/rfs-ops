@@ -20,6 +20,21 @@ export function sellFromMargin(cost: string, type: string, value: string): strin
 }
 
 const r2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+/** 4 Dec (point 9): a line the customer sees in another currency — the selling in the quotation's currency follows amount × rate. */
+export function showIn(l: any, sc: string, cur: string, fx: Record<string, any>) {
+  if (!sc || sc === cur) return { ...l, sell_currency: null, sell_original: null, sell_fx: null };
+  const rate = String(l.sell_currency === sc && Number(l.sell_fx) > 0 ? l.sell_fx : fxRate(sc, cur, fx) ?? '');
+  const orig = l.sell_currency === sc && l.sell_original ? String(l.sell_original) : Number(rate) > 0 && l.sell_rate ? r2(Number(l.sell_rate) / Number(rate)) : '';
+  return withSell({ ...l, sell_currency: sc, sell_fx: rate, sell_original: orig });
+}
+/** Keep the two figures in step: with a margin the amount shown follows the selling; typed by hand the selling follows the amount. */
+function withSell(n: any) {
+  if (!n.sell_currency || !(Number(n.sell_fx) > 0)) return n;
+  if (n.margin_type) return { ...n, sell_original: n.sell_rate ? r2(Number(n.sell_rate) / Number(n.sell_fx)) : '' };
+  return { ...n, sell_rate: n.sell_original !== '' && n.sell_original != null ? r2(Number(n.sell_original) * Number(n.sell_fx)) : '' };
+}
+/** Local charges are always shown to the customer in AED (point 9). */
+export const localInAed = (l: any, cur: string, fx: Record<string, any>) => (l.section === 'local' && cur !== 'AED' ? showIn(l, 'AED', cur, fx) : l);
 /** The quotation unit for a vendor's basis ("per 40HC" → per container…). */
 export function unitOf(basis: unknown): string {
   const b = String(basis ?? '').toLowerCase();
@@ -41,6 +56,14 @@ function totals(lines: any[]) {
   let cost = 0, sell = 0;
   for (const l of lines) { if (l.optional) continue; const qn = Number(l.quantity || 0); cost += Math.round(qn * f(l.cost_rate)); sell += Math.round(qn * f(l.sell_rate)); }   // migration 044: "if applicable" not in the total
   return { cost: (cost / 100).toFixed(2), sell: (sell / 100).toFixed(2), margin: ((sell - cost) / 100).toFixed(2), pct: sell > 0 ? (((sell - cost) / sell) * 100).toFixed(2) : null };
+}
+
+/** What the customer sees per currency (each line in its own currency; "if applicable" not counted). */
+function perCurrency(lines: any[], cur: string): [string, string][] {
+  const m = new Map<string, number>();
+  for (const l of lines) { if (l.optional) continue; const c = l.sell_currency || cur; const r = l.sell_currency ? l.sell_original : l.sell_rate;
+    m.set(c, (m.get(c) ?? 0) + Math.round(Number(l.quantity || 0) * Math.round(Number(r || 0) * 100))); }
+  return [...m].map(([c, v]) => [c, (v / 100).toFixed(2)]);
 }
 
 /**
@@ -70,7 +93,9 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
     const n = { ...l, [k]: v };
     if (k === 'cost_rate') { n.cost_original = null; n.cost_currency = null; n.cost_fx = null; }      // typed by hand: the person's own figure
     if (n.margin_type && ['cost_rate', 'margin_type', 'margin_value'].includes(k)) n.sell_rate = sellFromMargin(n.cost_rate, n.margin_type, n.margin_value);
-    return n;
+    if (k === 'sell_currency') return showIn(n, v, cur, lk.fx ?? {});
+    if (k === 'sell_rate' && n.sell_currency) return { ...n, sell_original: Number(n.sell_fx) > 0 && v ? r2(Number(v) / Number(n.sell_fx)) : '' };
+    return withSell(n);
   }) });
   const t = totals(lines);
   const cur = f.currency || lk.currency || 'AED';
@@ -119,7 +144,7 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
       else if (l.cost_rate) n.cost_rate = r2(Number(l.cost_rate) * m);
       if (l.margin_type === 'amount' && l.margin_value) n.margin_value = r2(Number(l.margin_value) * m);
       n.sell_rate = l.margin_type && String(n.margin_value ?? '') !== '' ? sellFromMargin(n.cost_rate, n.margin_type, n.margin_value) : l.sell_rate ? r2(Number(l.sell_rate) * m) : l.sell_rate;
-      return n;
+      return l.sell_currency ? showIn({ ...n, sell_currency: null }, l.sell_currency === conv.to ? '' : l.sell_currency, conv.to, lk.fx ?? {}) : n;
     }) });
     setConv(null);
   };
@@ -217,9 +242,19 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
               <option value="">Type rate</option><option value="percent">Margin %</option><option value="amount">Margin {cur}</option></select>
             {l.margin_type && <input style={{ width: 80, textAlign: 'right', marginLeft: 4 }} value={l.margin_value ?? ''}
               onChange={(e) => setLine(i, 'margin_value', e.target.value)} inputMode="decimal" placeholder={l.margin_type === 'percent' ? '%' : cur} aria-label="Margin" />}</td>}
-          {sellingView && <td className="num"><input style={{ width: 110, textAlign: 'right', background: l.margin_type ? 'var(--line-soft)' : undefined }}
-            value={l.sell_rate ?? ''} readOnly={!!l.margin_type} title={l.margin_type ? 'Worked out from cost + margin' : ''}
-            onChange={(e) => setLine(i, 'sell_rate', e.target.value)} inputMode="decimal" /></td>}
+          {sellingView && <td className="num"><input style={{ width: 110, textAlign: 'right', background: l.margin_type || l.sell_currency ? 'var(--line-soft)' : undefined }}
+            value={l.sell_rate ?? ''} readOnly={!!l.margin_type || !!l.sell_currency} title={l.margin_type ? 'Worked out from cost + margin' : l.sell_currency ? `Worked out from the ${l.sell_currency} amount` : ''}
+            onChange={(e) => setLine(i, 'sell_rate', e.target.value)} inputMode="decimal" />
+            {/* 4 Dec (point 9): the currency the customer sees this charge in (local charges: AED) */}
+            <div className="small" style={{ marginTop: 3, display: 'flex', gap: 4, justifyContent: 'flex-end', alignItems: 'center', whiteSpace: 'nowrap' }}>
+              <span className="muted">Customer sees</span>
+              <select style={{ width: 70, fontSize: 12, padding: '1px 4px' }} value={l.sell_currency || cur} onChange={(e) => setLine(i, 'sell_currency', e.target.value)} aria-label="Currency the customer sees">
+                {CURRENCIES.map(([c]) => <option key={c} value={c}>{c}</option>)}</select></div>
+            {l.sell_currency && <div className="small" style={{ marginTop: 3, display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
+              <input style={{ width: 90, textAlign: 'right', fontSize: 12, padding: '2px 6px', background: l.margin_type ? 'var(--line-soft)' : undefined }} value={l.sell_original ?? ''}
+                readOnly={!!l.margin_type} onChange={(e) => setLine(i, 'sell_original', e.target.value)} inputMode="decimal" aria-label={`Selling in ${l.sell_currency}`} placeholder={l.sell_currency} />
+              <input style={{ width: 70, textAlign: 'right', fontSize: 12, padding: '2px 6px' }} value={l.sell_fx ?? ''} title={`${cur} for 1 ${l.sell_currency}`}
+                onChange={(e) => setLine(i, 'sell_fx', e.target.value)} inputMode="decimal" aria-label={`${cur} for 1 ${l.sell_currency}`} /></div>}</td>}
           {sellingView && <td className="num" style={l.optional ? { color: 'var(--muted, #6B7280)' } : undefined}>{fmtMoney((Math.round(Number(l.quantity || 0) * Math.round(Number(l.sell_rate || 0) * 100)) / 100).toFixed(2), '')}{l.optional && <div className="small">not in total</div>}</td>}
           <td><button className="btn small" type="button" disabled={lines.length === 1} onClick={() => setF({ ...f, lines: lines.filter((_, j) => j !== i) })}>✕</button></td>
         </tr>)}</tbody>
@@ -231,7 +266,10 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
       {canMargin && <p className="muted small" style={{ margin: '8px 0 0' }}>Margin %: the margin is that share of the selling price (cost 1,000 at 20% → selling 1,250). Margin {cur}: added to the cost per unit. The customer copy never shows cost or margin.</p>}
       <dl className="kv" style={{ marginTop: 12 }}>
         {buyingView && <><dt>Total cost</dt><dd>{fmtMoney(t.cost, cur)}</dd></>}
-        {sellingView && <><dt>Total to customer</dt><dd><b>{fmtMoney(t.sell, cur)}</b></dd></>}
+        {sellingView && <><dt>Total to customer</dt><dd><b>{fmtMoney(t.sell, cur)}</b>
+          {(() => { const by = perCurrency(lines, cur); return (by.length > 1 || (by[0] && by[0][0] !== cur)) && <div className="small muted">The customer sees {by.map(([c, v]) => fmtMoney(v, c)).join(' + ')}
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 3 }}><input type="checkbox" style={{ width: 'auto' }} checked={f.show_consolidated !== false}
+              onChange={(e) => setF({ ...f, show_consolidated: e.target.checked })} />Also show one total in {cur} (at the exchange rates used)</label></div>; })()}</dd></>}
         {profitView && <><dt>Margin</dt><dd>{fmtMoney(t.margin, cur)}{t.pct !== null && ` (${t.pct}%)`}
           {Number(t.margin) < 0 ? <span className="loss-tag">LOSS — selling below cost</span>
             : minMargin !== undefined && t.pct !== null && Number(t.pct) < minMargin && <span className="flag" style={{ marginLeft: 8 }}>Below {minMargin}% — needs approval</span>}</dd></>}

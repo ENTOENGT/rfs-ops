@@ -467,6 +467,10 @@ a.kpi:hover { border-color: var(--navy-100); box-shadow: var(--shadow); text-dec
 .qp-block h3 { font-size: 12px; text-transform: uppercase; color: var(--muted); margin: 16px 0 4px; }
 .qp-block p { white-space: pre-wrap; margin: 0; }
 .qp-sign { margin-top: 26px; font-size: 12px; }
+.qp-rev { color: #B45309; font-size: 13px; font-weight: 600; }
+.qp-all td { color: #6B7280; font-size: 12px; }
+.qp-vat { font-style: normal; font-weight: 600; color: #1E3A5F; }
+@media (max-width: 640px) { .qp-lines { font-size: 12px; } .qp-lines th:nth-child(2), .qp-lines td:nth-child(2) { display: none; } }
 @media print { .qp-sheet { border: 0; padding: 0; max-width: none; } .qp .page-head { display: none; } }
 
 /* tick-boxes list (several vendors for one rate request) */

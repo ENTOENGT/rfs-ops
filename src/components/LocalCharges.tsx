@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api, fmtMoney } from './api';
-import { sellFromMargin } from './QuoteForm';
+import { sellFromMargin, localInAed } from './QuoteForm';
+import { useMe } from './Shell';
 
 const r2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 const TAG: Record<string, string> = { receipt: 'as per receipt' };
@@ -13,6 +14,7 @@ const TAG: Record<string, string> = { receipt: 'as per receipt' };
  * or inside the all-in price (the breakup kept in the line's staff note). "If applicable" lines stay separate, not in the total.
  */
 export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: any) => void; routes: any[]; cur: string }) {
+  const { lk } = useMe();
   const [d, setD] = useState<any>(null);
   const [p, setP] = useState<any>({});
   const [on, setOn] = useState<Record<string, boolean>>({});
@@ -40,6 +42,7 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
     if (!picked.length) return setErr('Tick at least one charge');
     const toLine = (l: any, route_id: string) => ({ description: l.description, charge_unit: l.charge_unit, quantity: l.quantity, cost_rate: l.cost_rate,
       sell_rate: l.sell_rate, margin_type: '', margin_value: '', route_id, section: 'local', optional: !!l.optional, note: l.note ?? '', internal_note: `${note}: ${l.how}` });
+    const toLineAed = (l: any, rid: string) => localInAed(toLine(l, rid), cur, lk.fx ?? {});   // point 9: the customer sees local charges in AED
     const targets = routes.length > 1 ? routes.map((r: any) => r.id) : [''];
     let out = [...lines];
     if (how === 'all_in' && allIn.length) {
@@ -58,9 +61,9 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
           margin_type: 'amount', margin_value: r2(ns - nc), sell_rate: r2(ns),
           internal_note: [l.internal_note, `Includes local charges ${note}: ${breakup}`].filter(Boolean).join('\n') };
       });
-      for (const rid of targets) out.push(...sep.map((l: any) => toLine(l, rid)));
+      for (const rid of targets) out.push(...sep.map((l: any) => toLineAed(l, rid)));
     } else {
-      for (const rid of targets) out.push(...picked.map((l: any) => toLine(l, rid)));
+      for (const rid of targets) out.push(...picked.map((l: any) => toLineAed(l, rid)));
     }
     const blank = out.length > 1 && !out[0].description && !out[0].cost_rate && !out[0].sell_rate;
     setF({ ...f, lines: blank ? out.slice(1) : out }); setOpen(false);

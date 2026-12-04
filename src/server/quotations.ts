@@ -19,6 +19,7 @@ import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStat
 import { createJobFile } from './jobfiles';
 import { fxRate, isCurrency } from '../lib/currency';
 import { customerRounded } from '../lib/quoteRound';
+import { ratesText } from '../lib/quoteView';
 import { scopeConflicts } from '../lib/opsRules';
 import { answersFor } from './quoteanswers';
 
@@ -110,7 +111,7 @@ function present(actor: Actor, x: any, lines: any[]) {
     lines: lines.map((l, i) => ({
       id: l.id, description: l.description, charge_unit: l.charge_unit, unit_name: label(CHARGE_UNITS, l.charge_unit), quantity: l.quantity,
       ...(buyingView ? { cost_rate: l.cost_rate, cost_amount: t.each[i].cost } : {}),
-      ...(sellingView ? { sell_rate: l.sell_rate, sell_amount: t.each[i].sell } : {}),
+      ...(sellingView ? { sell_rate: l.sell_rate, sell_amount: t.each[i].sell, sell_currency: l.sell_currency ?? null, sell_original: l.sell_original ?? null, sell_fx: l.sell_fx ?? null } : {}),
       ...(profitView ? { margin_type: l.margin_type, margin_value: l.margin_value } : {}),
       ...(buyingView ? { vendor_request_id: l.vendor_request_id, cost_currency: l.cost_currency ?? null, cost_original: l.cost_original ?? null, cost_fx: l.cost_fx ?? null, rate_mode: l.rate_mode ?? null } : {}),
       route_id: l.route_id ?? null,
@@ -231,7 +232,8 @@ export async function getQuotation(actor: Actor, id: string) {
   const [details, answers] = await Promise.all([optionDetails(x, lines, routes), answersFor(id)]);
   const scopeFlags = x.job_file_id ? scopeConflicts({ incoterm: extra.file_incoterm, direction: x.direction, needs_clearance: extra.file_clearance, needs_transport: extra.file_transport },
     { freight: lines.some((l) => l.section !== 'local' && l.vendor_request_id) }) : [];
-  return { ...v, events, versions, responses, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
+  const revised_options = await changedOptions(id, x.version_no ?? 1, lines);   // 4 Dec (point 10)
+  return { ...v, events, versions, responses, revised_options, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
     approvals: { salesman: x.salesman_id ? (x.salesman_decision ?? (pending ? 'waiting' : null)) : null,
       manager: x.needs_manager ? (x.approved_by && pending ? 'approved' : pending ? 'waiting' : null) : null },
     can: { edit: editable, submit: x.status === 'draft' && actor.has('quotes.edit'),
@@ -260,6 +262,7 @@ const HEAD: Record<string, (v: unknown) => unknown> = {
   scope: (v) => txt(v, 3000), exclusions: (v) => txt(v, 3000), terms: (v) => txt(v, 3000),
   additional_remarks: (v) => txt(v, 3000), payment_terms: (v) => txt(v, 3000),
   currency: (v) => { const c = String(v ?? '').toUpperCase(); if (!isCurrency(c)) throw bad('Quotation currency: AED, USD, EUR, INR or CNY'); return c; },
+  show_consolidated: (v) => !(v === false || v === 'false'),     // point 9: one total in the quotation's currency as well
 };
 const TERM_KEYS = ['scope', 'exclusions', 'terms', 'additional_remarks', 'payment_terms'];
 /** Did the person change the template's text for this quotation? (shown as "from template X, changed") */
@@ -275,7 +278,7 @@ export function sellFromMargin(cost: string, type: 'percent' | 'amount', value: 
   const pct = Number(value);
   return fromFils(Math.round(c / (1 - pct / 100)));
 }
-function parseLines(actor: Actor, raw: unknown, old: any[]) {
+function parseLines(actor: Actor, raw: unknown, old: any[], base = 'AED') {
   if (!Array.isArray(raw)) return null;
   if (raw.length === 0) throw bad('Add at least one charge line');
   if (raw.length > 60) throw bad('Up to 60 lines per quotation');
@@ -323,13 +326,31 @@ function parseLines(actor: Actor, raw: unknown, old: any[]) {
         if (Math.abs(Number(orig) * Number(fx) - Number(cost)) < 0.006) src = { cost_currency: String(l.cost_currency).toUpperCase(), cost_original: orig, cost_fx: fx, rate_mode: mode };
       }
     }
+    // 4 Dec (point 9): a line the customer sees in another currency (local charges in AED on a USD quotation): its own amount and
+    // the exchange rate to the quotation's currency are kept; inside the CRM (totals, margin, approval) it counts in the
+    // quotation's currency. Typed in that currency: the selling = amount × rate. With a margin: the amount = selling ÷ rate.
+    let ssrc = { sell_currency: prev?.sell_currency ?? null, sell_original: prev?.sell_original ?? null, sell_fx: prev?.sell_fx ?? null };
+    if (actor.fin.sellingView) {
+      ssrc = { sell_currency: null, sell_original: null, sell_fx: null };
+      const sc = isCurrency(l.sell_currency) ? String(l.sell_currency).toUpperCase() : null;
+      if (sc && sc !== String(base).toUpperCase()) {
+        const fx = String(l.sell_fx ?? '').trim();
+        if (!/^\d+(\.\d{1,6})?$/.test(fx) || !(Number(fx) > 0)) throw bad(`${n}: the exchange rate from ${sc} to ${base} must be a number above 0 (up to 6 decimals)`);
+        if (margin_type) ssrc = { sell_currency: sc, sell_original: (Math.round(Number(sell) / Number(fx) * 100) / 100).toFixed(2), sell_fx: fx };
+        else {
+          const orig = money(l.sell_original ?? '', `${n} selling in ${sc}`);
+          sell = (Math.round(Number(orig) * Number(fx) * 100) / 100).toFixed(2);
+          ssrc = { sell_currency: sc, sell_original: orig, sell_fx: fx };
+        }
+      }
+    }
     // migration 044: freight or our local charges; "if applicable" (not in the total); a note the customer sees; a staff-only note
     const section = l.section === 'local' ? 'local' : l.section === 'freight' ? 'freight' : prev?.section ?? 'freight';
     const optional = l.optional === undefined ? !!prev?.optional : !!l.optional;
     const note = l.note === undefined ? prev?.note ?? null : txt(l.note, 200);
     const internal_note = actor.fin.buyingView && l.internal_note !== undefined ? txt(l.internal_note, 2000) : prev?.internal_note ?? null;
     return { description, charge_unit: l.charge_unit, quantity: String(l.quantity).trim(), cost_rate: cost, sell_rate: sell, margin_type, margin_value, vendor_request_id, route_id, ...src,
-      section, optional, note, internal_note };
+      ...ssrc, section, optional, note, internal_note };
   });
 }
 
@@ -458,7 +479,7 @@ export async function createQuotation(actor: Actor, b: any) {
   if (Object.keys(fields).length) throw new ApiError(400, 'VALIDATION', 'Please fill in the highlighted fields', { fields });
   for (const [k, parse] of Object.entries(HEAD)) if (b[k] !== undefined) vals[k] = parse(b[k]);
   if (String(vals.valid_until) < today()) throw bad('The validity date has already passed');
-  const lines = parseLines(actor, b.lines ?? [], []);
+  const lines = parseLines(actor, b.lines ?? [], [], String(vals.currency ?? b.currency ?? 'AED'));
   if (!lines) throw bad('Add at least one charge line');
   return tx(async (c) => {
     if (!(await one('select 1 from customers where id = $1 and deleted_at is null', [vals.customer_id], c))) throw bad('Customer not found');
@@ -506,9 +527,9 @@ export async function createQuotation(actor: Actor, b: any) {
       [dept, actor.id, ...cols.map((k) => vals[k])], c);
     for (const [i, l] of lines.entries())
       await c.query(`insert into quotation_lines (quotation_id, sort_order, description, charge_unit, quantity, cost_rate, sell_rate, margin_type, margin_value, vendor_request_id, route_id,
-          cost_currency, cost_original, cost_fx, rate_mode, section, optional, note, internal_note)
-        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`, [x.id, i, l.description, l.charge_unit, l.quantity, l.cost_rate, l.sell_rate, l.margin_type, l.margin_value, l.vendor_request_id, l.route_id,
-        l.cost_currency, l.cost_original, l.cost_fx, l.rate_mode, l.section, l.optional, l.note, l.internal_note]);
+          cost_currency, cost_original, cost_fx, rate_mode, section, optional, note, internal_note, sell_currency, sell_original, sell_fx)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`, [x.id, i, l.description, l.charge_unit, l.quantity, l.cost_rate, l.sell_rate, l.margin_type, l.margin_value, l.vendor_request_id, l.route_id,
+        l.cost_currency, l.cost_original, l.cost_fx, l.rate_mode, l.section, l.optional, l.note, l.internal_note, l.sell_currency, l.sell_original, l.sell_fx]);
     await stampRate(c, x.id);                                                // migration 040
     await evt(c, actor, x.id, 'Quotation created', `${lines.length} line(s)`);
     if (vals.job_file_id) {
@@ -533,7 +554,7 @@ export async function updateQuotation(actor: Actor, id: string, b: any) {
     for (const [k, parse] of Object.entries(HEAD)) if (b[k] !== undefined) sets.push([k, parse(b[k])]);
     if (b.details !== undefined) sets.push(['details', JSON.stringify(parseDetails(b.details))]);
     const old = await q('select * from quotation_lines where quotation_id = $1 order by sort_order', [id], c);
-    const lines = parseLines(actor, b.lines, old);
+    const lines = parseLines(actor, b.lines, old, String(sets.find(([k]) => k === 'currency')?.[1] ?? x.currency));
     if (lines) { if (x.job_file_id) await splitVendors(c, actor, x.job_file_id, lines, x.id); await validateVendorLines(c, x.job_file_id, lines); if (!x.job_file_id) for (const l of lines) l.route_id = null; }
     if (sets.length && x.job_file_id && sets.some(([k, v]) => k === 'customer_id' && v !== x.customer_id))
       throw bad('This quotation is on a Job File; its customer is the Job File\'s customer');
@@ -548,9 +569,9 @@ export async function updateQuotation(actor: Actor, id: string, b: any) {
       await c.query('delete from quotation_lines where quotation_id = $1', [id]);
       for (const [i, l] of lines.entries())
         await c.query(`insert into quotation_lines (quotation_id, sort_order, description, charge_unit, quantity, cost_rate, sell_rate, margin_type, margin_value, vendor_request_id, route_id,
-          cost_currency, cost_original, cost_fx, rate_mode, section, optional, note, internal_note)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`, [id, i, l.description, l.charge_unit, l.quantity, l.cost_rate, l.sell_rate, l.margin_type, l.margin_value, l.vendor_request_id, l.route_id,
-          l.cost_currency, l.cost_original, l.cost_fx, l.rate_mode, l.section, l.optional, l.note, l.internal_note]);
+          cost_currency, cost_original, cost_fx, rate_mode, section, optional, note, internal_note, sell_currency, sell_original, sell_fx)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`, [id, i, l.description, l.charge_unit, l.quantity, l.cost_rate, l.sell_rate, l.margin_type, l.margin_value, l.vendor_request_id, l.route_id,
+          l.cost_currency, l.cost_original, l.cost_fx, l.rate_mode, l.section, l.optional, l.note, l.internal_note, l.sell_currency, l.sell_original, l.sell_fx]);
     }
     // a changed quotation must be checked again before it goes out
     if (x.status !== 'draft') {
@@ -576,7 +597,7 @@ async function notifyApprovers(db: Db, actor: Actor, x: any) {
 
 /** Keep the quotation as it stands (header, lines, totals) — at approval, revision and customer confirmation. */
 async function snapshot(db: Db, actor: Actor, x: any, reason: string) {
-  const lines = await q('select description, charge_unit, quantity, cost_rate, sell_rate, margin_type, margin_value, vendor_request_id, route_id, cost_currency, cost_original, cost_fx, rate_mode, section, optional, note, internal_note from quotation_lines where quotation_id = $1 order by sort_order', [x.id], db);
+  const lines = await q('select description, charge_unit, quantity, cost_rate, sell_rate, margin_type, margin_value, vendor_request_id, route_id, cost_currency, cost_original, cost_fx, rate_mode, section, optional, note, internal_note, sell_currency, sell_original, sell_fx from quotation_lines where quotation_id = $1 order by sort_order', [x.id], db);
   const head = Object.fromEntries(Object.keys(HEAD).map((k) => [k, x[k]]));
   await db.query(`insert into quotation_versions (quotation_id, version_no, reason, snapshot, made_by, made_by_name) values ($1,$2,$3,$4,$5,$6)`,
     [x.id, x.version_no ?? 1, reason, JSON.stringify({ ...head, quote_no: x.quote_no, currency: x.currency, lines, totals: quoteTotals(lines) }), actor.id, actor.full_name]);
@@ -837,50 +858,91 @@ export { Q_STATUSES };
 
 // ------------------------------------------------------------ customer copy (print / PDF / Excel)
 const CUSTOMER_READY = ['approved', 'sent', 'accepted'];
-/** One line as the customer sees it (migration 044: its note — "as per receipt" — and whether it is "if applicable", not in the total). */
-const cline = (l: any, amount: string) => ({ description: l.description, unit_name: label(CHARGE_UNITS, l.charge_unit), quantity: l.quantity, rate: l.sell_rate, amount,
+/** One line as the customer sees it (migration 044: its note — "as per receipt" — and whether it is "if applicable", not in the total).
+ *  4 Dec (point 9): in its own currency (local charges in AED, freight in USD). */
+const cline = (l: any) => ({ description: l.description, unit_name: label(CHARGE_UNITS, l.charge_unit), quantity: l.quantity, rate: l.rate, amount: l.amount, currency: l.currency,
   section: l.section ?? 'freight', optional: !!l.optional, note: l.note ?? null });
+
+/** What the customer sees on the line, for comparing two versions. */
+const sig = (ls: any[]) => JSON.stringify(ls.map((l) => [String(l.description ?? '').trim(), Number(l.quantity), Number(l.sell_currency ? l.sell_original : l.sell_rate),
+  l.sell_currency ?? null, !!l.optional, String(l.note ?? '').trim()]).sort());
+/**
+ * 4 Dec (point 10): the route options whose charges for the customer changed since the previous version ('' = lines without an
+ * option). null when there is nothing to compare with (version 1, or no saved copy of the earlier version).
+ */
+export async function changedOptions(id: string, version_no: number, lines: any[], db?: Db): Promise<string[] | null> {
+  if (!(version_no > 1)) return null;
+  const prev = await one(`select snapshot from quotation_versions where quotation_id = $1 and version_no = $2 order by id desc limit 1`, [id, version_no - 1], db);
+  if (!prev) return null;
+  const old: any[] = prev.snapshot?.lines ?? [];
+  const keys = [...new Set([...lines, ...old].map((l) => String(l.route_id ?? '')))];
+  return keys.filter((k) => sig(lines.filter((l) => String(l.route_id ?? '') === k)) !== sig(old.filter((l) => String(l.route_id ?? '') === k)));
+}
+/** The options picked to go out (ids, or '' for lines without an option): unknown ids are ignored; nothing picked = all. */
+const pickOpts = (raw: unknown, ids: string[]) => { const want = (Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((v) => String(v).trim()).filter((v) => ids.includes(v));
+  return want.length ? want : ids; };
+export async function sendableOptions(actor: Actor, id: string, raw?: unknown) {
+  const x = await load(actor, id);
+  const lines = await q('select route_id, description, quantity, sell_rate, sell_currency, sell_original, optional, note from quotation_lines where quotation_id = $1', [id]);
+  const routes = x.job_file_id ? await q('select id, option_no, origin_city, pol, destination_city, pod, label from enquiry_routes where job_file_id = $1 order by option_no', [x.job_file_id]) : [];
+  const used = routes.filter((r) => lines.some((l) => l.route_id === r.id));
+  const changed = await changedOptions(id, x.version_no ?? 1, lines);
+  const ids = used.map((r) => r.id);
+  // by default only the option(s) worked on in this version; all when nothing to compare with or nothing changed
+  const dflt = changed && ids.some((i) => changed.includes(i)) ? ids.filter((i) => changed.includes(i)) : ids;
+  const picked = raw === undefined || raw === null || raw === '' ? dflt : pickOpts(raw, ids);
+  return { version_no: x.version_no ?? 1, picked, options: used.map((r) => ({ id: r.id, option_no: r.option_no, pol: r.pol ?? r.origin_city, pod: r.pod ?? r.destination_city, label: r.label ?? null,
+    revised: !!changed?.includes(r.id), picked: picked.includes(r.id) })) };
+}
+
 /**
  * What the customer receives: selling rates and totals only — never cost, margin or internal notes, whoever asks.
  * Only an approved (or sent / accepted) quotation that has not expired can go out, so a low-margin draft can't be sent by mistake.
+ * 4 Dec: each line in its own currency with a total per currency (point 9); only the options picked to go out (point 10).
  */
-export async function customerCopy(actor: Actor, id: string, how: 'print' | 'excel' | 'pdf' = 'print') {
+export async function customerCopy(actor: Actor, id: string, how: 'print' | 'excel' | 'pdf' = 'print', pick?: unknown) {
   if (!actor.fin.sellingView) throw forbidden('You need to see selling prices to print a quotation');
   const x = await load(actor, id);
   if (!CUSTOMER_READY.includes(x.status))
     throw new ApiError(409, 'QUOTE_NOT_READY', `Only an approved quotation can go to the customer. This one is "${qStatusName(x.status)}".`);
   if (x.status !== 'accepted' && x.valid_until < today())
     throw new ApiError(409, 'QUOTE_EXPIRED', 'The rates have expired. Change the validity date and approve again before sending.');
-  const [extra, lines] = await Promise.all([
+  const { customerView } = await import('../lib/quoteView');
+  const [extra, raw] = await Promise.all([
     one(`select c.name customer_name, c.address customer_address, c.trn customer_trn, c.contact_person customer_contact, u.full_name prepared_by, u.email prepared_by_email
        from quotations x join customers c on c.id = x.customer_id join users u on u.id = x.created_by where x.id = $1`, [id]),
-    q('select description, charge_unit, quantity, sell_rate, route_id, section, optional, note, vendor_request_id from quotation_lines where quotation_id = $1 order by sort_order', [id])
-      .then((ls) => customerRounded(ls).lines),                      // point 13: totals to the nearest 10, no rounding line
+    q('select description, charge_unit, quantity, sell_rate, sell_currency, sell_original, sell_fx, route_id, section, optional, note, vendor_request_id from quotation_lines where quotation_id = $1 order by sort_order', [id]),
   ]);
+  const view = customerView(raw, x.currency);                          // point 13: totals to the nearest 10 (per currency), no rounding line
+  const lines = view.lines;
   // Part G2: one section per route option (with its own total)
   const routes = x.job_file_id ? await q('select id, option_no, origin_city, pol, destination_city, pod, label from enquiry_routes where job_file_id = $1 order by option_no', [x.job_file_id]) : [];
-  const used = routes.filter((r) => lines.some((l) => l.route_id === r.id));
-  const details = (await optionDetails(x, lines, routes)).map(({ key, missing, ...d }) => d);   // no vendor, no notes
+  const allUsed = routes.filter((r) => lines.some((l) => l.route_id === r.id));
+  const sendable = allUsed.length > 1 ? await sendableOptions(actor, id, pick) : null;
+  const used = sendable ? allUsed.filter((r) => sendable.picked.includes(r.id)) : allUsed;
+  const details = (await optionDetails(x, raw, routes)).map(({ key, missing, ...d }) => d);   // no vendor, no notes
   const company: Record<string, string> = {};
   for (const k of ['company_name', 'company_address', 'company_phone', 'company_email', 'company_trn', 'quote_vat_note'])
     company[k] = String(await getSetting(k, ''));
-  const t = quoteTotals(lines.map((l) => ({ ...l, cost_rate: '0' })));
+  if (!company.quote_vat_note) company.quote_vat_note = 'VAT applicable as per UAE VAT law, where applicable.';
+  const consolidated = x.show_consolidated !== false;
+  const tot = (route?: string | null) => { const t = view.totals(route); return consolidated ? t : { ...t, consolidated: null }; };
   await tx(async (c) => evt(c, actor, id, how === 'excel' ? 'Customer copy downloaded (Excel)' : how === 'pdf' ? 'Quotation PDF made' : 'Customer copy opened for print / PDF'));
+  const t = tot(undefined);
   return {
-    company, quote_no: x.quote_no, date: new Date(x.approved_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }),
+    company, quote_no: x.quote_no, version_no: x.version_no ?? 1, date: new Date(x.approved_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }),
     valid_until: x.valid_until, currency: x.currency, status: x.status,
     customer: { name: extra.customer_name, address: extra.customer_address, trn: extra.customer_trn, contact: extra.customer_contact },
     enquiry_reference: x.enquiry_reference, service_name: label(SERVICE_TYPES, x.service_type), direction_name: label(DIRECTIONS, x.direction),
     origin: x.origin, destination: x.destination, cargo_description: x.cargo_description, packages: x.packages,
     gross_weight_kg: x.gross_weight_kg, volume_cbm: x.volume_cbm, chargeable_weight_kg: x.chargeable_weight_kg,
-    lines: lines.map((l, i) => cline(l, t.each[i].sell)),
-    total: t.sell_total, details: used.length > 1 ? null : details[0] ?? null, scope: x.scope, exclusions: x.exclusions, terms: x.terms, additional_remarks: x.additional_remarks, payment_terms: x.payment_terms,
-    options: used.length > 1 ? used.map((r) => {
-      const mine = lines.map((l, i) => ({ l, i })).filter(({ l }) => l.route_id === r.id);
-      return { option_no: r.option_no, pol: r.pol ?? r.origin_city, pod: r.pod ?? r.destination_city, label: r.label ?? null, selected: x.selected_route_id === r.id,
-        details: details.find((d) => d.option_no === r.option_no) ?? null,
-        lines: mine.map(({ l, i }) => cline(l, t.each[i].sell)),
-        total: quoteTotals(mine.map(({ l }) => ({ ...l, cost_rate: '0' }))).sell_total };
+    lines: lines.map(cline), total: t.total, totals: t,
+    details: used.length > 1 || (sendable && used.length === 1) ? null : details[0] ?? null, scope: x.scope, exclusions: x.exclusions, terms: x.terms, additional_remarks: x.additional_remarks, payment_terms: x.payment_terms,
+    options: used.length > 1 || (sendable && used.length === 1) ? used.map((r) => {
+      const mine = lines.filter((l) => l.route_id === r.id), ot = tot(r.id);
+      return { id: r.id, option_no: r.option_no, pol: r.pol ?? r.origin_city, pod: r.pod ?? r.destination_city, label: r.label ?? null, selected: x.selected_route_id === r.id,
+        revised: !!sendable?.options.find((o) => o.id === r.id)?.revised,
+        details: details.find((d) => d.option_no === r.option_no) ?? null, lines: mine.map(cline), total: ot.total, totals: ot };
     }) : null,
     prepared_by: extra.prepared_by, prepared_by_email: extra.prepared_by_email,
   };
@@ -893,7 +955,7 @@ export async function customerExcel(actor: Actor, id: string) {
   const wb = new ExcelJS.Workbook();
   wb.creator = d.company.company_name || 'Quotation';
   const ws = wb.addWorksheet('Quotation', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-  ws.columns = [{ width: 46 }, { width: 16 }, { width: 10 }, { width: 16 }, { width: 18 }];
+  ws.columns = [{ width: 46 }, { width: 16 }, { width: 10 }, { width: 10 }, { width: 16 }, { width: 18 }];
   const bold = { bold: true };
   const add = (vals: unknown[], font?: any) => { const r = ws.addRow(vals); if (font) r.font = font; return r; };
   add([d.company.company_name], { bold: true, size: 16 });
@@ -909,19 +971,22 @@ export async function customerExcel(actor: Actor, id: string) {
     d.volume_cbm && `${Number(d.volume_cbm)} CBM`, d.chargeable_weight_kg && `chargeable ${Number(d.chargeable_weight_kg)} kg`].filter(Boolean).join(', '));
   add([]);
   // Part G2: one block per route option, each with its own total
-  for (const o of d.options ?? [{ option_no: null, pol: null, pod: null, label: null as string | null, lines: d.lines, total: d.total, details: d.details }]) {
-    if (o.option_no) add([`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' → ')}${o.label ? ` — ${o.label}` : ''}`], bold);
+  for (const o of d.options ?? [{ option_no: null, pol: null, pod: null, label: null as string | null, lines: d.lines, total: d.total, totals: d.totals, details: d.details, revised: false }]) {
+    if (o.option_no) add([`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' → ')}${o.label ? ` — ${o.label}` : ''}${o.revised ? ` (revised, version ${d.version_no})` : ''}`], bold);
     if (detailText(o.details)) add([detailText(o.details)], { italic: true });
-    const head = add(['Description', 'Charged', 'Qty', `Rate (${d.currency})`, `Amount (${d.currency})`], bold);
+    const head = add(['Description', 'Charged', 'Qty', 'Currency', 'Rate', 'Amount'], bold);
     head.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3E7C7' } }; c.border = { bottom: { style: 'thin' } }; });
     // migration 044: local charges under their own heading; "if applicable" after the total, not counted
-    const row = (l: any) => { const r = add([l.note ? `${l.description} (${l.note})` : l.description, l.unit_name, Number(l.quantity), Number(l.rate), Number(l.amount)]);
-      r.getCell(3).numFmt = '#,##0.###'; r.getCell(4).numFmt = '#,##0.00'; r.getCell(5).numFmt = '#,##0.00'; };
+    const row = (l: any) => { const r = add([l.note ? `${l.description} (${l.note})` : l.description, l.unit_name, Number(l.quantity), l.currency, Number(l.rate), Number(l.amount)]);
+      r.getCell(3).numFmt = '#,##0.###'; r.getCell(5).numFmt = '#,##0.00'; r.getCell(6).numFmt = '#,##0.00'; };
     const main = o.lines.filter((l: any) => !l.optional), fr = main.filter((l: any) => l.section !== 'local'), lo = main.filter((l: any) => l.section === 'local');
     fr.forEach(row);
     if (lo.length) { if (fr.length) add(['Local charges'], bold); lo.forEach(row); }
-    const tot = add(['', '', '', o.option_no ? `Option ${o.option_no} total` : 'Total', Number(o.total)], bold);
-    tot.getCell(5).numFmt = '#,##0.00'; tot.getCell(5).border = { top: { style: 'thin' }, bottom: { style: 'double' } };
+    // point 9: a total per currency; one total in the quotation's currency at the stated rate (if chosen)
+    for (const b of o.totals.by_currency) { const tot = add(['', '', '', o.option_no ? `Option ${o.option_no} total` : 'Total', b.currency, Number(b.amount)], bold);
+      tot.getCell(6).numFmt = '#,##0.00'; tot.getCell(6).border = { top: { style: 'thin' }, bottom: { style: 'double' } }; }
+    if (o.totals.consolidated) { const c = add(['', '', '', `All in ${o.totals.consolidated.currency} (${ratesText(o.totals)})`, o.totals.consolidated.currency, Number(o.totals.consolidated.amount)], { italic: true });
+      c.getCell(6).numFmt = '#,##0.00'; }
     const extra = o.lines.filter((l: any) => l.optional);
     if (extra.length) { add(['If applicable (not included in the total)'], bold); extra.forEach(row); }
     add([]);

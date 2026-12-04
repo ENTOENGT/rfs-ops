@@ -14,11 +14,11 @@ export const GET = route(async (req, { params }) => {
   }
   if (p.format === 'pdf') {                                                 // 23 Nov: the real PDF, made here
     const { quotationPdf } = await import('@/server/quotepdf');
-    const f = await quotationPdf(a, params.id);
+    const f = await quotationPdf(a, params.id, p.options);          // 4 Dec: ?options=id,id (or all) — the options that go out
     return new Response(Buffer.from(f.bytes), { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
-      'Content-Disposition': `attachment; filename="${f.filename}"` } });
+      'Content-Disposition': `${p.view === '1' ? 'inline' : 'attachment'}; filename="${f.filename}"` } });
   }
-  return p.view === 'customer' ? customerCopy(a, params.id) : getQuotation(a, params.id);
+  return p.view === 'customer' ? customerCopy(a, params.id, 'print', p.options) : getQuotation(a, params.id);
 });
 export const PATCH = route(async (req, { params }) => updateQuotation(await requireActor(req), params.id, await body(req)));
 // action: submit | approve | reject_approval | send | accept | decline | cancel | copy

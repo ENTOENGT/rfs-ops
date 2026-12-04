@@ -36,7 +36,7 @@ export default function Answer({ params }: { params: { token: string } }) {
         {info && <>
           <h1>Quotation {info.quote_no}{info.version_no > 1 ? ` (revision ${info.version_no})` : ''}</h1>
           <p className="small muted" style={{ marginTop: 0 }}>{info.customer_name}{info.option ? ` · ${info.option}` : ''}</p>
-          <p>Total: <b>{fmtMoney(info.total, info.currency)}</b> <span className="small muted">(excluding VAT) · valid until {fmtDate(info.valid_until)}</span></p>
+          <p>Total: <b>{info.total_text ?? fmtMoney(info.total, info.currency)}</b> <span className="small muted">(excluding VAT) · valid until {fmtDate(info.valid_until)}</span></p>
           {done ? <div className="msg ok">Thank you — your answer ({done.toLowerCase()}) has reached our team. We will get back to you shortly.</div>
             : info.answer ? <div className="msg ok">This was answered on {fmtDate(info.answered_at)}: <b>{info.answer_name}</b>. To change it, please reply to our email.</div>
             : info.closed ? <div className="msg warn">{info.closed}</div>

@@ -20,10 +20,11 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const [sentTo, setSentTo] = useState<string[] | null>(null);
   const [attachPdf, setAttachPdf] = useState(true);              // 23 Nov: the quotation PDF goes with it
   const [off, setOff] = useState<string[]>([]);                   // point 8: customer documents the person unticked
-  const load = async (u?: string) => {
+  const load = async (u?: string, opts?: string[]) => {
     setErr(''); setCopied(false); setSentTo(null);
     if (!outlook) api('/api/outlook').then(setOutlook).catch(() => setOutlook({}));
-    try { const r = await api(`/api/email-draft?${new URLSearchParams({ kind, id, ...(u ?? update ? { update: (u ?? update)! } : {}) })}`); setD(r); }
+    const o = opts ?? d?.picked;                                      // 4 Dec (point 10): the quotation options ticked to go out
+    try { const r = await api(`/api/email-draft?${new URLSearchParams({ kind, id, ...(u ?? update ? { update: (u ?? update)! } : {}), ...(o?.length ? { options: o.join(',') } : {}) })}`); setD(r); }
     catch (e: any) { setErr(e.message); setD({ error: true }); }
   };
   const typed = (t: string) => t.split(/[,;\s]+/).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
@@ -41,12 +42,14 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
     {r.removable && d.file_id && <button type="button" className="linkish small" title="Take off this shipment's emails" onClick={(e) => { e.preventDefault(); removeP(r.email); }}>×</button>}</label>;
   const mailto = d?.subject !== undefined
     ? `mailto:${to.map(encodeURIComponent).join(',')}?${cc.length ? `cc=${cc.map(encodeURIComponent).join(',')}&` : ''}subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body.replace(/\r?\n/g, '\r\n'))}` : '';
-  const log = () => api('/api/email-draft', { body: { kind, id, update: d.update, to, cc, subject: d.subject, body: d.body } }).then(() => onLogged?.()).catch(() => {});
+  const optQ = d?.picked?.length ? `&options=${d.picked.join(',')}` : '';
+  const pickOpt = (oid: string, on: boolean) => { const next = on ? [...(d.picked ?? []), oid] : (d.picked ?? []).filter((x: string) => x !== oid); if (next.length) load(d.update, next); };
+  const log = () => api('/api/email-draft', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body } }).then(() => onLogged?.()).catch(() => {});
   const open = () => { window.location.href = mailto; log(); };
   const canSend = !!(outlook?.configured && outlook?.pilot && outlook?.connected);
   const send = async () => {
     setSending(true); setErr('');
-    try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
+    try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
       attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)) } }); setSentTo(r.to); onLogged?.(); }
     catch (e: any) { setErr(e.message); }
     setSending(false);
@@ -67,6 +70,11 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
         {d.options && <label className="f"><span>Which email?</span><select value={d.update} onChange={(e) => load(e.target.value)}>
           {d.options.map(([c, n]: [string, string]) => <option key={c} value={c}>{n}</option>)}</select></label>}
         {d.template && <p className="muted small" style={{ margin: '0 0 8px' }}>Template: {d.template.name} ({d.template.source === 'saved' ? 'your company\'s template' : 'standard text'})</p>}
+        {d.route_options?.length > 1 && <div className="f"><span>Options in this email{d.version_no > 1 ? ` (version ${d.version_no})` : ''}</span>
+          <div className="checks">{d.route_options.map((o: any) => <label key={o.id} className="check" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input type="checkbox" checked={d.picked.includes(o.id)} disabled={d.picked.length === 1 && d.picked.includes(o.id)} onChange={(e) => pickOpt(o.id, e.target.checked)} />
+            <span>Option {o.option_no}: {o.name}{o.revised && <span className="badge" style={{ marginLeft: 6, background: '#D97706' }}>Revised in this version</span>}</span></label>)}</div>
+          <span className="muted small">Only the ticked options go to the customer — in the email, the PDF and the answer buttons. {canSend ? '"See the file" shows the PDF.' : ''}</span></div>}
         {d.missing?.length > 0 && <div className="msg warn small">Not known yet — fill these in before sending: {d.missing.map((m: string) => `[${m}]`).join(', ')}</div>}
         <div className="f"><span>To</span>
           {d.recipients.some((r: any) => r.place !== 'cc') && <div className="checks">{d.recipients.filter((r: any) => r.place !== 'cc').map(row)}</div>}
@@ -82,8 +90,8 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
           {canSend ? <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input type="checkbox" style={{ width: 'auto' }} checked={attachPdf} onChange={(e) => setAttachPdf(e.target.checked)} />
             📎 Attach <b>{d.attach.name}</b>{d.attach.href ? '' : ' (made by RFS CRM)'}{d.blocks && ' · the charges go as a table'}</label>
-            : <span className="small">📎 For "Open in my email": <a href={d.attach.href ?? `/api/quotations/${id}?format=pdf`}>download {d.attach.name}</a> and attach it.</span>}
-          {canSend && <a className="small" href={d.attach.href ? `${d.attach.href}?view=1` : `/api/quotations/${id}?format=pdf`} target="_blank" rel="noreferrer">See the file</a>}
+            : <span className="small">📎 For "Open in my email": <a href={d.attach.href ?? `/api/quotations/${id}?format=pdf${optQ}`}>download {d.attach.name}</a> and attach it.</span>}
+          {canSend && <a className="small" href={d.attach.href ? `${d.attach.href}?view=1` : `/api/quotations/${id}?format=pdf&view=1${optQ}`} target="_blank" rel="noreferrer">See the file</a>}
         </div>}
         {d.files?.length > 0 && <div className="attach-row" style={{ display: 'block' }}>
           <div className="small"><b>📎 The customer's documents</b> {canSend ? '— untick what the vendor does not need:' : '— for "Open in my email", download and attach them:'}</div>

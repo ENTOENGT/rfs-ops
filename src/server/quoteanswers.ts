@@ -37,14 +37,14 @@ async function byToken(token: string, db?: Db, lock = false) {
 /** What the customer sees on the answer page (no cost, no vendor). */
 export async function answerInfo(token: string) {
   const a = await byToken(token);
-  const lines = await q(`select quantity, sell_rate, optional from quotation_lines where quotation_id = $1 and ($2::uuid is null or route_id = $2)`, [a.quotation_id, a.route_id]);
-  const { quoteTotals } = await import('./quotations');
-  const { customerRounded } = await import('../lib/quoteRound');
-  const t = quoteTotals(customerRounded(lines).lines.map((l) => ({ ...l, cost_rate: '0' })));   // the rounded total the customer was sent
+  const lines = await q(`select description, quantity, sell_rate, sell_currency, sell_original, sell_fx, optional, route_id from quotation_lines
+    where quotation_id = $1 and ($2::uuid is null or route_id = $2)`, [a.quotation_id, a.route_id]);
+  const { customerView, totalsText } = await import('../lib/quoteView');
+  const t = customerView(lines, a.currency).totals(undefined);      // the rounded total(s) the customer was sent, per currency (4 Dec)
   const others = await one(`select count(*)::int n from quote_answers where quotation_id = $1 and version_no = $2`, [a.quotation_id, a.version_no]);
   return {
     company: String(await getSetting('company_name', 'Reliance Freight Systems')), quote_no: a.quote_no, version_no: a.version_no, customer_name: a.customer_name,
-    option: a.route_id && others.n > 1 ? routeLabel(a) : null, total: t.sell_total, currency: a.currency, valid_until: a.valid_until,
+    option: a.route_id && others.n > 1 ? routeLabel(a) : null, total: t.total, total_text: totalsText(t), currency: a.currency, valid_until: a.valid_until,
     answer: a.answer, answer_name: a.answer ? ANSWERS[a.answer] : null, answered_at: a.answered_at,
     closed: a.answer ? null : a.version_no !== a.current_version ? 'This quotation has been revised. Please use the buttons in our latest email.'
       : ['cancelled', 'accepted', 'rejected'].includes(a.status) ? 'This quotation is closed. Please reply to our email if you need anything.' : null,

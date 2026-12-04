@@ -65,7 +65,7 @@ function ConfirmModal({ d, onClose, act }: { d: any; onClose: () => void; act: (
 }
 
 const HEAD = ['currency', 'customer_id', 'service_type', 'direction', 'enquiry_reference', 'origin', 'destination', 'cargo_description', 'packages',
-  'gross_weight_kg', 'volume_cbm', 'chargeable_weight_kg', 'valid_until', 'scope', 'exclusions', 'terms', 'additional_remarks', 'payment_terms'];
+  'gross_weight_kg', 'volume_cbm', 'chargeable_weight_kg', 'valid_until', 'scope', 'exclusions', 'terms', 'additional_remarks', 'payment_terms', 'show_consolidated'];
 
 export default function Quotation({ params }: { params: { id: string } }) {
   const { me } = useMe();
@@ -212,6 +212,11 @@ export default function Quotation({ params }: { params: { id: string } }) {
             {kv('Approved by', d.approved_by_name && `${d.approved_by_name}, ${fmtDateTime(d.approved_at)}`)}
           </dl></div>
           {(d.versions.length > 0 || d.responses.length > 0) && <div className="panel"><h2>Versions and customer responses</h2>
+            {/* 4 Dec (point 10): the latest version, which options were revised in it, and what went to the customer */}
+            {d.version_no > 1 && <div className="small" style={{ padding: '4px 0' }}><b>Latest: version {d.version_no}</b>
+              {d.revised_options?.length > 0 && <> · revised: {(d.options ?? []).filter((o: any) => d.revised_options.includes(o.id)).map((o: any) => `option ${o.option_no}`).join(', ') || 'the charges'}</>}</div>}
+            {d.sent_version && <div className="small" style={{ padding: '4px 0' }}>Last emailed: version {d.sent_version}
+              {d.sent_options?.length > 0 && <> · {(d.options ?? []).filter((o: any) => d.sent_options.includes(o.id)).map((o: any) => `option ${o.option_no}`).join(', ')}</>}</div>}
             {d.responses.map((r: any, i: number) => <div key={`r${i}`} className="small" style={{ padding: '4px 0', borderTop: '1px solid var(--line-soft)' }}>
               <b>Customer: {RESPONSES.find(([k]) => k === r.response)?.[1] ?? r.response}</b> (v{r.version_no}){r.note && <>: {r.note}</>}{r.document_id && <> · evidence attached</>}
               <div className="muted">{fmtDateTime(r.at)} · {r.user_name}</div></div>)}
