@@ -1,9 +1,9 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { api, fmtDate, fmtMoney } from '@/components/api';
 import { detailText } from '@/lib/jobfileRules';
-import { ratesText } from '@/lib/quoteView';
+import { ratesText, sectionsOf } from '@/lib/quoteView';
 
 /**
  * The customer copy of a quotation: selling rates and total only. The server sends nothing else for this view
@@ -12,8 +12,14 @@ import { ratesText } from '@/lib/quoteView';
 export default function QuotePrint({ params }: { params: { id: string } }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState('');
-  const [all, setAll] = useState(false);                                 // 4 Dec (point 10): a revision shows the option(s) worked on, unless "all"
-  useEffect(() => { api(`/api/quotations/${params.id}?view=customer${all ? '&options=all' : ''}`).then(setD).catch((e) => setErr(e.message)); }, [params.id, all]);
+  // 4 Dec: the options that go to the customer are saved on the quotation — this page, the PDF and the email all use them
+  const [opts, setOpts] = useState<any>(null);
+  const reload = () => { api(`/api/quotations/${params.id}?view=customer`).then(setD).catch((e) => setErr(e.message));
+    api(`/api/email-draft?kind=quotation&id=${params.id}`).then((r) => setOpts(r.route_options ? r : null)).catch(() => setOpts(null)); };
+  useEffect(reload, [params.id]);
+  const pick = async (oid: string, on: boolean) => { const next = on ? [...opts.picked, oid] : opts.picked.filter((x: string) => x !== oid);
+    if (!next.length) return;
+    try { await api(`/api/quotations/${params.id}`, { body: { action: 'pick_options', options: next } }); reload(); } catch (e: any) { setErr(e.message); } };
   if (err) return <div className="page"><div className="msg err">{err}</div><Link className="btn" href={`/quotations/${params.id}`}>Back</Link></div>;
   if (!d) return <div className="page muted">Loading…</div>;
   const c = d.company;
@@ -26,11 +32,14 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
       <div className="page-head no-print"><h1>Customer copy — {d.quote_no}</h1><span className="spacer" />
         <Link className="btn" href={`/quotations/${params.id}`}>Back</Link>
         <a className="btn" href={`/api/quotations/${params.id}?format=xlsx`}>Excel</a>
-        <a className="btn" href={`/api/quotations/${params.id}?format=pdf${all ? '&options=all' : ''}`}>Download PDF</a>
+        <a className="btn" href={`/api/quotations/${params.id}?format=pdf`}>Download PDF</a>
         <button className="btn primary" onClick={() => window.print()}>Print / Save as PDF</button></div>
       <p className="muted small no-print" style={{ marginTop: -6 }}>This is exactly what the customer sees: selling rates only. To get a PDF, click Print and choose "Save as PDF".</p>
-      {d.version_no > 1 && <label className="small no-print" style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
-        <input type="checkbox" style={{ width: 'auto' }} checked={all} onChange={(e) => setAll(e.target.checked)} /> Show all options (a revision shows only the option(s) changed in this version)</label>}
+      {opts && <div className="panel no-print" style={{ marginBottom: 10 }}><b className="small">Options that go to the customer{d.revision ? ` (revision ${d.revision.no})` : ''}</b>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 4 }}>{opts.route_options.map((o: any) => <label key={o.id} className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input type="checkbox" style={{ width: 'auto' }} checked={opts.picked.includes(o.id)} disabled={opts.picked.length === 1 && opts.picked.includes(o.id)} onChange={(e) => pick(o.id, e.target.checked)} />
+          Option {o.option_no}: {o.name}{o.revised && <span className="badge" style={{ background: '#D97706' }}>Revised</span>}</label>)}</div>
+        <p className="muted small" style={{ margin: '4px 0 0' }}>Only the ticked options are on this copy, the PDF and the email.</p></div>}
       <div className="qp-sheet">
         <div className="qp-top">
           <img src="/brand/logo.png" alt={c.company_name} className="qp-logo" />
@@ -38,12 +47,14 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
             {(c.company_phone || c.company_email) && <div>{[c.company_phone, c.company_email].filter(Boolean).join(' · ')}</div>}
             {c.company_trn && <div>TRN {c.company_trn}</div>}</div>
         </div>
-        <h2 className="qp-title">Quotation{d.version_no > 1 && <span className="qp-rev"> · Revised, version {d.version_no}</span>}</h2>
+        {d.revision ? <div className="qp-revtop"><span className="qp-revtag">REVISED QUOTATION</span><span className="qp-rev">Revision {d.revision.no} · {fmtDate(d.revision.date)}</span></div>
+          : <h2 className="qp-title">Quotation</h2>}
         <div className="qp-meta">
           <div><span>To</span><b>{d.customer.name}</b>{d.customer.contact && <div>Attn: {d.customer.contact}</div>}
             {d.customer.address && <div>{d.customer.address}</div>}{d.customer.trn && <div>TRN {d.customer.trn}</div>}</div>
           <dl>
-            <dt>Quotation no.</dt><dd>{d.quote_no}</dd><dt>Date</dt><dd>{fmtDate(d.date)}</dd><dt>Valid until</dt><dd>{fmtDate(d.valid_until)}</dd>
+            <dt>Quotation no.</dt><dd>{d.quote_no}{d.revision && ` Rev. ${d.revision.no}`}</dd><dt>Date</dt><dd>{fmtDate(d.date)}</dd>
+            {d.revision && <><dt>Revised on</dt><dd>{fmtDate(d.revision.date)}</dd></>}<dt>Valid until</dt><dd>{fmtDate(d.valid_until)}</dd>
             {d.enquiry_reference && <><dt>Your reference</dt><dd>{d.enquiry_reference}</dd></>}
           </dl>
         </div>
@@ -55,22 +66,25 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
         {/* Part G2: one table per route option, each with its own total; the customer picks one */}
         {(d.options ?? [{ option_no: null, lines: d.lines, total: d.total, totals: d.totals, details: d.details }]).map((o: any) => <div key={o.option_no ?? 'all'} style={{ marginBottom: 14 }}>
           {o.option_no && <h3 style={{ margin: '10px 0 4px', fontSize: 14 }}>Option {o.option_no}: {[o.pol, o.pod].filter(Boolean).join(' → ')}{o.label ? ` — ${o.label}` : ''}{o.selected ? ' (chosen)' : ''}
-            {o.revised && <span className="qp-rev"> · revised in version {d.version_no}</span>}</h3>}
+            {o.revised && d.revision && <span className="qp-rev"> · revised in revision {d.revision.no}</span>}</h3>}
           {detailText(o.details) && <p className="qp-note" style={{ margin: '0 0 6px' }}>{detailText(o.details)}</p>}
           <table className="qp-lines">
             <thead><tr><th>Description</th><th>Charged</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Amount</th></tr></thead>
             {/* migration 044: our local charges under their own heading; "if applicable" lines after the total, not counted */}
-            {(() => { const main = o.lines.filter((l: any) => !l.optional), fr = main.filter((l: any) => l.section !== 'local'), lo = main.filter((l: any) => l.section === 'local');
+            {(() => { const secs = sectionsOf(o.lines);
               const row = (l: any, i: number) => <tr key={i}><td>{l.description}{l.note ? ` (${l.note})` : ''}</td><td>{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
                 <td className="num">{fmtMoney(l.rate, l.currency)}</td><td className="num">{fmtMoney(l.amount, l.currency)}</td></tr>;
-              return <tbody>{fr.map(row)}{lo.length > 0 && fr.length > 0 && <tr><td colSpan={5}><b>Local charges{new Set(lo.map((l: any) => l.currency)).size === 1 ? ` (in ${lo[0].currency})` : ''}</b></td></tr>}{lo.map((l: any, i: number) => row(l, 1000 + i))}</tbody>; })()}
-            <tfoot>{o.totals.by_currency.map((b: any) => <tr key={b.currency}><td colSpan={4} className="num"><b>{o.option_no ? `Option ${o.option_no} total` : 'Total'} {b.currency}</b></td><td className="num"><b>{fmtMoney(b.amount, b.currency)}</b></td></tr>)}
+              // 4 Dec: origin charges, freight and local charges in their own blocks, each with its subtotal
+              return <tbody>{secs.map((x) => <Fragment key={x.key}>{secs.length > 1 && <tr className="qp-sec"><td colSpan={5}>{x.title}</td></tr>}
+                {x.lines.map((l: any, i: number) => row(l, i))}
+                {secs.length > 1 && x.subtotal.map((b) => <tr key={x.key + b.currency} className="qp-sub"><td colSpan={4} className="num">{x.title.replace(/ \(.*\)$/, '')} total</td><td className="num">{fmtMoney(b.amount, b.currency)}</td></tr>)}</Fragment>)}</tbody>; })()}
+            <tfoot>{o.totals.by_currency.map((b: any) => <tr key={b.currency}><td colSpan={4} className="num"><b>{o.option_no ? `Option ${o.option_no} total` : 'Total'}{o.totals.by_currency.length > 1 ? ` in ${b.currency}` : ''}</b></td><td className="num"><b>{fmtMoney(b.amount, b.currency)}</b></td></tr>)}
               {o.totals.consolidated && <tr className="qp-all"><td colSpan={4} className="num">All in {o.totals.consolidated.currency} at {ratesText(o.totals)}</td><td className="num">{fmtMoney(o.totals.consolidated.amount, o.totals.consolidated.currency)}</td></tr>}
               {o.lines.some((l: any) => l.optional) && <><tr><td colSpan={5}><b>If applicable (not included in the total)</b></td></tr>
                 {o.lines.filter((l: any) => l.optional).map((l: any, i: number) => <tr key={i}><td>{l.description}{l.note ? ` (${l.note})` : ''}</td><td>{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
                   <td className="num">{fmtMoney(l.rate, l.currency)}</td><td className="num">{fmtMoney(l.amount, l.currency)}</td></tr>)}</>}</tfoot>
           </table></div>)}
-        {d.options && <p className="qp-note">Please tell us which option you choose.</p>}
+        {d.options?.length > 1 && <p className="qp-note">Please tell us which option you choose.</p>}
         {c.quote_vat_note && <p className="qp-note qp-vat">{c.quote_vat_note}</p>}
         {block('Scope of service', d.scope)}{block('Exclusions', d.exclusions)}{block('Terms and conditions', d.terms)}{block('Payment / commercial conditions', d.payment_terms)}{block('Additional remarks', d.additional_remarks)}
         <p className="qp-sign">Thanks and Regards,<br /><b>{d.prepared_by}</b><br />{c.company_name}</p>

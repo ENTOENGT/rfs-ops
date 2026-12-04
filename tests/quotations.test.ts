@@ -130,7 +130,7 @@ test('Expired quotations cannot be sent or accepted; a copy starts a fresh draft
   assert.ok((await qt.listQuotations(sales, { status: 'expired' })).rows.some((r: any) => r.id === x.id));
   const c = await qt.copyQuotation(sales, x.id);
   const cg = await qt.getQuotation(sales, c.id);
-  assert.equal(cg.status, 'draft'); assert.equal(cg.totals.sell_total, '3350.00'); assert.ok(cg.valid_until >= D(0));
+  assert.equal(cg.status, 'approved', '4 Dec: inside the approval cap the copy is approved when saved'); assert.equal(cg.totals.sell_total, '3350.00'); assert.ok(cg.valid_until >= D(0));
 });
 
 test('Customer contacts: several per customer, one primary, edits need customer rights', async () => {
@@ -189,7 +189,9 @@ test('Margin per line: % gives selling = cost ÷ (1 − %); amount adds to cost;
 
 test('Customer copy (print / Excel): only once approved, selling only — never cost or margin', async () => {
   const x = await qt.createQuotation(sales, quote({ scope: 'Port to door', exclusions: 'Duty and VAT' }));
-  await rejects(qt.customerCopy(sales, x.id), 'QUOTE_NOT_READY');
+  // 4 Dec: inside the approval cap it is approved when saved; a low-margin one waits and has no customer copy yet
+  const low = await qt.createQuotation(sales, { ...quote(), lines: [{ description: 'Ocean freight', charge_unit: 'container', quantity: '1', cost_rate: '1000', sell_rate: '1010' }] });
+  await rejects(qt.customerCopy(sales, low.id), 'QUOTE_NOT_READY');
   await qt.quotationAction(sales, x.id, { action: 'submit' });
   await saveSettings(admin, { company_address: 'Al Quoz, Dubai', company_trn: '100000000000003' });
   const c = await qt.customerCopy(sales, x.id);

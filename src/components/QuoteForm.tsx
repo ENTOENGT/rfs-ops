@@ -118,7 +118,10 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
       cost_currency: r.currency || cur, cost_fx: fxs, rate_mode: mode };
     const out = mode === 'split' && (r.charges ?? []).length
       ? r.charges.map((c: any) => { const orig = r2(Number(c.amount) * (c.currency === r.currency ? 1 : Number(c.exchange_rate || 1)));
-        return { ...base, description: c.description, charge_unit: unitOf(c.basis), quantity: String(c.quantity || 1), cost_original: orig, cost_rate: r2(Number(orig) * fx) }; })
+        const n = { ...base, description: c.description, charge_unit: unitOf(c.basis), quantity: String(c.quantity || 1), cost_original: orig, cost_rate: r2(Number(orig) * fx),
+          section: c.section === 'origin' ? 'origin' : 'freight' };
+        // 4 Dec: origin charges are shown to the customer in the agent's own currency (EUR, USD…), like the agent's quotation
+        return n.section === 'origin' && r.currency && r.currency !== cur ? { ...n, sell_currency: r.currency, sell_fx: fxs } : n; })
       : [{ ...base, description: r.service === 'rate' ? 'Freight and charges (all-in)' : `${r.service} (all-in)`, cost_original: r2(Number(r.quoted_cost)), cost_rate: r2(Number(r.quoted_cost) * fx) }];
     const blank = lines.length === 1 && !lines[0].description && !lines[0].cost_rate && !lines[0].sell_rate;
     // 27 Nov: the quotation is valid no longer than the vendor's rate (the earliest of the rates used)
@@ -225,7 +228,10 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
                 {w && <div className="flag" style={{ display: 'block', marginTop: 3, whiteSpace: 'normal' }}>{w}</div>}</div> : null; })()}
             {/* migration 044: local charges, "if applicable" (not in the total), a note the customer sees, and the staff note */}
             <div className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 3 }}>
-              {l.section === 'local' && <span className="badge" style={{ background: '#2F855A' }}>Local charges</span>}
+              {/* 4 Dec: which block the customer sees it in — origin charges (agent's currency), freight, local charges (AED) */}
+              <select style={{ width: 'auto', fontSize: 12, padding: '1px 4px' }} value={l.section ?? 'freight'} aria-label="Block on the quotation"
+                onChange={(e) => setF({ ...f, lines: lines.map((x, j) => (j !== i ? x : e.target.value === 'local' ? localInAed({ ...x, section: 'local' }, cur, lk.fx ?? {}) : { ...x, section: e.target.value })) })}>
+                <option value="origin">Origin charges</option><option value="freight">Freight</option><option value="local">Local charges</option></select>
               <label style={{ display: 'flex', gap: 4, alignItems: 'center', whiteSpace: 'nowrap' }}><input type="checkbox" style={{ width: 'auto' }} checked={!!l.optional}
                 onChange={(e) => setLine(i, 'optional', e.target.checked)} />If applicable (not in total)</label>
               <input style={{ flex: 1, minWidth: 120, fontSize: 12, padding: '2px 6px' }} value={l.note ?? ''} placeholder="Note the customer sees, e.g. as per receipt"

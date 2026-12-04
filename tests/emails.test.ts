@@ -47,7 +47,12 @@ test('1. Vendor rate request email: vendor address, Job No., route, our referenc
 test('2. Quotation email: only when approved; selling prices only — the cost never appears', async () => {
   quoteId = (await qt.createQuotation(sales, { customer_id: customer, service_type: 'sea_fcl', job_file_id: fileId, origin: 'Ningbo', destination: 'Jebel Ali', enquiry_reference: 'PO-77',
     lines: [{ description: 'Ocean freight', charge_unit: 'container', quantity: '2', cost_rate: '1000', margin_type: 'percent', margin_value: '20', vendor_request_id: reqId }] })).id;
-  await assert.rejects(emailDraft(sales, { kind: 'quotation', id: quoteId }), (e: any) => e.code === 'QUOTE_NOT_READY');
+  // 4 Dec: inside the approval cap it is approved when saved; one that waits for approval can't be emailed yet
+  assert.equal((await qt.getQuotation(sales, quoteId)).status, 'approved');
+  const low = (await qt.createQuotation(sales, { customer_id: customer, service_type: 'sea_fcl', job_file_id: fileId,
+    lines: [{ description: 'Ocean freight', charge_unit: 'container', quantity: '1', cost_rate: '1000', sell_rate: '1010', vendor_request_id: reqId }] })).id;
+  await assert.rejects(emailDraft(sales, { kind: 'quotation', id: low }), (e: any) => e.code === 'QUOTE_NOT_READY');
+  await qt.quotationAction(sales, low, { action: 'cancel', reason: 'test' }).catch(() => {});
   await qt.quotationAction(sales, quoteId, { action: 'submit' });
   const d = await emailDraft(sales, { kind: 'quotation', id: quoteId });
   assert.deepEqual(d.recipients.map((r) => [r.email, r.picked]), [['omar@desert.ae', true], ['accounts@desert.ae', false], ['info@desert.ae', false]]);

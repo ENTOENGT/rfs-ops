@@ -106,7 +106,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
         {d.loss && <span className="loss-tag">LOSS</span>}
         <span className="spacer" />
         {d.can.edit && !edit && <button className="btn" onClick={() => setEdit({ ...d, lines: d.lines.map((l: any) => ({ ...l })) })}>Edit</button>}
-        {d.can.submit && <button className="btn primary" onClick={() => (!d.loss || confirm('Selling is below cost — this is a LOSS quotation. Send it for approval anyway?')) && act({ action: 'submit' }, 'Done.')}>Send for approval / approve</button>}
+        {d.can.submit && <button className="btn primary" onClick={() => (!d.loss || confirm('Selling is below cost — this is a LOSS quotation. Send it for approval anyway?')) && act({ action: 'submit' }, d.needs_approval ? 'Sent for approval.' : 'Approved.')}>{d.needs_approval === false ? 'Approve' : 'Send for approval'}</button>}
         {d.can.salesman_approve && <><button className="btn primary" onClick={() => (!d.loss || confirm('This is a LOSS quotation (selling below cost). Approve it?')) && act({ action: 'salesman_approve' }, 'Approved.')}>Approve{d.salesman_id !== me.id ? ' (for the Salesman)' : ''}</button>
           <button className="btn" onClick={() => ask('salesman_return', 'What has to change? (it goes back to the Coordinator)', 'Returned for revision.')}>Return for revision</button>
           <button className="btn danger" onClick={() => ask('salesman_reject', 'Why is it rejected?', 'Rejected.')}>Reject</button></>}
@@ -213,7 +213,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
           </dl></div>
           {(d.versions.length > 0 || d.responses.length > 0) && <div className="panel"><h2>Versions and customer responses</h2>
             {/* 4 Dec (point 10): the latest version, which options were revised in it, and what went to the customer */}
-            {d.version_no > 1 && <div className="small" style={{ padding: '4px 0' }}><b>Latest: version {d.version_no}</b>
+            {d.version_no > 1 && <div className="small" style={{ padding: '4px 0' }}><b>Latest: revision {d.version_no - 1} (version {d.version_no})</b>
               {d.revised_options?.length > 0 && <> · revised: {(d.options ?? []).filter((o: any) => d.revised_options.includes(o.id)).map((o: any) => `option ${o.option_no}`).join(', ') || 'the charges'}</>}</div>}
             {d.sent_version && <div className="small" style={{ padding: '4px 0' }}>Last emailed: version {d.sent_version}
               {d.sent_options?.length > 0 && <> · {(d.options ?? []).filter((o: any) => d.sent_options.includes(o.id)).map((o: any) => `option ${o.option_no}`).join(', ')}</>}</div>}
@@ -221,7 +221,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
               <b>Customer: {RESPONSES.find(([k]) => k === r.response)?.[1] ?? r.response}</b> (v{r.version_no}){r.note && <>: {r.note}</>}{r.document_id && <> · evidence attached</>}
               <div className="muted">{fmtDateTime(r.at)} · {r.user_name}</div></div>)}
             {d.versions.map((v: any, i: number) => <div key={`v${i}`} className="small" style={{ padding: '4px 0', borderTop: '1px solid var(--line-soft)' }}>
-              <b>Version {v.version_no}</b> kept — {v.reason}<div className="muted">{fmtDateTime(v.at)} · {v.made_by_name}</div></div>)}
+              <b>{v.version_no === 1 ? 'Original' : `Revision ${v.version_no - 1}`}</b> (version {v.version_no}) kept — {v.reason}<div className="muted">{fmtDateTime(v.at)} · {v.made_by_name}</div></div>)}
           </div>}
           <div className="panel"><h2>Activity history</h2>
             {[...d.events].reverse().map((e: any, i: number) => <div key={i} className="small" style={{ padding: '5px 0', borderTop: '1px solid var(--line-soft)' }}>

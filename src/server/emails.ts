@@ -258,7 +258,7 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
 async function quotationDraft(actor: Actor, id: string, key?: string, pick?: string): Promise<Draft> {
   if (!actor.fin.sellingView) throw new ApiError(403, 'FORBIDDEN', 'You need to see selling prices to send a quotation');
   const d: any = await getQuotation(actor, id);
-  const { customerView, totalsText, ratesText } = await import('../lib/quoteView');
+  const { customerView, totalsText, ratesText, sectionsOf } = await import('../lib/quoteView');
   // point 13: each total rounded to the nearest 10, no rounding line; 4 Dec (point 9): each line in its own currency, a total per currency
   const view = customerView(d.lines, d.currency);
   const T = (route?: string | null) => { const t = view.totals(route); return d.show_consolidated === false ? { ...t, consolidated: null } : t; };
@@ -283,14 +283,16 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
   const totText = (t: ReturnType<typeof T>) => `${totalsText(t)}${t.consolidated ? ` (all in ${money(t.consolidated.amount, t.consolidated.currency)} at ${ratesText(t)})` : ''}`;
   const vat = String(await getSetting('quote_vat_note', '')) || 'VAT applicable as per UAE VAT law, where applicable.';
   // migration 044: our local charges under their own heading; "if applicable" lines listed after, not in the total
-  const listOf = (ls: any[]) => { const main = ls.filter((l) => !l.optional), fr = main.filter((l) => l.section !== 'local'), lo = main.filter((l) => l.section === 'local');
-    return [...fr.map(line), ...(lo.length ? [...(fr.length ? ['Local charges:'] : []), ...lo.map(line)] : [])].join('\n'); };
+  // 4 Dec: origin charges, freight and local charges in their own blocks, each with its subtotal (when there is more than one)
+  const listOf = (ls: any[]) => { const secs = sectionsOf(ls);
+    return secs.flatMap((x) => secs.length > 1 ? [`${x.title}:`, ...x.lines.map(line), `${x.title.replace(/ \(.*\)$/, '')} total: ${x.subtotal.map((b) => money(b.amount, b.currency)).join(' + ')}`, ''] : x.lines.map(line))
+      .join('\n').trim(); };
   const extraOf = (ls: any[]) => { const ex = ls.filter((l) => l.optional); return ex.length ? `If applicable (not included in the total):\n${ex.map(line).join('\n')}` : ''; };
   // Part G2: several route options → the charges are listed per option, each with its own total
   const opts: any[] = d.options ?? [];
   const { routeLabel } = await import('../lib/routingRules');
   const multi = allOpts.length > 1;                      // several options on the quotation, even when only one goes out
-  const optName = (o: any) => `${routeLabel(o)}${o.revised ? ` (revised, version ${d.version_no})` : ''}`;
+  const optName = (o: any) => `${routeLabel(o)}${o.revised ? ` (revised in revision ${d.version_no - 1})` : ''}`;
   // 26 Nov: each option's POL, POD, line, transit, free days, ETD, ETA and validity under its heading
   const det = (o?: any) => detailText(multi ? d.details.find((x: any) => x.key === o.id) : d.details[0]);
   // 26 Nov: Accept / Reject / Negotiate for each option — a link the customer opens without signing in
@@ -314,10 +316,10 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
   const sub = (t: string) => `<tr><td colspan="5" style="padding:7px 10px;background:#eef2f7;font-weight:600;color:#1e3a5f">${esc(t)}</td></tr>`;
   const table = (ls: any[], totalLabel: string, t: ReturnType<typeof T>) => `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:6px 0 12px;font-family:Arial,sans-serif;font-size:13px;width:100%;max-width:640px">`
     + `<tr style="background:#1e3a5f;color:#fff">${['Description', 'Charged', 'Qty', 'Rate', 'Amount'].map((h, i) => `<th style="padding:7px 10px;text-align:${i > 1 ? 'right' : 'left'};font-weight:600">${h}</th>`).join('')}</tr>`
-    + (() => { const main = ls.filter((l: any) => !l.optional), fr = main.filter((l: any) => l.section !== 'local'), lo = main.filter((l: any) => l.section === 'local');
-      const lc = [...new Set(lo.map((l: any) => l.currency))];
-      return [...fr.map(row), ...(lo.length && fr.length ? [sub(`Local charges${lc.length === 1 ? ` (in ${lc[0]})` : ''}`)] : []), ...lo.map(row)].join(''); })()
-    + t.by_currency.map((b) => `<tr><td colspan="4" style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f">${totalLabel}${t.by_currency.length > 1 ? ` ${b.currency}` : ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f;white-space:nowrap">${money(b.amount, b.currency)}</td></tr>`).join('')
+    + (() => { const secs = sectionsOf(ls);
+      return secs.map((x) => secs.length > 1 ? sub(x.title) + x.lines.map(row).join('') + x.subtotal.map((b) => `<tr><td colspan="4" style="padding:5px 10px;text-align:right;color:#4b5563;font-size:12px;font-weight:600">${esc(x.title.replace(/ \(.*\)$/, ''))} total</td><td style="padding:5px 10px;text-align:right;font-size:12px;font-weight:600;white-space:nowrap">${money(b.amount, b.currency)}</td></tr>`).join('')
+        : x.lines.map(row).join('')).join(''); })()
+    + t.by_currency.map((b) => `<tr><td colspan="4" style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f">${totalLabel}${t.by_currency.length > 1 ? ` in ${b.currency}` : ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f;white-space:nowrap">${money(b.amount, b.currency)}</td></tr>`).join('')
     + (t.consolidated ? `<tr><td colspan="4" style="padding:2px 10px 8px;text-align:right;color:#6b7280;font-size:12px">All in ${t.consolidated.currency} at ${esc(ratesText(t))}</td><td style="padding:2px 10px 8px;text-align:right;color:#6b7280;font-size:12px;white-space:nowrap">${money(t.consolidated.amount, t.consolidated.currency)}</td></tr>` : '')
     + (ls.some((l: any) => l.optional) ? sub('If applicable (not included in the total)') + ls.filter((l: any) => l.optional).map(row).join('') : '') + `</table>`;
   const detHtml = (t: string) => (t ? `<p style="margin:2px 0 4px;color:#4b5563;font-size:12px">${esc(t)}</p>` : '');

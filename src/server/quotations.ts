@@ -19,7 +19,7 @@ import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStat
 import { createJobFile } from './jobfiles';
 import { fxRate, isCurrency } from '../lib/currency';
 import { customerRounded } from '../lib/quoteRound';
-import { ratesText } from '../lib/quoteView';
+import { ratesText, sectionsOf } from '../lib/quoteView';
 import { scopeConflicts } from '../lib/opsRules';
 import { answersFor } from './quoteanswers';
 
@@ -233,7 +233,9 @@ export async function getQuotation(actor: Actor, id: string) {
   const scopeFlags = x.job_file_id ? scopeConflicts({ incoterm: extra.file_incoterm, direction: x.direction, needs_clearance: extra.file_clearance, needs_transport: extra.file_transport },
     { freight: lines.some((l) => l.section !== 'local' && l.vendor_request_id) }) : [];
   const revised_options = await changedOptions(id, x.version_no ?? 1, lines);   // 4 Dec (point 10)
-  return { ...v, events, versions, responses, revised_options, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
+  // the button says "Approve" when the quotation is inside the cap (no one else has to approve it)
+  const ap = x.status === 'draft' && lines.length ? await approvalNeed(actor, x, quoteTotals(lines)) : null;
+  return { ...v, events, versions, responses, revised_options, needs_approval: ap ? ap.needSalesman || ap.needManager : undefined, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
     approvals: { salesman: x.salesman_id ? (x.salesman_decision ?? (pending ? 'waiting' : null)) : null,
       manager: x.needs_manager ? (x.approved_by && pending ? 'approved' : pending ? 'waiting' : null) : null },
     can: { edit: editable, submit: x.status === 'draft' && actor.has('quotes.edit'),
@@ -345,7 +347,7 @@ function parseLines(actor: Actor, raw: unknown, old: any[], base = 'AED') {
       }
     }
     // migration 044: freight or our local charges; "if applicable" (not in the total); a note the customer sees; a staff-only note
-    const section = l.section === 'local' ? 'local' : l.section === 'freight' ? 'freight' : prev?.section ?? 'freight';
+    const section = ['local', 'freight', 'origin'].includes(l.section) ? l.section : prev?.section ?? 'freight';   // 4 Dec: origin charges too
     const optional = l.optional === undefined ? !!prev?.optional : !!l.optional;
     const note = l.note === undefined ? prev?.note ?? null : txt(l.note, 200);
     const internal_note = actor.fin.buyingView && l.internal_note !== undefined ? txt(l.internal_note, 2000) : prev?.internal_note ?? null;
@@ -471,6 +473,25 @@ async function validateVendorLines(c: Db, jobFileId: string | null, lines: { ven
 }
 
 export async function createQuotation(actor: Actor, b: any) {
+  const r = await createQuotationRow(actor, b);
+  await autoApprove(actor, r.id);
+  return r;
+}
+/**
+ * 4 Dec: inside the approval cap (margin 5% or more, AED 100,000 or less) nobody has to approve a quotation, so it is
+ * approved as soon as it is saved — no button to press. Above the cap it stays a draft for "Send for approval".
+ */
+async function autoApprove(actor: Actor, id: string) {
+  if (!actor.has('quotes.edit') || !actor.fin.buyingView || !actor.fin.sellingView) return;   // both sides needed to see the margin
+  const x = await one('select * from quotations where id = $1', [id]);
+  if (x?.status !== 'draft') return;
+  const lines = await q('select quantity, cost_rate, sell_rate, optional from quotation_lines where quotation_id = $1', [id]);
+  const t = quoteTotals(lines);
+  if (!lines.length || Number(t.sell_total) <= 0 || (await approvalNeed(actor, x, t)).low) return;
+  // shortcut: a check at approval that fails (e.g. an option without its vendor rate) leaves it a draft; the button then shows the reason
+  await quotationAction(actor, id, { action: 'submit' }).catch(() => {});
+}
+async function createQuotationRow(actor: Actor, b: any) {
   if (!actor.has('quotes.create')) throw forbidden();
   if (!b.valid_until) b.valid_until = new Date(Date.now() + Number(await getSetting('quote_validity_days', 14)) * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' });
   const vals: Record<string, unknown> = {};
@@ -550,6 +571,16 @@ export async function updateQuotation(actor: Actor, id: string, b: any) {
     const x = await load(actor, id, c, true);
     if (!['draft', 'pending_approval', 'approved'].includes(x.status))
       throw new ApiError(409, 'QUOTE_LOCKED', `This quotation is ${qStatusName(x.status).toLowerCase()}. Make a copy to change it.`);
+    // 4 Dec: a quotation that already went to the customer is never changed in place — the version sent is kept and the
+    // change becomes the next revision (as with "Revise"), so the customer gets a REVISED QUOTATION
+    const wentOut = x.status === 'approved' && (!!x.sent_at || x.sent_version === x.version_no || !!(await one(`select 1 from email_messages where quotation_id = $1
+      and direction = 'out' and status in ('sent','prepared') and created_at > coalesce((select max(at) from quotation_versions where quotation_id = $1 and reason = 'revised'), '-infinity') limit 1`, [id], c)));
+    if (wentOut) {
+      await snapshot(c, actor, x, 'revised');
+      await c.query('update quotations set version_no = version_no + 1, sent_at = null where id = $1', [id]);
+      await evt(c, actor, id, `Revised — revision ${x.version_no} (version ${x.version_no + 1}) opened`, 'Changed after it went to the customer; the version sent is kept');
+      x.version_no += 1;
+    }
     const sets: [string, unknown][] = [];
     for (const [k, parse] of Object.entries(HEAD)) if (b[k] !== undefined) sets.push([k, parse(b[k])]);
     if (b.details !== undefined) sets.push(['details', JSON.stringify(parseDetails(b.details))]);
@@ -582,10 +613,28 @@ export async function updateQuotation(actor: Actor, id: string, b: any) {
     } else await evt(c, actor, id, 'Quotation changed');
     await refreshSearch(c, id);
   });
+  await autoApprove(actor, id);
   return getQuotation(actor, id);
 }
 
 // ------------------------------------------------------------ workflow
+/**
+ * 4 Dec (point 1): ONE approval cap — a margin below 5% or a total above AED 100,000 (Settings). Inside it, no approval at all;
+ * above it the Salesman (when someone else made it), then a manager (unless the maker is one). Also used for the button's name.
+ */
+async function approvalNeed(actor: Actor, x: any, t: ReturnType<typeof quoteTotals>, db?: Db) {
+  const min = Number(await getSetting('quote_salesman_margin_pct', 5));
+  const sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
+  const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`, [], db)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
+  const toAed = fxRate(x.currency, 'AED', fx);
+  const lowMargin = t.margin_pct === null || Number(t.margin_pct) < min;
+  const bigValue = toAed === null ? true : Number(t.sell_total) * toAed > sMax;   // no exchange rate: ask rather than guess
+  const low = lowMargin || bigValue;
+  const needSalesman = low && !!x.salesman_id && x.salesman_id !== actor.id;
+  const needManager = low && !actor.has('quotes.approve');
+  return { min, sMax, lowMargin, bigValue, low, needSalesman, needManager };
+}
+
 async function notifyApprovers(db: Db, actor: Actor, x: any) {
   const users = await q<{ id: string }>(`select u.id from users u join roles r on r.id = u.role_id where u.is_active and u.deleted_at is null
     and r.code <> 'super_admin' and u.id <> $1 and user_has_perm(u.id, 'quotes.approve')
@@ -619,23 +668,16 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
       c.query(`update quotations set status = $2${extra}, updated_at = now() where id = $1`, [id, status, ...params]);
     switch (action) {
       case 'submit': {
-        need('quotes.edit'); from('draft');
+        need('quotes.edit');
+        if (x.status === 'approved') break;                                  // already approved when saved (inside the cap)
+        from('draft');
         if (!lines.length) throw bad('Add at least one charge line');
         const t = quoteTotals(lines);
         if (Number(t.sell_total) <= 0) throw bad('Enter the selling rates first');
         // 4 Dec (point 1): ONE approval cap for the Salesman and the manager — a margin below 5% or a total above AED 100,000
         // (Settings). Before, any margin under the 10% "minimum margin" went to a manager, so nearly every quotation did.
-        const min = Number(await getSetting('quote_salesman_margin_pct', 5));
         const lossNote = Number(t.margin) < 0 ? ' — LOSS: selling is below cost' : '';
-        const sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
-        const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`, [], c)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
-        const toAed = fxRate(x.currency, 'AED', fx);
-        const lowMargin = t.margin_pct === null || Number(t.margin_pct) < min;
-        const bigValue = toAed === null ? true : Number(t.sell_total) * toAed > sMax;   // no exchange rate: ask rather than guess
-        const low = lowMargin || bigValue;                                              // the cap: inside it, no approval at all
-        // the hierarchy above the cap: the Salesman (when someone else made it), then a manager (unless the maker is one)
-        const needSalesman = low && !!x.salesman_id && x.salesman_id !== actor.id;
-        const needManager = low && !actor.has('quotes.approve');
+        const { min, sMax, lowMargin, bigValue, low, needSalesman, needManager } = await approvalNeed(actor, x, t, c);
         const why = [lowMargin && `margin below ${min}%`, bigValue && `above AED ${sMax.toLocaleString('en-US')}`].filter(Boolean).join(', ');
         if (needSalesman || needManager) {
           await set('pending_approval', `, needs_manager = $3, salesman_decision = $4, salesman_decided_by = $5, salesman_decided_at = $6,
@@ -718,6 +760,18 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await set('sent', ', sent_at = now()'); await evt(c, actor, id, 'Marked as sent to the customer', txt(b.note, 300));
         if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'sent_to_customer', { back: true }); }
         break;
+      case 'pick_options': {
+        // 4 Dec: the options that go to the customer with this version — saved, so preview, download, print and email all match
+        if (!actor.fin.sellingView) throw forbidden();
+        from('approved', 'sent', 'draft', 'pending_approval');
+        const all = await q('select distinct route_id from quotation_lines where quotation_id = $1 and route_id is not null', [id], c);
+        const ids = all.map((r: any) => r.route_id), want = (Array.isArray(b.options) ? b.options : []).map(String).filter((v: string) => ids.includes(v));
+        if (!want.length) throw bad('Tick at least one option');
+        await c.query('update quotations set pick_options = $2, pick_version = version_no where id = $1', [id, want]);
+        const nos = await q('select option_no from enquiry_routes where id = any($1) order by option_no', [want], c);
+        await evt(c, actor, id, 'Options to send chosen', `Version ${x.version_no}: option ${nos.map((r: any) => r.option_no).join(', ')}`);
+        break;
+      }
       case 'revise': {
         // the customer asked for changes (or rates moved): keep this version, open the next one as a draft
         need('quotes.edit'); from('approved', 'sent');
@@ -890,8 +944,10 @@ export async function sendableOptions(actor: Actor, id: string, raw?: unknown) {
   const ids = used.map((r) => r.id);
   // by default only the option(s) worked on in this version; all when nothing to compare with or nothing changed
   const dflt = changed && ids.some((i) => changed.includes(i)) ? ids.filter((i) => changed.includes(i)) : ids;
-  const picked = raw === undefined || raw === null || raw === '' ? dflt : pickOpts(raw, ids);
-  return { version_no: x.version_no ?? 1, picked, options: used.map((r) => ({ id: r.id, option_no: r.option_no, pol: r.pol ?? r.origin_city, pod: r.pod ?? r.destination_city, label: r.label ?? null,
+  // the person's own pick for this version (saved), else the default; a pick passed in (the email window) wins
+  const saved = x.pick_version === (x.version_no ?? 1) && Array.isArray(x.pick_options) ? x.pick_options.filter((i: string) => ids.includes(i)) : [];
+  const picked = raw === undefined || raw === null || raw === '' ? (saved.length ? saved : dflt) : pickOpts(raw, ids);
+  return { version_no: x.version_no ?? 1, saved: saved.length > 0, picked, options: used.map((r) => ({ id: r.id, option_no: r.option_no, pol: r.pol ?? r.origin_city, pod: r.pod ?? r.destination_city, label: r.label ?? null,
     revised: !!changed?.includes(r.id), picked: picked.includes(r.id) })) };
 }
 
@@ -929,8 +985,11 @@ export async function customerCopy(actor: Actor, id: string, how: 'print' | 'exc
   const tot = (route?: string | null) => { const t = view.totals(route); return consolidated ? t : { ...t, consolidated: null }; };
   await tx(async (c) => evt(c, actor, id, how === 'excel' ? 'Customer copy downloaded (Excel)' : how === 'pdf' ? 'Quotation PDF made' : 'Customer copy opened for print / PDF'));
   const t = tot(undefined);
+  // 4 Dec: a revised quotation says so — revision 1 is version 2, dated when it was opened; the quotation number stays the same
+  const rev = (x.version_no ?? 1) > 1 ? await one(`select at from quotation_versions where quotation_id = $1 and version_no = $2 and reason = 'revised' order by id desc limit 1`, [id, x.version_no - 1]) : null;
   return {
-    company, quote_no: x.quote_no, version_no: x.version_no ?? 1, date: new Date(x.approved_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }),
+    company, quote_no: x.quote_no, version_no: x.version_no ?? 1,
+    revision: (x.version_no ?? 1) > 1 ? { no: x.version_no - 1, date: new Date(rev?.at ?? x.updated_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }) } : null, date: new Date(x.approved_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }),
     valid_until: x.valid_until, currency: x.currency, status: x.status,
     customer: { name: extra.customer_name, address: extra.customer_address, trn: extra.customer_trn, contact: extra.customer_contact },
     enquiry_reference: x.enquiry_reference, service_name: label(SERVICE_TYPES, x.service_type), direction_name: label(DIRECTIONS, x.direction),
@@ -979,9 +1038,9 @@ export async function customerExcel(actor: Actor, id: string) {
     // migration 044: local charges under their own heading; "if applicable" after the total, not counted
     const row = (l: any) => { const r = add([l.note ? `${l.description} (${l.note})` : l.description, l.unit_name, Number(l.quantity), l.currency, Number(l.rate), Number(l.amount)]);
       r.getCell(3).numFmt = '#,##0.###'; r.getCell(5).numFmt = '#,##0.00'; r.getCell(6).numFmt = '#,##0.00'; };
-    const main = o.lines.filter((l: any) => !l.optional), fr = main.filter((l: any) => l.section !== 'local'), lo = main.filter((l: any) => l.section === 'local');
-    fr.forEach(row);
-    if (lo.length) { if (fr.length) add(['Local charges'], bold); lo.forEach(row); }
+    const secs = sectionsOf(o.lines);
+    for (const x of secs) { if (secs.length > 1) add([x.title], bold); x.lines.forEach(row);
+      if (secs.length > 1) for (const b of x.subtotal) { const r = add(['', '', '', `${x.title.replace(/ \(.*\)$/, '')} total`, b.currency, Number(b.amount)], { italic: true }); r.getCell(6).numFmt = '#,##0.00'; } }
     // point 9: a total per currency; one total in the quotation's currency at the stated rate (if chosen)
     for (const b of o.totals.by_currency) { const tot = add(['', '', '', o.option_no ? `Option ${o.option_no} total` : 'Total', b.currency, Number(b.amount)], bold);
       tot.getCell(6).numFmt = '#,##0.00'; tot.getCell(6).border = { top: { style: 'thin' }, bottom: { style: 'double' } }; }

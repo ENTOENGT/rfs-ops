@@ -1,8 +1,10 @@
-Commit 5 - Part C (currencies on quotations, revised option only)
+Commit 5 - Part C (quotation: currencies, origin/freight/local blocks, revised quotation, approve on save)
 
-1. In Supabase, SQL Editor: open db/migrations/055_quote_currencies.sql from this zip, paste it, press Run.
-   (Safe to run twice. Adds columns only.)
+1. In Supabase, SQL Editor, run these two files from this zip, one after the other (both safe to run twice):
+   a. db/migrations/055_quote_currencies.sql
+   b. db/migrations/056_quote_pick.sql
 2. Upload all other files in this zip to GitHub in ONE commit (keep the folders), message:
    Commit 5 part C
 3. Wait for Netlify to finish the deploy.
 Order: Part A, then Part B, then Part C.
+If you already uploaded an earlier Part C: run 056 (and 055 again is fine), then upload this zip the same way.

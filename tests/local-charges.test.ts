@@ -114,7 +114,7 @@ test('quotation: "if applicable" lines are shown but not in the total; local cha
   assert.equal(c.total, '4600.00');
   assert.doesNotMatch(JSON.stringify(c), /From the card/, 'the staff note never goes to the customer');
   const d: any = await emailDraft(cora, { kind: 'quotation', id: x.id });
-  assert.match(d.body, /Local charges:\n• Terminal handling \(THC\) \(40 ft\) \(as per receipt\)/);
+  assert.match(d.body, /Local charges \(AED\):\n• Terminal handling \(THC\) \(40 ft\) \(as per receipt\)/);
   assert.match(d.body, /If applicable \(not included in the total\):\n• Inspection charges/);
 });
 

@@ -54,3 +54,19 @@ test('point 3: the email opens inside the CRM and in the Outlook app — only fr
   ol.setNetwork((async () => new Response('{}', { status: 500 })) as typeof fetch);
   assert.equal(await desktopLink(cora.id, 'MS-1'), null, 'no link → the web link is offered instead');
 });
+
+test('point 1: inside the cap a quotation is approved when saved; outside it waits for "Send for approval"', async () => {
+  const qt = await import('../src/server/quotations');
+  const { createMaster } = await import('../src/server/masters');
+  const cust = (await createMaster(admin, 'customers', { name: 'Cap Test LLC', email: 'cap@test.ae' })).id;
+  const mk = async (sell: string) => (await qt.createQuotation(cora, { customer_id: cust, service_type: 'sea_fcl', currency: 'AED',
+    lines: [{ description: 'Ocean freight', charge_unit: 'container', quantity: '1', cost_rate: '1000', sell_rate: sell }] })).id;
+  const ok = await mk('1130'), low = await mk('1020');                  // 11.5% and 1.96%
+  assert.equal((await one('select status from quotations where id = $1', [ok])).status, 'approved', 'inside the cap: approved when saved, no button');
+  assert.deepEqual([(await qt.getQuotation(cora, low)).status, (await qt.getQuotation(cora, low)).needs_approval], ['draft', true]);
+  // changed to a low margin: back to draft for approval; changed back inside the cap: approved again
+  await qt.updateQuotation(cora, ok, { lines: [{ description: 'Ocean freight', charge_unit: 'container', quantity: '1', cost_rate: '1000', sell_rate: '1010' }] });
+  assert.equal((await one('select status from quotations where id = $1', [ok])).status, 'draft');
+  await qt.updateQuotation(cora, ok, { lines: [{ description: 'Ocean freight', charge_unit: 'container', quantity: '1', cost_rate: '1000', sell_rate: '1200' }] });
+  assert.equal((await one('select status from quotations where id = $1', [ok])).status, 'approved');
+});

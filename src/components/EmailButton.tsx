@@ -43,7 +43,10 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const mailto = d?.subject !== undefined
     ? `mailto:${to.map(encodeURIComponent).join(',')}?${cc.length ? `cc=${cc.map(encodeURIComponent).join(',')}&` : ''}subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body.replace(/\r?\n/g, '\r\n'))}` : '';
   const optQ = d?.picked?.length ? `&options=${d.picked.join(',')}` : '';
-  const pickOpt = (oid: string, on: boolean) => { const next = on ? [...(d.picked ?? []), oid] : (d.picked ?? []).filter((x: string) => x !== oid); if (next.length) load(d.update, next); };
+  // the ticks are saved on the quotation, so "See the file", the download, the print copy and the sent PDF all show the same options
+  const pickOpt = async (oid: string, on: boolean) => { const next = on ? [...(d.picked ?? []), oid] : (d.picked ?? []).filter((x: string) => x !== oid);
+    if (!next.length) return;
+    try { await api(`/api/quotations/${id}`, { body: { action: 'pick_options', options: next } }); load(d.update, next); } catch (e: any) { setErr(e.message); } };
   const log = () => api('/api/email-draft', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body } }).then(() => onLogged?.()).catch(() => {});
   const open = () => { window.location.href = mailto; log(); };
   const canSend = !!(outlook?.configured && outlook?.pilot && outlook?.connected);

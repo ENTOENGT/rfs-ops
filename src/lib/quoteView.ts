@@ -40,3 +40,18 @@ export const totalsText = (t: Totals) => t.by_currency.map((x) => `${x.currency}
 /** "1 AED = 0.2723 USD" lines for the consolidated total */
 export const ratesText = (t: Totals) => (t.consolidated?.rates ?? []).map((r) => Number(r.fx) < 1
   ? `1 ${t.consolidated!.currency} = ${Number((1 / Number(r.fx)).toFixed(4))} ${r.currency}` : `1 ${r.currency} = ${Number(r.fx)} ${t.consolidated!.currency}`).join(', ');
+
+/**
+ * 4 Dec: the charges in blocks, like an agent's quotation — origin charges (in the agent's currency), freight, then our local
+ * charges (in AED) — each with its own subtotal per currency. "If applicable" lines are not in any block (listed after the total).
+ */
+export const SECTIONS: [string, string][] = [['origin', 'Origin charges'], ['freight', 'Freight'], ['local', 'Local charges']];
+export function sectionsOf<T extends { section?: string | null; optional?: boolean | null; currency: string; amount: string }>(ls: T[]) {
+  return SECTIONS.map(([key, name]) => {
+    const lines = ls.filter((l) => !l.optional && (l.section ?? 'freight') === key);
+    const by = new Map<string, number>();
+    for (const l of lines) by.set(l.currency, (by.get(l.currency) ?? 0) + Math.round(Number(l.amount) * 100));
+    const subtotal = [...by].map(([currency, v]) => ({ currency, amount: f2(v) }));
+    return { key, title: subtotal.length === 1 ? `${name} (${subtotal[0].currency})` : name, lines, subtotal };
+  }).filter((s) => s.lines.length);
+}
