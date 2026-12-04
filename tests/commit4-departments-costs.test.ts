@@ -36,6 +36,7 @@ before(async () => {
     { description: 'Delivery to Al Quoz', charge_unit: 'trip', quantity: '1', cost_rate: '450', sell_rate: '650' }] })).id;
   await qt.quotationAction(cora, quoteId, { action: 'submit' });
   await qt.quotationAction(sam, quoteId, { action: 'salesman_approve' });
+  await qt.quotationAction(admin, quoteId, { action: 'approve' });   // 4 Dec: above the approval cap (forced in this test) a manager approves too
   await qt.quotationAction(cora, quoteId, { action: 'send' });
   await q(`update quotations set status = 'accepted' where id = $1`, [quoteId]);
   await q(`update job_files set stage = 'handed_over', coordinator_id = $2 where id = $1`, [fileId, cora.id]);

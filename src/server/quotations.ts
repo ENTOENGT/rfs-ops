@@ -219,7 +219,7 @@ export async function getQuotation(actor: Actor, id: string) {
     const t = quoteTotals(lines.filter((l) => l.route_id === r.id));
     return { ...r, ...(actor.fin.sellingView ? { sell_total: t.sell_total } : {}), ...(actor.fin.buyingView && actor.fin.sellingView ? { margin: t.margin } : {}) };
   });
-  const minMargin = Number(await getSetting('quote_min_margin_pct', 10));
+  const minMargin = Number(await getSetting('quote_salesman_margin_pct', 5));   // 4 Dec: the approval cap (margin) shown on the form
   const rounded = actor.fin.sellingView ? customerRounded(lines) : null;   // point 13: kept here for the team and Accounts
   const vendorRates = x.job_file_id && actor.fin.buyingView ? await vendorRatesFor(x.job_file_id) : [];
   const editable = ['draft', 'pending_approval', 'approved'].includes(x.status) && actor.has('quotes.edit');
@@ -231,7 +231,7 @@ export async function getQuotation(actor: Actor, id: string) {
   const [details, answers] = await Promise.all([optionDetails(x, lines, routes), answersFor(id)]);
   const scopeFlags = x.job_file_id ? scopeConflicts({ incoterm: extra.file_incoterm, direction: x.direction, needs_clearance: extra.file_clearance, needs_transport: extra.file_transport },
     { freight: lines.some((l) => l.section !== 'local' && l.vendor_request_id) }) : [];
-  return { ...v, events, versions, responses, min_margin_pct: minMargin, round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
+  return { ...v, events, versions, responses, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
     approvals: { salesman: x.salesman_id ? (x.salesman_decision ?? (pending ? 'waiting' : null)) : null,
       manager: x.needs_manager ? (x.approved_by && pending ? 'approved' : pending ? 'waiting' : null) : null },
     can: { edit: editable, submit: x.status === 'draft' && actor.has('quotes.edit'),
@@ -602,27 +602,31 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         if (!lines.length) throw bad('Add at least one charge line');
         const t = quoteTotals(lines);
         if (Number(t.sell_total) <= 0) throw bad('Enter the selling rates first');
-        const min = Number(await getSetting('quote_min_margin_pct', 10));
-        const low = t.margin_pct === null || Number(t.margin_pct) < min;
+        // 4 Dec (point 1): ONE approval cap for the Salesman and the manager — a margin below 5% or a total above AED 100,000
+        // (Settings). Before, any margin under the 10% "minimum margin" went to a manager, so nearly every quotation did.
+        const min = Number(await getSetting('quote_salesman_margin_pct', 5));
         const lossNote = Number(t.margin) < 0 ? ' — LOSS: selling is below cost' : '';
-        // point 1 (1 Dec): the Salesman approves only a margin below 5% or a total above AED 100,000 (Settings); a low margin also to a manager
-        const sMin = Number(await getSetting('quote_salesman_margin_pct', 5)), sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
+        const sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
         const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`, [], c)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
         const toAed = fxRate(x.currency, 'AED', fx);
+        const lowMargin = t.margin_pct === null || Number(t.margin_pct) < min;
         const bigValue = toAed === null ? true : Number(t.sell_total) * toAed > sMax;   // no exchange rate: ask rather than guess
-        const needSalesman = !!x.salesman_id && x.salesman_id !== actor.id && (t.margin_pct === null || Number(t.margin_pct) < sMin || bigValue);
+        const low = lowMargin || bigValue;                                              // the cap: inside it, no approval at all
+        // the hierarchy above the cap: the Salesman (when someone else made it), then a manager (unless the maker is one)
+        const needSalesman = low && !!x.salesman_id && x.salesman_id !== actor.id;
         const needManager = low && !actor.has('quotes.approve');
+        const why = [lowMargin && `margin below ${min}%`, bigValue && `above AED ${sMax.toLocaleString('en-US')}`].filter(Boolean).join(', ');
         if (needSalesman || needManager) {
           await set('pending_approval', `, needs_manager = $3, salesman_decision = $4, salesman_decided_by = $5, salesman_decided_at = $6,
             approved_by = null, approved_at = null`, [needManager, needSalesman ? null : x.salesman_id ? 'approved' : null,
             needSalesman || !x.salesman_id ? null : actor.id, needSalesman || !x.salesman_id ? null : new Date()]);
-          await evt(c, actor, id, 'Sent for approval', [needSalesman && 'to the Salesman', needManager && `to a manager (margin below the ${min}% minimum)`].filter(Boolean).join(' and ') + lossNote);
+          await evt(c, actor, id, 'Sent for approval', [needSalesman && 'to the Salesman', needManager && 'to a manager'].filter(Boolean).join(' and ') + ` (${why})` + lossNote);
           if (needSalesman) await notify(c, x.salesman_id, 'quote.approval', `Quotation ${x.quote_no} needs your approval${lossNote ? ' (LOSS)' : ''}`, id);
           if (needManager) await notifyApprovers(c, actor, x);
           if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'pending_approval'); }
         } else {
           await set('approved', ', approved_by = $3, approved_at = now()', [actor.id]);
-          await evt(c, actor, id, low ? 'Approved (by an approver, below the minimum margin)' + lossNote : 'Approved — margin meets the minimum');
+          await evt(c, actor, id, low ? `Approved (made by an approver; ${why})` + lossNote : `Approved — inside the approval cap (margin ${min}% or more, AED ${sMax.toLocaleString('en-US')} or less)`);
           await snapshot(c, actor, { ...x, status: 'approved' }, 'approved');
         }
         break;

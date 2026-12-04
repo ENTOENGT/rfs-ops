@@ -1,7 +1,30 @@
 'use client';
 export class ApiErr extends Error { constructor(public status: number, public code: string, msg: string, public details?: any) { super(msg); } }
 
+/**
+ * 4 Dec (point 7): while an action runs, the button that started it shows a spinner and cannot be pressed twice; then a short
+ * "done" or "failed" effect. Only for actions that change something (a body or a method), never for page loads.
+ */
+function busyButton(): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.activeElement as HTMLElement | null;
+  return el && (el.classList.contains('btn') || el.classList.contains('linkish')) && !el.classList.contains('is-busy') ? el : null;
+}
+function settle(el: HTMLElement | null, ok: boolean) {
+  if (!el) return;
+  el.classList.remove('is-busy'); el.removeAttribute('aria-busy');
+  if (!el.isConnected) return;
+  const c = ok ? 'is-done' : 'is-failed';
+  el.classList.add(c); setTimeout(() => el.classList.remove(c), 900);
+}
+
 export async function api<T = any>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const btn = init?.body || (init?.method && init.method !== 'GET') ? busyButton() : null;
+  if (btn) { btn.classList.add('is-busy'); btn.setAttribute('aria-busy', 'true'); }
+  try { const r = await call<T>(path, init); settle(btn, true); return r; } catch (e) { settle(btn, false); throw e; }
+}
+
+async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(path, {
     method: init?.method ?? (init?.body ? 'POST' : 'GET'),
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,

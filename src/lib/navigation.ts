@@ -47,8 +47,8 @@ export const MODULES: NavModule[] = [
     { href: '/quotations?status=closed_out', label: 'Rejected / expired', section: 'By status' },
     { href: '/quotations/new', label: 'New quotation', perm: 'quotes.create', section: 'Create' }], paths: ['/quotations'] },
   { key: 'bookings', label: 'Bookings', icon: 'calendar', perm: COMMERCIAL, items: [
-    { href: '/commercials/enquiries?view=c_confirmed', label: 'To book' },
-    { href: '/commercials/enquiries?view=c_booking', label: 'Booking confirmation' },
+    { href: '/commercials/enquiries?view=c_confirmed', label: 'Yet to Book' },
+    { href: '/commercials/enquiries?view=c_booking', label: 'Pending Booking' },
     { href: '/vendor-requests?service=booking&status=open', label: 'Pending follow-ups' },
     { href: '/commercials/enquiries?view=c_vessel_pending', label: 'Vessel details pending', section: 'Vessel and BL' },
     { href: '/commercials/enquiries?view=c_bl_customer', label: 'BL drafts with customers', section: 'Vessel and BL' },
@@ -64,9 +64,9 @@ export const MODULES: NavModule[] = [
     { href: '/lcl?view=stuffing', label: 'Stuffing and dispatch', section: 'Cargo' },
     { href: '/lcl/reports', label: 'LCL reports', section: 'Reports' }], paths: ['/lcl'] },
   { key: 'prealerts', label: 'Pre-alerts', icon: 'mail', perm: COMMERCIAL, items: [
-    { href: '/commercials/enquiries?view=c_prealert', label: 'Awaiting pre-alert' },
+    { href: '/commercials/enquiries?view=c_prealert', label: 'Awaiting Pre-Alert' },
     { href: '/commercials/enquiries?view=c_prealert_received', label: 'Pre-alert to verify' },
-    { href: '/commercials/enquiries?view=c_awaiting_job', label: 'Awaiting job creation', section: 'Handover' },
+    { href: '/commercials/enquiries?view=c_awaiting_job', label: 'Pending Handover to Operations', section: 'Handover' },
     { href: '/commercials/enquiries?view=c_handed_over', label: 'Handed over to Operations', section: 'Handover' }] },
   { key: 'operations', label: 'Operations', icon: 'anchor', items: [
     { href: '/job-files', label: 'Job Files', perm: ['jobfiles.view_all', 'jobfiles.view_department', 'jobfiles.view_handed_over', 'jobfiles.edit'] },

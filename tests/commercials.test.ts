@@ -154,6 +154,7 @@ test('5. Quotation: Coordinator prepares, Salesman approves / returns; a loss ne
   await qt.updateQuotation(coord, quote, { lines: [{ description: 'Ocean freight (MSC)', charge_unit: 'container', quantity: '1', cost_rate: '980', margin_type: 'percent', margin_value: '10', vendor_request_id: rate1 }] });
   await qt.quotationAction(coord, quote, { action: 'submit' });
   await qt.quotationAction(sales, quote, { action: 'salesman_approve' });
+  await qt.quotationAction(admin, quote, { action: 'approve' });   // 4 Dec: above the approval cap (forced in this test) a manager approves too
   await qt.quotationAction(coord, quote, { action: 'send' });
   d = await qt.getQuotation(coord, quote);
   assert.equal(d.version_no, 2); assert.equal(d.loss, false);
@@ -220,6 +221,7 @@ test('8. History cannot be changed or deleted; lost enquiries; manager can creat
   const r = await createJobFile(sales, { customer_id: fresh, direction: 'export', mode: 'road', status: 'enquiry', incoterm: 'EXW', pickup_address: 'Seller warehouse', delivery_address: 'Customer warehouse, Dubai', cargo_lines: [{ package_type: 'Cartons', pieces: 10, length: 50, width: 40, height: 30, dim_unit: 'cm', weight_kg: 200 }] });
   const x = await qt.createQuotation(sales, { customer_id: fresh, service_type: 'road', job_file_id: r.id, lines: [{ description: 'Truck', charge_unit: 'trip', quantity: '1', cost_rate: '1000', sell_rate: '1500' }] });
   await qt.quotationAction(sales, x.id, { action: 'submit' });
+  await qt.quotationAction(admin, x.id, { action: 'approve' });   // 4 Dec: above the approval cap (forced in this test) a manager approves
   await qt.quotationAction(sales, x.id, { action: 'accept', evidence_note: 'Confirmed on WhatsApp by the buyer' });
   await rejects(cm.createOperationalJob(coord, r.id, { job_no: 'EXP-1' }), 'STAGE');   // a Coordinator can't skip the pre-alert
   await rejects(cm.createOperationalJob(mgr, r.id, { job_no: 'EXP-1' }), 'VALIDATION', /why/);

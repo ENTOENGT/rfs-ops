@@ -41,8 +41,11 @@ const int = (v: unknown, lbl: string, min = 1) => {
   return n;
 };
 
-export const canSeeLcl = (a: Actor) => a.isSuperAdmin || ['lcl.view', 'lcl.manage', 'lcl.receive', 'lcl.stuff'].some((p) => a.has(p as any));
-const need = (a: Actor, p: 'lcl.manage' | 'lcl.receive' | 'lcl.stuff') => { if (!a.isSuperAdmin && !a.has(p)) throw forbidden(); };
+/** 4 Dec (point 4): LCL Management is for the LCL team only — its members (department LCL) with an LCL right, and the Super Admin.
+ *  Checked here on every LCL call, so a right given to another department's role by mistake still opens nothing. */
+const inLcl = (a: Actor) => a.isSuperAdmin || a.department_code === 'lcl';
+export const canSeeLcl = (a: Actor) => a.isSuperAdmin || (inLcl(a) && ['lcl.view', 'lcl.manage', 'lcl.receive', 'lcl.stuff'].some((p) => a.has(p as any)));
+const need = (a: Actor, p: 'lcl.manage' | 'lcl.receive' | 'lcl.stuff') => { if (!a.isSuperAdmin && !(inLcl(a) && a.has(p))) throw forbidden(); };
 
 async function evt(db: Db, actor: Actor, conId: string, e: { title: string; shipment_id?: string | null; field?: string; old_value?: unknown; new_value?: unknown; remarks?: string | null }) {
   const s = (v: unknown) => (v === undefined || v === null || v === '' ? null : String(v).slice(0, 1000));
@@ -132,9 +135,9 @@ export async function getConsolidation(actor: Actor, id: string) {
     from consolidation_events e left join consolidation_shipments s on s.id = e.shipment_id where e.consolidation_id = $1 order by e.at, e.id`, [id]);
   const locations = c.warehouse_id ? await q(`select id, code, location_type from warehouse_locations where warehouse_id = $1 and is_active order by location_type <> 'receiving', code`, [c.warehouse_id]) : [];
   const live = !['closed', 'cancelled'].includes(c.status);
-  const manage = actor.isSuperAdmin || actor.has('lcl.manage');
-  const receive = actor.isSuperAdmin || actor.has('lcl.receive');
-  const stuff = actor.isSuperAdmin || actor.has('lcl.stuff');
+  const manage = actor.isSuperAdmin || (inLcl(actor) && actor.has('lcl.manage'));
+  const receive = actor.isSuperAdmin || (inLcl(actor) && actor.has('lcl.receive'));
+  const stuff = actor.isSuperAdmin || (inLcl(actor) && actor.has('lcl.stuff'));
   const open = ['open', 'ready'].includes(c.status);
   const allVerified = shipments.length > 0 && shipments.every((s) => s.cargo_verified_at || s.stuffing_status === 'shut_out');
   const milestones = [
@@ -525,7 +528,7 @@ const FILE_TYPES: Record<string, string> = { 'application/pdf': 'pdf', 'image/jp
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'application/vnd.ms-excel': 'xls',
   'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx' };
 export async function requestConUpload(actor: Actor, id: string, b: any) {
-  if (!actor.isSuperAdmin && !actor.has('lcl.manage') && !actor.has('lcl.stuff')) throw forbidden();
+  if (!actor.isSuperAdmin && !(inLcl(actor) && (actor.has('lcl.manage') || actor.has('lcl.stuff')))) throw forbidden();
   const con = await loadCon(id);
   if (con.status === 'cancelled') throw new ApiError(409, 'CON_STATE', 'The consolidation is cancelled');
   const mime = String(b.mime_type ?? '').toLowerCase().replace('image/jpg', 'image/jpeg');

@@ -48,7 +48,7 @@ export async function homeDashboard(actor: Actor) {
         { key: 'bookings', label: 'Pending bookings', count: c.booking, href: enq('c_booking'), icon: 'calendar' },
         { key: 'bl', label: 'BL drafts with customers', count: c.bl_customer, href: enq('c_bl_customer'), icon: 'quote', tone: 'teal' },
         { key: 'prealert', label: 'Pre-alerts pending', count: c.prealert, href: enq('c_prealert'), icon: 'mail' },
-        { key: 'handover', label: 'Jobs awaiting handover', count: c.awaiting_job, href: enq('c_awaiting_job'), icon: 'arrowRight', tone: 'warn' },
+        { key: 'handover', label: 'Pending Handover to Operations', count: c.awaiting_job, href: enq('c_awaiting_job'), icon: 'arrowRight', tone: 'warn' },
       ] });
     } else if (asCoord) {
       sections.push({ key: 'coordinator', title: 'My enquiries and shipments', cards: [
@@ -103,9 +103,9 @@ export async function homeDashboard(actor: Actor) {
     weekly = await q(`select to_char(w, 'DD Mon') week, (select count(*)::int from job_files f where f.deleted_at is null and (${V.c_all})${wscope}
         and f.enquiry_ref is not null and f.created_at >= w and f.created_at < w + interval '7 days') count
       from generate_series(date_trunc('week', now() at time zone 'Asia/Dubai') - interval '7 weeks', date_trunc('week', now() at time zone 'Asia/Dubai'), interval '1 week') w order by w`, wp);
-    pipeline = [['c_enquiry', 'New enquiries', c.new_enq], ['c_rates', 'Waiting for rates', c.rates], ['c_quoting', 'Quotation to make', c.quoting], ['c_approval', 'Pending approval', c.approval],
-      ['c_sent', 'With the customer', c.sent], ['c_confirmed', 'To book', c.confirmed], ['c_booking', 'Booking pending', c.booking], ['c_prealert', 'Pre-alert pending', c.prealert],
-      ['c_awaiting_job', 'Awaiting handover', c.awaiting_job]].map(([key, label, count]) => ({ key: key as string, label: label as string, count: count as number }));
+    pipeline = [['c_enquiry', 'New Enquiries', c.new_enq], ['c_rates', 'Awaiting Agents Rates', c.rates], ['c_quoting', 'Pending Quotation', c.quoting], ['c_approval', 'Manager Approval Pending', c.approval],
+      ['c_sent', 'Awaiting Customer Approval', c.sent], ['c_confirmed', 'Yet to Book', c.confirmed], ['c_booking', 'Pending Booking', c.booking], ['c_prealert', 'Awaiting Pre-Alert', c.prealert],
+      ['c_awaiting_job', 'Pending Handover to Operations', c.awaiting_job]].map(([key, label, count]) => ({ key: key as string, label: label as string, count: count as number }));
   }
 
   if (role === 'agent_coordinator' || (actor.has('rates.agent_coordination') && !commercialSeer)) {
@@ -120,7 +120,7 @@ export async function homeDashboard(actor: Actor) {
   }
 
   const wh = actor.has('warehouse.view') || actor.has('warehouse.receive');
-  const lcl = actor.has('lcl.view') || actor.has('lcl.receive') || actor.has('lcl.stuff') || actor.has('lcl.manage');
+  const lcl = (await import('./lcl')).canSeeLcl(actor);   // 4 Dec: the LCL team only
   if ((wh || lcl) && !['commercials_manager', 'coordinator', 'sales', 'agent_coordinator', 'customer_service', 'customer_service_manager'].includes(role)) {
     const g = wh ? await one(`select count(*) filter (where status = 'expected')::int expected,
         count(*) filter (where status = 'expected' and coalesce(expected_date, current_date) <= (now() at time zone 'Asia/Dubai')::date)::int due from grns`) : { expected: 0, due: 0 };

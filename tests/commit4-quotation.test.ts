@@ -45,14 +45,14 @@ test('point 1: the Salesman approves only below 5% margin or above AED 100,000; 
   await qt.quotationAction(cora, low, { action: 'submit' });
   let d: any = await qt.getQuotation(cora, low);
   assert.deepEqual([d.status, d.approvals.salesman, d.needs_manager], ['pending_approval', 'waiting', true]);
-  const mid = await mkQuote('4000', '4300');                                         // 7%: no Salesman, but the manager step stays
+  const mid = await mkQuote('4000', '4300');                                         // 7%: inside the cap — 4 Dec: no approval at all
   await qt.quotationAction(cora, mid, { action: 'submit' });
   d = await qt.getQuotation(cora, mid);
-  assert.deepEqual([d.status, d.approvals.salesman, d.needs_manager], ['pending_approval', 'approved', true], 'Salesman not needed');
+  assert.equal(d.status, 'approved', 'no manager either (before 4 Dec it went to a manager below 10%)');
   const big = await mkQuote('100000', '120000');                                     // above AED 100,000: Salesman
   await qt.quotationAction(cora, big, { action: 'submit' });
   d = await qt.getQuotation(cora, big);
-  assert.deepEqual([d.status, d.approvals.salesman, d.needs_manager], ['pending_approval', 'waiting', false]);
+  assert.deepEqual([d.status, d.approvals.salesman, d.needs_manager], ['pending_approval', 'waiting', true], 'above AED 100,000: Salesman, then a manager');
 });
 
 test('point 13: the customer sees each total to the nearest 10, no rounding line; our lines and margin stay as they are', async () => {

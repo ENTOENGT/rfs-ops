@@ -1,4 +1,5 @@
 'use client';
+import { MailOpen } from '@/components/MailOpen';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -61,7 +62,7 @@ export default function NewJobFile() {
       {src && <div className="ai-box">
         <div className="ai-head"><span className="ai-tag">AI</span><b>Filled in from the email</b><span className="muted small">— check everything before you save.</span></div>
         <p className="small" style={{ margin: '6px 0' }}>From <b>{src.from_name || src.from_addr}</b> · {src.subject || '(no subject)'} · {fmtDateTime(src.received_at)}
-          {src.web_link && <> · <a href={src.web_link} target="_blank" rel="noopener">Open in Outlook</a></>}</p>
+          {src.id && <> · <MailOpen inboxId={src.id} webLink={src.web_link} /></>}</p>
         {src.summary && <p className="small" style={{ margin: '0 0 6px' }}>{src.summary}</p>}
         {src.attachments_read?.length > 0 && <p className="small" style={{ margin: '0 0 6px' }}>📎 Also read from the attachments: <b>{src.attachments_read.join(', ')}</b></p>}
         {src.attachments_notes?.length > 0 && <p className="small flag" style={{ margin: '0 0 6px' }}>📎 {src.attachments_notes.join(' · ')}</p>}

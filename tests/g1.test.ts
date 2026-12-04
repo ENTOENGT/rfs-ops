@@ -110,6 +110,7 @@ test('3. Quotation terms templates: most specific wins, fills a new quotation, l
   await qt.quotationAction(coord, quote.id, { action: 'submit' });
   assert.equal((await notes(sales, 'quotation_submitted')).length, 1, 'the Salesman is asked to approve');
   await qt.quotationAction(sales, quote.id, { action: 'salesman_approve' });
+  await qt.quotationAction(admin, quote.id, { action: 'approve' });   // 4 Dec: above the approval cap (forced in this test) a manager approves too
   assert.equal((await notes(coord, 'quotation_approved')).length, 1);
   const copy = await qt.customerCopy(coord, quote.id, 'print');
   assert.deepEqual([copy.payment_terms, copy.additional_remarks], ['30 days', 'Rates per container']);

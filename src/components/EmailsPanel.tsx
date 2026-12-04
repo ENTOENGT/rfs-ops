@@ -1,4 +1,5 @@
 'use client';
+import { MailOpen } from './MailOpen';
 import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 import { uploadToShipment } from '@/components/CommercialPanels';
@@ -62,7 +63,7 @@ export function EmailsPanel({ d, onSaved }: { d: any; onSaved?: () => void }) {
           {m.body_excerpt && <button className="linkish" onClick={() => setOpenId(openId === m.id ? null : m.id)}>{openId === m.id ? 'Hide text' : 'Show text'}</button>}
           {m.document_id && <button className="linkish" onClick={() => openDoc(m.document_id)}>Open email file</button>}
           {m.source === 'mailbox' && (m.web_link && m.created_by === me?.id
-            ? <a href={m.web_link} target="_blank" rel="noopener">Open in my Outlook</a>
+            ? <MailOpen emailId={m.id} webLink={m.web_link} />
             : <span className="muted">From {m.created_by_name}'s Outlook</span>)}
           {m.attachments.map((a: any) => <button key={a.id} className="linkish" onClick={() => openDoc(a.id)}>📎 {a.file_name}</button>)}
         </div>

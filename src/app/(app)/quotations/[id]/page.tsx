@@ -134,7 +134,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
       {d.loss && <div className="msg err"><b>Loss quotation:</b> the selling price is below cost{d.totals.margin !== undefined && <> ({fmtMoney(d.totals.margin, cur)})</>}. It needs the Salesman's and a manager's approval.</div>}
       {d.status === 'pending_approval' && <div className="msg warn">Waiting for approval before it can go to the customer:
         {d.approvals.salesman && <> Salesman {d.salesman_name} — <b>{d.approvals.salesman === 'waiting' ? 'waiting' : d.approvals.salesman}</b>.</>}
-        {d.approvals.manager && <> Manager (margin below {d.min_margin_pct}%) — <b>{d.approvals.manager}</b>.</>}</div>}
+        {d.approvals.manager && <> Manager (margin below {d.min_margin_pct}% or above AED {Number(d.approval_value_aed).toLocaleString()}) — <b>{d.approvals.manager}</b>.</>}</div>}
       {d.salesman_decision === 'returned' && d.status === 'draft' && <div className="msg warn">Returned for revision by {d.salesman_decided_by_name}: {d.salesman_note}</div>}
       {d.status === 'expired' && <div className="msg warn">The rates expired on {fmtDate(d.valid_until)}. Edit the validity date (it then needs approval again) or make a copy.</div>}
       {d.decline_reason && ['draft', 'rejected', 'cancelled'].includes(d.status) && <div className="msg">Note: {d.decline_reason}</div>}
@@ -194,7 +194,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
                 {d.round_off && Number(d.round_off.total) !== 0 && <div className="muted small" title="The customer copy, email and answer page show each total to the nearest 10. The difference is inside the biggest line; no rounding line is shown to the customer.">
                   Customer sees it rounded: {fmtMoney(String(Number(d.totals.sell_total) + Number(d.round_off.total)), cur)} (round-off {Number(d.round_off.total) > 0 ? '+' : ''}{Number(d.round_off.total).toFixed(2)})</div>}</dd></>}
               {d.totals.margin !== undefined && <><dt>Margin</dt><dd>{fmtMoney(d.totals.margin, cur)}{d.totals.margin_pct !== null && ` (${d.totals.margin_pct}%)`}
-                {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}%</span>}</dd></>}
+                {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}% — needs approval</span>}</dd></>}
             </dl>
           </div>
           <QuoteDetails d={d} onSaved={(r) => { setD(r); setOk('Details saved'); }} />

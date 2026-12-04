@@ -488,15 +488,15 @@ export async function markLost(actor: Actor, fileId: string, b: any) {
 
 // ------------------------------------------------------------ overview (dashboard)
 export const COMMERCIAL_TILES: [string, string, string][] = [
-  ['c_enquiry', 'New enquiries', `f.stage = 'enquiry'`],
-  ['c_rates', 'Pending agent rates', `f.stage = 'rates_requested'`],
-  ['c_quoting', 'Rates in, quotation to make', `f.stage in ('rates_received','quotation_draft')`],
-  ['c_approval', 'Quotations pending approval', `f.stage = 'pending_approval'`],
-  ['c_sent', 'Quotations with customers', `f.stage = 'sent_to_customer'`],
-  ['c_confirmed', 'Customer confirmed — book', `f.stage = 'customer_confirmed'`],
-  ['c_booking', 'Booking pending', `f.stage = 'booking_requested'`],
-  ['c_prealert', 'Pre-alert pending', `f.stage in ('prealert_awaited','prealert_received')`],
-  ['c_awaiting_job', 'Awaiting job creation', `f.stage = 'prealert_verified'`],
+  ['c_enquiry', 'New Enquiries', `f.stage = 'enquiry'`],
+  ['c_rates', 'Awaiting Agents Rates', `f.stage = 'rates_requested'`],
+  ['c_quoting', 'Pending Quotation', `f.stage in ('rates_received','quotation_draft')`],
+  ['c_approval', 'Manager Approval Pending', `f.stage = 'pending_approval'`],
+  ['c_sent', 'Awaiting Customer Approval', `f.stage = 'sent_to_customer'`],
+  ['c_confirmed', 'Yet to Book', `f.stage = 'customer_confirmed'`],
+  ['c_booking', 'Pending Booking', `f.stage = 'booking_requested'`],
+  ['c_prealert', 'Awaiting Pre-Alert', `f.stage in ('prealert_awaited','prealert_received')`],
+  ['c_awaiting_job', 'Pending Handover to Operations', `f.stage = 'prealert_verified'`],
   ['c_handed_over', 'Handed over (30 days)', `f.stage = 'handed_over' and f.handed_over_at > now() - interval '30 days'`],
 ];
 export async function commercialOverview(actor: Actor, p: Record<string, string>) {

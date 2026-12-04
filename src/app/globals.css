@@ -1021,3 +1021,29 @@ fieldset { min-width: 0; }
 .ai-dots { width: 22px; height: 6px; background: radial-gradient(circle, var(--gold, #c8962e) 2.5px, transparent 3px) 0 50% / 8px 6px repeat-x; animation: ai-dots 1s linear infinite; }
 @keyframes ai-dots { to { background-position: 8px 50%; } }
 @media (prefers-reduced-motion: reduce) { .ai-dots { animation: none; } }
+
+/* ---------------------------------------------------------------- 4 Dec (point 7): clearer button feedback
+   Hover lifts the button, pressing pushes it in, the keyboard focus shows a ring. While an action runs, the button shows a
+   spinner and cannot be pressed twice; then a short tick (done) or shake (failed). Main actions stand out more.
+   Everything is short (≤ 0.2 s), and turned off for people who ask their system for less motion. */
+.btn { transition: background .15s, border-color .15s, box-shadow .15s, transform .12s, color .15s; position: relative; }
+.btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(15, 30, 60, .14); }
+.btn:not(:disabled):active { transform: translateY(1px) scale(.98); box-shadow: inset 0 2px 4px rgba(15, 30, 60, .18); }
+.btn:focus-visible, .linkish:focus-visible { outline: 3px solid #f2b51c; outline-offset: 2px; }
+.btn.primary { box-shadow: 0 2px 6px rgba(16, 37, 77, .30); }
+.btn.primary:not(:disabled):hover { box-shadow: 0 6px 14px rgba(16, 37, 77, .35); }
+.btn.is-busy { color: transparent !important; pointer-events: none; }
+.btn.is-busy::after { content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
+  border: 2px solid currentColor; border-color: var(--navy-800) transparent var(--navy-800) transparent; animation: ai-spin .7s linear infinite; }
+.btn.primary.is-busy::after, .btn.accent.is-busy::after { border-color: #fff transparent #fff transparent; }
+.btn.is-done { animation: btn-done .9s ease; }
+.btn.is-failed { animation: btn-shake .35s ease; }
+.linkish.is-busy { opacity: .5; pointer-events: none; cursor: progress; }
+@keyframes btn-done { 0% { box-shadow: 0 0 0 0 rgba(34, 135, 84, .6); } 100% { box-shadow: 0 0 0 10px rgba(34, 135, 84, 0); } }
+@keyframes btn-shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+.msg { animation: msg-in .2s ease; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .btn, .btn:not(:disabled):hover, .btn:not(:disabled):active, .msg { transition: none; animation: none; transform: none; }
+  .btn.is-done, .btn.is-failed { animation: none; }
+}

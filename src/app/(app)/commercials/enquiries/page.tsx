@@ -9,9 +9,9 @@ import { DIVISIONS, STAGES } from '@/lib/commercialRules';
 import { MODES } from '@/lib/jobfileRules';
 
 const VIEW_NAME: Record<string, string> = {
-  c_all: 'All enquiries', c_open: 'Open enquiries', c_enquiry: 'New enquiries', c_rates: 'Pending agent rates', c_quoting: 'Rates in — compare and quote',
-  c_approval: 'Quotations pending approval', c_sent: 'Quotations with customers', c_confirmed: 'Customer confirmed — to book', c_booking: 'Booking confirmation pending',
-  c_prealert: 'Awaiting pre-alert', c_prealert_received: 'Pre-alert to verify', c_awaiting_job: 'Awaiting operational job creation',
+  c_all: 'All enquiries', c_open: 'Open enquiries', c_enquiry: 'New Enquiries', c_rates: 'Awaiting Agents Rates', c_quoting: 'Pending Quotation',
+  c_approval: 'Manager Approval Pending', c_sent: 'Awaiting Customer Approval', c_confirmed: 'Yet to Book', c_booking: 'Pending Booking',
+  c_prealert: 'Awaiting Pre-Alert', c_prealert_received: 'Pre-alert to verify', c_awaiting_job: 'Pending Handover to Operations',
   c_handed_over: 'Handed over to Operations', c_lost: 'Lost / cancelled',
   c_pending_quotes: 'Quotations to prepare', c_active: 'Active shipments', c_vessel_pending: 'Vessel details pending',
   c_bl_customer: 'BL drafts with customers', c_bl_correction: 'BL drafts being corrected', c_cust_pending: 'Waiting for customer confirmation', c_cs_assign: 'Confirmed — to give to Customer Service',

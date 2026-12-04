@@ -26,9 +26,9 @@ const FIELDS: [string, string, string, string?][] = [
   ['company_trn', 'Company TRN (on quotations)', 'text'],
   ['quote_vat_note', 'VAT note on quotations', 'text', 'Printed under the total on every quotation'],
   ['jobfile_docs_required_to_close', 'Job Files need their documents to close', 'onoff', 'On: every required document must be approved or marked not needed before a Job File closes'],
-  ['quote_salesman_margin_pct', 'Quotations: Salesman approval below margin (%)', 'number', 'Below this margin, a quotation made by someone else needs the Salesman\'s approval'],
-  ['quote_salesman_value_aed', 'Quotations: Salesman approval above (AED)', 'number', 'Above this total (in AED), a quotation made by someone else needs the Salesman\'s approval'],
-  ['quote_min_margin_pct', 'Quotations: minimum margin (%)', 'number', 'Below this, a quotation needs approval by a manager before it goes out'],
+  ['quote_salesman_margin_pct', 'Quotations: approval below margin (%)', 'number', 'Below this margin a quotation needs approval (the Salesman, then a manager). At or above it — and not above the AED cap — no approval.'],
+  ['quote_salesman_value_aed', 'Quotations: approval above (AED)', 'number', 'Above this total (in AED) a quotation needs approval (the Salesman, then a manager).'],
+  ['quote_min_margin_pct', 'Quotations: target margin (%)', 'number', 'Shown as a warning on the quotation and kept when working out a negotiation. It does not send quotations for approval (the two settings above do).'],
   ['quote_validity_days', 'Quotations: rates valid for (days)', 'number', 'Default validity of a new quotation'],
 ];
 const STAGE: Record<string, string> = { draft: 'Draft', open: 'Waiting', active: 'In progress', delivered: 'Delivered', closed: 'Closed', cancelled: 'Cancelled' };

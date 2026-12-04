@@ -1,4 +1,5 @@
 'use client';
+import { MailOpen } from '@/components/MailOpen';
 import Link from 'next/link';
 /** "My Outlook" (pilot users): connect or disconnect your own Outlook (step 1), check the inbox and file the emails no shipment matched (step 3). */
 import { useEffect, useState } from 'react';
@@ -96,7 +97,7 @@ function Inbox() {
                 {m.ai_summary && <span className="small"> {m.ai_summary}</span>}</div>}
               {m.subject || <span className="muted">(no subject)</span>}{m.has_attachments && <span className="muted small"> · 📎</span>}
               {m.body_excerpt && <div className="muted small">{String(m.body_excerpt).slice(0, 200)}</div>}
-              {m.web_link && <a className="small" href={m.web_link} target="_blank" rel="noopener">Open in Outlook</a>}</td>
+              <div><MailOpen inboxId={m.id} webLink={m.web_link} /></div></td>
             <td style={{ minWidth: 250 }}>
               {m.ai_kind === 'new_enquiry' && <Link className="btn small primary" style={{ marginBottom: 8, display: 'inline-block' }} href={`/job-files/new?from_email=${m.id}`}>Create enquiry</Link>}
               <div style={{ display: 'flex', gap: 6 }}>

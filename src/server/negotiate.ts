@@ -19,17 +19,15 @@ async function fxTable() {
   return Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
 }
 
-/** Which approvals a selling total would need (the same rules as "Send for approval"). */
+/** Which approvals a selling total would need (the same cap as "Send for approval": margin below 5% or above AED 100,000). */
 export async function approvalsFor(x: { salesman_id: string | null; currency: string }, actor: Actor, sell: number, marginPct: number | null) {
   const sMin = Number(await getSetting('quote_salesman_margin_pct', 5)), sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
-  const min = Number(await getSetting('quote_min_margin_pct', 10));
   const toAed = fxRate(x.currency, 'AED', await fxTable());
+  const why = [(marginPct === null || marginPct < sMin) && `margin below ${sMin}%`, (toAed === null || sell * toAed > sMax) && `above AED ${sMax.toLocaleString('en-US')}`].filter(Boolean).join(', ');
+  if (!why) return [] as string[];
   const out: string[] = [];
-  if (x.salesman_id && x.salesman_id !== actor.id) {
-    if (marginPct === null || marginPct < sMin) out.push(`the Salesman (margin below ${sMin}%)`);
-    else if (toAed === null || sell * toAed > sMax) out.push(`the Salesman (above AED ${sMax.toLocaleString('en-US')})`);
-  }
-  if ((marginPct === null || marginPct < min) && !actor.has('quotes.approve')) out.push(`a manager (margin below ${min}%)`);
+  if (x.salesman_id && x.salesman_id !== actor.id) out.push(`the Salesman (${why})`);
+  if (!actor.has('quotes.approve')) out.push(`a manager (${why})`);
   return out;
 }
 

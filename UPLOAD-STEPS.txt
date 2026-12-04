@@ -1,15 +1,8 @@
-RFS CRM — 1 Dec, commit 4 part 6 (handover to the team). Upload AFTER part 5. No SQL this time.
+Commit 5 - Part A (approval cap, pipeline names, email view, LCL team, buttons)
 
-1. GitHub → ENTOENGT/rfs-ops → Add file → Upload files → drag ALL the folders from this zip (src, tests).
-   Commit message: "Commit 4 part 6 – handover to the team". One commit.
-2. Wait for Netlify to finish.
-
-What changed:
-- Handover goes to the TEAM: a Sea FCL import goes to the Sea-Import team, a Sea FCL export to the Sea-Export team, Air to the
-  Air teams, LCL to LCL, road to the Land teams. Everyone in that team is told and sees the job — not only one person.
-- Operations menu → "My team's queue": the jobs with my team now. With no handler yet it says "With the team — anyone can take it";
-  one person presses "Take it" and becomes the handler (the others see who has it).
-- Same for Documentation when the DO is received: the job goes to the Documentation division (Import / Export / Land Handler);
-  everyone in that division is told and has it in their queue, and one takes it. If a division has nobody yet, the whole
-  Documentation team gets it.
-- A default handler set in Settings (per team or per customer) still gets the job straight away; the team is told who has it.
+1. In Supabase, SQL Editor: open db/migrations/054_approval_lcl.sql from this zip, paste it, press Run.
+   (Safe to run twice. It adds the LCL Team Leader and LCL Manager roles and takes LCL rights off non-LCL roles.)
+2. Upload all other files in this zip to GitHub in ONE commit (keep the folders), message:
+   Commit 5 part A
+3. Wait for Netlify to finish the deploy.
+4. Admin > Users: put the warehouse people who receive or stuff LCL cargo into the LCL department/team.

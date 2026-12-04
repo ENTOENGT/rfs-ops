@@ -96,6 +96,7 @@ test('5–9. One quotation with three options; default terms; email keeps the En
   assert.equal(x.scope, 'Port to door', 'default terms applied');
   await qt.quotationAction(coord, quoteId, { action: 'submit' });
   await qt.quotationAction(sales, quoteId, { action: 'salesman_approve' });
+  await qt.quotationAction(admin, quoteId, { action: 'approve' });   // 4 Dec: above the approval cap (forced in this test) a manager approves too
   x = await qt.getQuotation(coord, quoteId);
   assert.equal(x.status, 'approved');
   const copy = await qt.customerCopy(coord, quoteId, 'print');
