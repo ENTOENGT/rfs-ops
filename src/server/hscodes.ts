@@ -153,3 +153,47 @@ export async function checkHs(input: unknown): Promise<{ loaded: boolean; result
   }
   return { loaded, results };
 }
+
+// ---------------------------------------------------------------- 4 Dec (point 6): find the HS code from a product description
+const STOP = new Set(['and', 'the', 'for', 'with', 'from', 'other', 'made', 'kind', 'type', 'new', 'used', 'pcs', 'set', 'sets', 'goods', 'items', 'item', 'product', 'products', 'parts']);
+const HS_TOOL = { name: 'hs_matches', description: 'The closest HS codes for the product', input_schema: { type: 'object', properties: {
+  matches: { type: 'array', items: { type: 'object', properties: {
+    code: { type: 'string', description: '8-digit UAE HS code from the list given (or another real 8-digit code if none fits)' },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] }, why: { type: 'string', description: 'One short line' } }, required: ['code', 'confidence'] } },
+  unclear: { type: 'string', description: 'What to ask the customer when the product is not clear enough to classify (material, use…). Empty if clear.' } }, required: ['matches'] } };
+
+/**
+ * Words of the description are searched in our HS code list (the Dubai Customs tariff); the AI then picks the closest codes
+ * with how sure it is. Nothing is filled in by itself: the person chooses (or types a code by hand). Without the AI: the best
+ * word matches, marked "check".
+ */
+export async function suggestHs(text: unknown) {
+  const query = String(text ?? '').trim().slice(0, 200);
+  if (query.length < 3) throw bad('Type at least 3 letters of the product');
+  const words = [...new Set(query.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w)))].slice(0, 8);
+  const loaded = !!(await q('select 1 from hs_tariff limit 1'))[0];
+  if (!loaded) return { loaded, query, results: [], unclear: null as string | null, ambiguous: true };
+  const stems = words.map((w) => (w.length > 4 ? w.replace(/(es|s)$/, '') : w));
+  const cands = stems.length ? await q<any>(`select code, description, duty_pct, status,
+      (select count(*) from unnest($1::text[]) w where t.description ilike '%' || w || '%')::int score
+     from hs_tariff t where t.description ilike any ($2) order by score desc, (status = 'Active') desc, length(description) limit 40`,
+    [stems, stems.map((w) => `%${w}%`)]) : [];
+  const byCode = new Map(cands.map((c: any) => [c.code, c]));
+  let picks: { code: string; confidence: string; why: string | null }[] = [];
+  let unclear: string | null = null;
+  const { aiConfig, askWithTool } = await import('./ai');
+  if (aiConfig().ready) {
+    try {
+      const { input } = await askWithTool(`You classify goods for UAE customs (8-digit HS codes, Dubai Customs tariff). Pick up to 5 codes that best match the product, best first, with how sure you are. Prefer codes from the list given. Say "low" when the product could be classified several ways, and say what to ask.`,
+        `Product: ${query}\n\nCodes from our list that share words with it:\n${cands.slice(0, 40).map((c: any) => `${c.code} ${c.description}`).join('\n') || '(none)'}`, HS_TOOL as any, 700, 20000);
+      picks = (Array.isArray(input?.matches) ? input.matches : []).slice(0, 5).map((m: any) => ({ code: pad(m.code), confidence: ['high', 'medium', 'low'].includes(m.confidence) ? m.confidence : 'low', why: String(m.why ?? '').slice(0, 200) || null }));
+      unclear = String(input?.unclear ?? '').trim().slice(0, 300) || null;
+    } catch { picks = []; }
+  }
+  if (!picks.length) picks = cands.slice(0, 8).map((c: any) => ({ code: c.code, confidence: c.score === stems.length ? 'medium' : 'low', why: 'Words in the description match — check it' }));
+  // only real codes from our list; the AI's own codes are checked too
+  const extra = picks.filter((p) => !byCode.has(p.code)).map((p) => p.code);
+  if (extra.length) for (const r of await q<any>(`select code, description, duty_pct, status from hs_tariff where code = any($1)`, [extra])) byCode.set(r.code, r);
+  const results = picks.filter((p) => byCode.has(p.code)).map((p) => { const c: any = byCode.get(p.code); return { code: c.code, description: c.description, duty_pct: c.duty_pct, status: c.status, confidence: p.confidence, why: p.why }; });
+  return { loaded, query, results, unclear, ambiguous: !results.some((r) => r.confidence === 'high') || results.filter((r) => r.confidence === 'high').length > 1 };
+}

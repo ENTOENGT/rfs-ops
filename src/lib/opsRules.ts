@@ -36,57 +36,75 @@ export function customerScope(term: string | null | undefined, direction: string
   return direction === 'import' ? new Set(BUYER[t]) : new Set(ALL.filter((s) => !BUYER[t].includes(s)));
 }
 
-export type ServiceDecision = { needs_clearance: boolean | null; needs_transport: boolean | null; insurance: 'yes' | 'no' | null; reasons: string[]; flags: string[] };
+export type ServiceDecision = { needs_clearance: boolean | null; needs_transport: boolean | null; insurance: 'yes' | 'no' | null;
+  freight: boolean | null; job_type: string | null; reasons: string[]; flags: string[] };
 
 /**
- * Which of our UAE services the enquiry needs (customs clearance and transport — pickup for export, delivery for import), the
- * insurance answer when the term settles it, why, and what does not add up. null = leave as it is.
+ * 4 Dec (point 5): which services to tick — the Incoterm and what the customer asked, together.
+ *  - The freight is ticked when our customer pays it under the term (FOB import, CIF export…). "FOB" alone = Port-to-Port: Freight only.
+ *  - Clearance and delivery / pickup are NOT ticked just because the term makes them our customer's side: only when the customer
+ *    asks for them (or gives the address to collect from / deliver to). The person can tick them later.
+ *  - EXW import: we collect at the supplier's door (part of the freight). Anything asked that is the other party's side is flagged.
+ *  - No term, or nothing we can do under it (DDP import, EXW export…): nothing ticked, and a question to ask.
+ * Job type: Port-to-Port / Door-to-Port / Port-to-Door / Door-to-Door, from who collects and who delivers.
  */
 export function decideServices(x: { incoterm?: string | null; direction?: string | null; asked?: Asked; pickup_address?: string | null; delivery_address?: string | null }): ServiceDecision {
   const t = String(x.incoterm ?? '').toUpperCase();
   const a = x.asked ?? {};
   const scope = customerScope(t, x.direction);
-  const out: ServiceDecision = { needs_clearance: null, needs_transport: null, insurance: null, reasons: [], flags: [] };
+  const out: ServiceDecision = { needs_clearance: null, needs_transport: null, insurance: null, freight: null, job_type: null, reasons: [], flags: [] };
   const has = (v: unknown) => String(v ?? '').trim() !== '';
-  // anything the customer asked for that is the other party's job under this term
+  const imp = x.direction === 'import', exp = x.direction === 'export';
   if (scope) for (const s of ALL) if (a[s] === 'yes' && !scope.has(s)) {
-    out.flags.push(`The customer asks for ${SVC_LABEL[s]}, but under ${t} that is the ${x.direction === 'import' ? 'seller' : 'buyer'}'s side — confirm who pays it before quoting.`);
+    out.flags.push(`The customer asks for ${SVC_LABEL[s]}, but under ${t} that is the ${imp ? 'seller' : 'buyer'}'s side — confirm who pays it before quoting.`);
   }
-  if (x.direction === 'import') {
-    // UAE import clearance
-    if (a.import_clearance === 'no') { out.needs_clearance = false; out.reasons.push('No customs clearance: the customer clears it themselves.'); }
-    else if (!scope || scope.has('import_clearance') || a.import_clearance === 'yes') { out.needs_clearance = true; out.reasons.push(scope ? `Customs clearance: under ${t} the import clearance in the UAE is the buyer's.` : 'Customs clearance: an import into the UAE.'); }
-    else { out.needs_clearance = false; out.reasons.push(`No customs clearance: under ${t} the seller clears and pays the duty.`); }
-    // UAE delivery
-    if (a.delivery === 'no') { out.needs_transport = false; out.reasons.push('No delivery: the customer collects.'); }
-    else if (a.delivery === 'yes' || has(x.delivery_address)) {
-      out.needs_transport = true; out.reasons.push('Delivery: the customer asks for delivery to their address.');
-      if (scope && !scope.has('delivery')) out.flags.push(`Delivery is asked, but under ${t} delivery to the door is the seller's — confirm it is not paid twice.`);
-    } else if (t === 'EXW') { out.needs_transport = true; out.reasons.push('Delivery: EXW import is door to door.'); }
-    else { out.needs_transport = false; out.reasons.push('Delivery not ticked: no delivery address or request — tick it if the customer wants delivery.'); }
-    if (t === 'DDP') out.flags.push('DDP import: the seller pays the duty and the delivery. Check who our customer is (the seller or the buyer) before quoting.');
-    // insurance: under CIF / CIP the seller insures
-    if (SELLER_INSURES.includes(t)) {
-      if (a.insurance === 'yes') out.flags.push(`The customer asks for insurance, but under ${t} the seller already insures — confirm they want extra cover.`);
-      else { out.insurance = 'no'; out.reasons.push(`No insurance from us: under ${t} the seller insures the cargo.`); }
-    } else if (a.insurance === 'yes' || a.insurance === 'no') out.insurance = a.insurance;
-  } else if (x.direction === 'export') {
-    // UAE export clearance
-    if (a.export_clearance === 'no') { out.needs_clearance = false; out.reasons.push('No customs clearance: the customer clears export themselves.'); }
-    else if (!scope || scope.has('export_clearance') || a.export_clearance === 'yes') { out.needs_clearance = true; out.reasons.push(scope ? `Customs clearance: under ${t} the export clearance is the seller's.` : 'Customs clearance: an export from the UAE.'); }
-    else { out.needs_clearance = false; out.reasons.push(`No customs clearance: under ${t} the buyer clears export.`); }
-    // UAE pickup
-    if (a.origin_pickup === 'no') { out.needs_transport = false; out.reasons.push('No pickup: the customer delivers the cargo themselves.'); }
-    else if (a.origin_pickup === 'yes' || has(x.pickup_address) || (scope?.has('origin_pickup') ?? false)) { out.needs_transport = true; out.reasons.push('Transport: we collect the cargo in the UAE.'); }
-    else { out.needs_transport = false; out.reasons.push(`No pickup: under ${t} the buyer collects.`); }
-    if (['FCA', 'FAS', 'FOB'].includes(t) && a.freight === 'yes') out.flags.push(`Freight is asked, but under ${t} the buyer pays the freight — confirm whose account the freight is for.`);
-    if (t === 'DDP') out.flags.push('DDP export: duty and taxes at destination are on our customer — get the agent\'s duty estimate.');
-    if (SELLER_INSURES.includes(t)) {
-      if (a.insurance === 'no') out.flags.push(`Under ${t} the seller must insure, but the customer says no insurance — confirm.`);
-      else { out.insurance = 'yes'; out.reasons.push(`Insurance: under ${t} the seller insures the cargo.`); }
-    } else if (a.insurance === 'yes' || a.insurance === 'no') out.insurance = a.insurance;
+  if (!imp && !exp) {
+    if (a.insurance === 'yes' || a.insurance === 'no') out.insurance = a.insurance;
+    return out;
+  }
+  // 1. freight: ours when our customer pays it under the term (or they ask for it)
+  out.freight = a.freight === 'no' ? false : a.freight === 'yes' || !scope || scope.has('freight');
+  out.reasons.push(out.freight ? (scope?.has('freight') ? `Freight: under ${t} our customer pays the freight.` : 'Freight: asked by the customer.')
+    : `No freight: under ${t} the ${imp ? 'seller' : 'buyer'} pays the freight.`);
+  // 2. UAE customs clearance: only when asked
+  const clrKey = imp ? 'import_clearance' : 'export_clearance';
+  out.needs_clearance = a[clrKey] === 'yes';
+  out.reasons.push(out.needs_clearance ? 'Customs clearance: asked by the customer.'
+    : a[clrKey] === 'no' ? 'No customs clearance: the customer clears it themselves.'
+    : `Customs clearance not ticked: not asked${scope?.has(clrKey) ? ` (under ${t} it is our customer's side — tick it if they want us to clear)` : ''}.`);
+  // 3. UAE transport: delivery (import) / pickup (export) — only when asked or the address is given
+  const trKey = imp ? 'delivery' : 'origin_pickup';
+  const addr = imp ? x.delivery_address : x.pickup_address;
+  out.needs_transport = a[trKey] === 'no' ? false : a[trKey] === 'yes' || has(addr);
+  out.reasons.push(out.needs_transport ? `${imp ? 'Delivery' : 'Pickup'}: the customer ${a[trKey] === 'yes' ? 'asks for it' : `gave the ${imp ? 'delivery' : 'pickup'} address`}.`
+    : `${imp ? 'Delivery' : 'Pickup'} not ticked: not asked.`);
+  if (out.needs_transport && scope && !scope.has(trKey)) out.flags.push(`${imp ? 'Delivery' : 'Pickup'} is asked, but under ${t} it is the ${imp ? 'seller' : 'buyer'}'s — confirm it is not paid twice.`);
+  // 4. nothing for us under the term → ask
+  if (!out.freight && !out.needs_clearance && !out.needs_transport)
+    out.flags.push(scope ? `Under ${t} ${imp ? 'import' : 'export'} the ${imp ? 'seller' : 'buyer'} arranges the freight — ask the customer which services they want from us (clearance, ${imp ? 'delivery' : 'pickup'}).`
+      : 'No Incoterm — ask the customer which services they need.');
+  if (imp && t === 'DDP') out.flags.push('DDP import: the seller pays the duty and the delivery. Check who our customer is (the seller or the buyer) before quoting.');
+  if (exp && t === 'DDP') out.flags.push('DDP export: duty and taxes at destination are on our customer — get the agent\'s duty estimate.');
+  // 5. insurance: under CIF / CIP the seller insures
+  if (SELLER_INSURES.includes(t)) {
+    if (imp) { if (a.insurance === 'yes') out.flags.push(`The customer asks for insurance, but under ${t} the seller already insures — confirm they want extra cover.`); else { out.insurance = 'no'; out.reasons.push(`No insurance from us: under ${t} the seller insures the cargo.`); } }
+    else { if (a.insurance === 'no') out.flags.push(`Under ${t} the seller must insure, but the customer says no insurance — confirm.`); else { out.insurance = 'yes'; out.reasons.push(`Insurance: under ${t} the seller insures the cargo.`); } }
   } else if (a.insurance === 'yes' || a.insurance === 'no') out.insurance = a.insurance;
+  // 6. job type: is there a door at each end?
+  out.job_type = jobTypeLabel({ incoterm: t, direction: x.direction, freight: out.freight, needs_clearance: out.needs_clearance, needs_transport: out.needs_transport,
+    origin_pickup: a.origin_pickup === 'yes', door_delivery: a.delivery === 'yes' });
+  if (out.job_type) out.reasons.unshift(`Job type: ${out.job_type}.`);
   return out;
+}
+
+/** 4 Dec: Port-to-Port / Door-to-Port / Port-to-Door / Door-to-Door (freight jobs), or Clearance & Delivery. Also shown on the enquiry form. */
+export function jobTypeLabel(f: { incoterm?: string | null; direction?: string | null; freight?: boolean | null; needs_clearance?: boolean | null; needs_transport?: boolean | null;
+  origin_pickup?: boolean; door_delivery?: boolean }) {
+  const t = String(f.incoterm ?? '').toUpperCase(), imp = f.direction === 'import';
+  if (!f.freight) return f.needs_clearance || f.needs_transport ? 'Clearance & Delivery' : null;
+  const originDoor = imp ? t === 'EXW' || !!f.origin_pickup : !!f.needs_transport;
+  const destDoor = imp ? !!f.needs_transport : ['DAP', 'DPU', 'DDP'].includes(t) || !!f.door_delivery;
+  return `${originDoor ? 'Door' : 'Port'}-to-${destDoor ? 'Door' : 'Port'}`;
 }
 
 // ------------------------------------------------------------------ DG / general cargo

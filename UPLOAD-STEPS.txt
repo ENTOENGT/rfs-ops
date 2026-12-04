@@ -1,8 +1,6 @@
-Commit 5 - Part A (approval cap, pipeline names, email view, LCL team, buttons)
+Commit 5 - Part B (Incoterm/job type, HS code search, earlier vendor rates, cost sheet tab)
 
-1. In Supabase, SQL Editor: open db/migrations/054_approval_lcl.sql from this zip, paste it, press Run.
-   (Safe to run twice. It adds the LCL Team Leader and LCL Manager roles and takes LCL rights off non-LCL roles.)
-2. Upload all other files in this zip to GitHub in ONE commit (keep the folders), message:
-   Commit 5 part A
-3. Wait for Netlify to finish the deploy.
-4. Admin > Users: put the warehouse people who receive or stuff LCL cargo into the LCL department/team.
+No SQL this time.
+1. Upload all files in this zip to GitHub in ONE commit (keep the folders), message:
+   Commit 5 part B
+2. Wait for Netlify to finish the deploy.

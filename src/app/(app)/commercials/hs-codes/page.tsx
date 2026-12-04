@@ -2,7 +2,7 @@
 /** Migration 036: the HS code list (Dubai Customs "Tariff Report") — what is loaded, upload a newer one, check codes. */
 import { useEffect, useState } from 'react';
 import { api } from '@/components/api';
-import { HsCheck } from '@/components/HsCheck';
+import { HsCheck, HsFind } from '@/components/HsCheck';
 
 export default function HsCodes() {
   const [info, setInfo] = useState<any>(undefined);
@@ -56,6 +56,7 @@ export default function HsCodes() {
         <label className="f"><span>HS codes (4 to 12 digits, separated by commas)</span>
           <input value={codes} onChange={(e) => setCodes(e.target.value)} placeholder="e.g. 6404, 6404.11.00, 8471300000" /></label>
         <HsCheck codes={codes} />
+        <HsFind onPick={(c) => setCodes([...new Set([...String(codes ?? '').split(/[,;\s]+/).filter(Boolean), c])].join(', '))} />
       </div>
     </div>
   );

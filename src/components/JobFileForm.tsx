@@ -1,6 +1,7 @@
 'use client';
 import { CountryPicker, PortPicker } from './PortPicker';
-import { HsCheck } from './HsCheck';
+import { HsCheck, HsFind } from './HsCheck';
+import { jobTypeLabel } from '@/lib/opsRules';
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { checksFor, EnquiryCheck } from '@/lib/enquiryGaps';
@@ -110,7 +111,9 @@ export function JobFileFields({ f, setF, fe = {}, isNew }: { f: any; setF: (v: a
             {MODES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select><Err m={fe.mode} /></label>
         <label className="f"><span>Customer reference</span><input value={f.customer_reference ?? ''} onChange={set('customer_reference')} /></label>
         {/* migration 026: a Clearance & Delivery job has no freight — it starts with Documentation (or with you, if you are a Salesman) */}
-        {(isNew || enq) && <div className="f"><span>Job type (tick both when both are needed)</span>{jobTypes}</div>}
+        {(isNew || enq) && <div className="f"><span>Job type (tick both when both are needed)</span>{jobTypes}
+          {/* 4 Dec (point 5): what that means for this shipment, from the Incoterm and the ticks below */}
+          {jobTypeLabel({ ...f, freight }) && <div className="small" style={{ marginTop: 4 }}>= <b>{jobTypeLabel({ ...f, freight })}</b></div>}</div>}
         {f.direction === 'cross_trade' && <>
           <label className="f"><span>Origin agent</span>{agentPick('origin')}</label>
           <label className="f"><span>Destination agent</span>{agentPick('destination')}</label>
@@ -183,7 +186,8 @@ function DetailsPanel({ f, setF }: { f: any; setF: (v: any) => void }) {
         {c.field_type === 'yes_no' ? <select value={v[c.id] ?? ''} onChange={(e) => put(c.id, e.target.value)}><option value="">Not known yet</option><option value="yes">Yes</option><option value="no">No</option></select>
           : <input type={c.field_type === 'date' ? 'date' : c.field_type === 'number' ? 'number' : 'text'} value={v[c.id] ?? ''} onChange={(e) => put(c.id, e.target.value)}
             placeholder={/hs\s*code/i.test(c.label) ? 'One or more, separated by commas' : undefined} />}
-        {/hs\s*code/i.test(c.label) && <HsCheck codes={v[c.id]} />}
+        {/hs\s*code/i.test(c.label) && <><HsCheck codes={v[c.id]} />
+          <HsFind initial={f.cargo_description ?? ''} onPick={(code) => put(c.id, [...new Set([...String(v[c.id] ?? '').split(/[,;\s]+/).filter(Boolean), code])].join(', '))} /></>}
       </label>))}</div>
   </div>;
 }

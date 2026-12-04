@@ -37,27 +37,40 @@ before(async () => {
 });
 
 test('the rules on their own', () => {
-  // EXW import = door to door: clearance + delivery
-  let r = decideServices({ incoterm: 'EXW', direction: 'import', asked: {} });
-  assert.deepEqual([r.needs_clearance, r.needs_transport, r.flags.length], [true, true, 0]);
-  // FOB import, no delivery address: clearance yes, delivery left unticked (said why)
-  r = decideServices({ incoterm: 'FOB', direction: 'import', asked: {} });
-  assert.deepEqual([r.needs_clearance, r.needs_transport], [true, false]); assert.match(r.reasons.join(' '), /Delivery not ticked/);
+  // 4 Dec (point 5): the Incoterm AND what is asked. Only what is ours and asked is ticked; the freight when our customer pays it.
+  const sv = (incoterm: string, direction: string, asked: any = {}, more: any = {}) => { const r = decideServices({ incoterm, direction, asked, ...more });
+    return [r.freight, r.needs_clearance, r.needs_transport, r.job_type]; };
+  // FOB import, nothing else said: Port-to-Port, freight only — no clearance, no delivery
+  assert.deepEqual(sv('FOB', 'import'), [true, false, false, 'Port-to-Port']);
+  assert.match(decideServices({ incoterm: 'FOB', direction: 'import', asked: {} }).reasons.join(' '), /Customs clearance not ticked: not asked \(under FOB it is our customer's side/);
+  // …clearance and delivery asked (or a delivery address): ticked → Port-to-Door
+  assert.deepEqual(sv('FOB', 'import', { import_clearance: 'yes', delivery: 'yes' }), [true, true, true, 'Port-to-Door']);
+  assert.deepEqual(sv('FOB', 'import', {}, { delivery_address: 'Al Quoz, Dubai' }), [true, false, true, 'Port-to-Door']);
+  // EXW import: we collect at the supplier's door (part of the freight); clearance / delivery only when asked
+  assert.deepEqual(sv('EXW', 'import'), [true, false, false, 'Door-to-Port']);
+  assert.deepEqual(sv('EXW', 'import', { import_clearance: 'yes', delivery: 'yes' }), [true, true, true, 'Door-to-Door']);
+  // FCA import: freight is ours, Port-to-Port
+  assert.deepEqual(sv('FCA', 'import'), [true, false, false, 'Port-to-Port']);
+  // CIF / CFR import: the seller pays the freight — nothing ticked, ask which services; clearance + delivery asked → Clearance & Delivery
+  assert.deepEqual(sv('CIF', 'import'), [false, false, false, null]);
+  assert.match(decideServices({ incoterm: 'CFR', direction: 'import', asked: {} }).flags.join(), /ask the customer which services/);
+  assert.deepEqual(sv('CFR', 'import', { import_clearance: 'yes', delivery: 'yes' }), [false, true, true, 'Clearance & Delivery']);
+  // DAP import: delivery is the seller's — asked anyway → flagged; DDP import → flagged
+  assert.match(decideServices({ incoterm: 'DAP', direction: 'import', asked: { delivery: 'yes' } }).flags.join(), /not paid twice/);
+  assert.match(decideServices({ incoterm: 'DDP', direction: 'import', asked: {} }).flags.join(), /DDP import/);
   // FOB import but asks pickup at the factory → flagged, not silently accepted
-  r = decideServices({ incoterm: 'FOB', direction: 'import', asked: { origin_pickup: 'yes' } });
-  assert.match(r.flags[0], /pickup at origin, but under FOB that is the seller's side/);
+  assert.match(decideServices({ incoterm: 'FOB', direction: 'import', asked: { origin_pickup: 'yes' } }).flags[0], /pickup at origin, but under FOB that is the seller's side/);
+  // exports: FOB → the buyer pays the freight (asked → flagged); CIF → freight ours, Port-to-Port; DAP → Port-to-Door; EXW → nothing
+  let r = decideServices({ incoterm: 'FOB', direction: 'export', asked: { freight: 'yes' } }); assert.match(r.flags.join(), /under FOB that is the buyer's side/);
+  assert.deepEqual(sv('FOB', 'export', { export_clearance: 'yes', origin_pickup: 'yes' }), [false, true, true, 'Clearance & Delivery']);
+  assert.deepEqual(sv('CIF', 'export'), [true, false, false, 'Port-to-Port']);
+  assert.deepEqual(sv('DAP', 'export', {}, { pickup_address: 'JAFZA' }), [true, false, true, 'Door-to-Door']);
+  assert.deepEqual(sv('EXW', 'export'), [false, false, false, null]);
   // the customer's own words win: "we clear ourselves"
   assert.equal(decideServices({ incoterm: 'EXW', direction: 'import', asked: { import_clearance: 'no' } }).needs_clearance, false);
-  // CIF import: the seller insures → no; asking for it anyway → flagged
+  // CIF import: the seller insures → no; asking for it anyway → flagged; CIP export → yes
   assert.equal(decideServices({ incoterm: 'CIF', direction: 'import', asked: {} }).insurance, 'no');
-  assert.equal(decideServices({ incoterm: 'CIF', direction: 'import', asked: { insurance: 'yes' } }).flags.length, 1);
-  // DAP import asking delivery → flagged (the seller pays the door delivery)
-  assert.match(decideServices({ incoterm: 'DAP', direction: 'import', asked: { delivery: 'yes' } }).flags.join(), /not paid twice/);
-  // FOB export: clearance + pickup; freight asked → flagged; EXW export: nothing of ours
-  r = decideServices({ incoterm: 'FOB', direction: 'export', asked: { freight: 'yes' } });
-  assert.deepEqual([r.needs_clearance, r.needs_transport], [true, true]); assert.match(r.flags.join(), /buyer pays the freight/);
-  r = decideServices({ incoterm: 'EXW', direction: 'export', asked: {} });
-  assert.deepEqual([r.needs_clearance, r.needs_transport], [false, false]);
+  assert.ok(decideServices({ incoterm: 'CIF', direction: 'import', asked: { insurance: 'yes' } }).flags.some((f) => /already insures/.test(f)));
   assert.equal(decideServices({ incoterm: 'CIP', direction: 'export', asked: {} }).insurance, 'yes');
   // DG
   assert.equal(dgFromText('General cargo, 5 pallets').dg, 'no');
@@ -83,7 +96,7 @@ test('a new enquiry email: EXW door to door, ready for collection, general cargo
     general_cargo: true, cargo_ready_now: true, asked_services: { delivery: 'yes' }, customer_remarks: 'Need fumigation certificate',
     remark_impacts: ['Fumigation certificate: extra cost at origin — ask the agent to include it'], summary: 'EXW 1x40HC Shanghai to Jebel Ali' };
   const d: any = (await draftEnquiry(cora, rowId)).draft;
-  assert.deepEqual([d.needs_clearance, d.needs_transport, d.cargo_ready_confirmed], [true, true, true]);
+  assert.deepEqual([d.needs_clearance, d.needs_transport, d.cargo_ready_confirmed, d.ai_notes.job_type], [false, true, true, 'Door-to-Door'], '4 Dec: clearance only when asked');
   const labels = await q(`select id, label from enquiry_checks`);
   const ans = (re: RegExp) => d.enquiry_details?.[labels.find((l: any) => re.test(l.label))?.id];
   assert.equal(ans(/ready/i), today(), 'no date given: today');

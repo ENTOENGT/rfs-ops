@@ -30,3 +30,35 @@ export function HsCheck({ codes, compact }: { codes: string | null | undefined; 
     </div>;
   })}</div>;
 }
+
+/**
+ * 4 Dec (point 6): find the HS code from the product description. The closest codes with how sure the AI is; nothing is
+ * chosen by itself — "Use" adds the code (a code can still be typed by hand).
+ */
+export function HsFind({ onPick, initial = '' }: { onPick?: (code: string) => void; initial?: string }) {
+  const [text, setText] = useState(initial);
+  const [r, setR] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const find = async () => {
+    setBusy(true); setErr('');
+    try { setR(await api(`/api/hs-codes?find=${encodeURIComponent(text)}`)); } catch (e: any) { setErr(e.message); setR(null); }
+    setBusy(false);
+  };
+  const COL: Record<string, string> = { high: '#22543D', medium: '#B7791F', low: '#9B2C2C' };
+  return <div className="hs-find" style={{ marginTop: 6 }}>
+    <div style={{ display: 'flex', gap: 6 }}>
+      <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Or describe the product, e.g. epoxy grout in pails"
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (text.trim().length >= 3) find(); } }} aria-label="Product description for the HS code" />
+      <button type="button" className={`btn small${busy ? ' is-busy' : ''}`} disabled={text.trim().length < 3 || busy} onClick={find}>Find HS code</button></div>
+    {err && <div className="msg err small">{err}</div>}
+    {r && !r.loaded && <div className="muted small">The HS code list is not loaded yet (Commercials → HS codes).</div>}
+    {r?.loaded && (r.results.length === 0 ? <div className="muted small">No match in our HS code list — type the code by hand.</div> : <>
+      {r.ambiguous && <div className="small flag" style={{ display: 'block', margin: '4px 0' }}>Not certain — check the codes{r.unclear ? `: ${r.unclear}` : ''}. Nothing is filled in until you choose.</div>}
+      <table className="t compact small" style={{ marginTop: 4 }}><tbody>{r.results.map((x: any) => <tr key={x.code}>
+        <td><b>{x.code}</b></td><td>{x.description}{x.why && <div className="muted">{x.why}</div>}{x.status !== 'Active' && <div className="flag">In active code</div>}</td>
+        <td className="num">{x.duty_pct ?? '—'}%</td>
+        <td><span className="badge" style={{ background: COL[x.confidence] }} title="How sure the AI is">{x.confidence === 'high' ? 'Likely' : x.confidence === 'medium' ? 'Possible' : 'Unsure'}</span></td>
+        <td>{onPick && <button type="button" className="btn small" onClick={() => onPick(x.code)}>Use</button>}</td></tr>)}</tbody></table></>)}
+  </div>;
+}

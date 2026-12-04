@@ -65,7 +65,7 @@ function defaultTab(d: any, show: Record<string, boolean>) {
 }
 
 export default function JobFile({ params }: { params: { id: string } }) {
-  const { can } = useMe();
+  const { can, me } = useMe();
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
@@ -124,6 +124,8 @@ export default function JobFile({ params }: { params: { id: string } }) {
     vessel: !!d.enquiry_ref && after && !noVessel(d.mode),
     bl: !!d.enquiry_ref && after && !noVessel(d.mode),
     documents: true,
+    // 4 Dec: the cost and selling sheet in its own tab beside Documents (after handover; people who see cost)
+    costs: d.stage === 'handed_over' && !!me?.financial_access?.buyingView,
     services: d.status !== 'enquiry' || n(d.trips) + n(d.pro) + n(d.runs) > 0,
     milestones: n(d.milestones) > 0,
     history: true, chat: true,
@@ -138,6 +140,7 @@ export default function JobFile({ params }: { params: { id: string } }) {
     { key: 'vessel', label: 'Vessel details', count: n(d.legs) },
     { key: 'bl', label: 'BL documents', count: n(d.bl_drafts) },
     { key: 'documents', label: 'Documents', count: (d.checklist ?? []).filter((c: any) => ['missing', 'rejected'].includes(c.status)).length, warn: true },
+    { key: 'costs', label: 'Cost sheet' },
     { key: 'services', label: 'Transport & customs', count: n(d.trips) + n(d.pro) + n(d.runs) },
     { key: 'milestones', label: 'Milestones' },
     { key: 'history', label: 'Activity', count: n(d.events) },
@@ -180,8 +183,6 @@ export default function JobFile({ params }: { params: { id: string } }) {
 
       {!edit && <StageHeader d={d} act={act} reload={load} go={(t) => { pickTab(t); setTimeout(() => document.querySelector('.rec-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} />}
       {!edit && <HandlersPanel d={d} reload={load} />}
-      {/* points 22 / 23: after handover, the cost and selling sheet for Accounts (people who see cost) */}
-      {!edit && d.stage === 'handed_over' && <CostSheet key={d.id} fileId={d.id} />}
       {(d.enquiry_gaps ?? []).length > 0 && <div className="gap-box" role="status">
             <b>Missing details ({d.enquiry_gaps.length})</b> <span className="muted small">— needed for an accurate quotation</span>
             <ul>{d.enquiry_gaps.map((g: any) => <li key={g.key}>{g.label}{!g.built_in && <span className="muted small"> (your checklist)</span>}</li>)}</ul>
@@ -279,6 +280,7 @@ export default function JobFile({ params }: { params: { id: string } }) {
           {(d.booking_reference || d.vessel_flight) && !noVessel(d.mode) && <TrackBox fileId={d.id} stamp={d.updated_at} />}</div>}
         {tab === 'vessel' && <div className="tab-panel"><VesselPanel d={d} act={act} /></div>}
         {tab === 'bl' && <div className="tab-panel"><BlPanel d={d} act={act} /></div>}
+        {tab === 'costs' && <div className="tab-panel"><CostSheet key={d.id} fileId={d.id} /></div>}
         {tab === 'documents' && <div className="tab-panel"><JobFileDocs d={d} onChange={(v) => { setD(v); setErr(''); }} onError={(m) => { setErr(m); window.scrollTo(0, 0); }} /></div>}
 
         {tab === 'services' && <div className="cols tab-panel">

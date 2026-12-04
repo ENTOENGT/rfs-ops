@@ -185,6 +185,8 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
   return (
     <div className="panel"><h2>Rates and quotation</h2>
       {d.vendor_requests !== null && <>
+        {/* 4 Dec (point 8): before asking the agents — the rates we already have for a similar shipment */}
+        {cost && PRE_CONFIRM.includes(d.stage) && <RateHistory fileId={d.id} onUsed={reload} />}
         <h3 className="small" style={{ margin: '6px 0' }}>Rates received</h3>
         {cost && rates.length > 0 && <AiQuotes fileId={d.id} onSaved={reload} />}
         {cost && rates.length > 0 && <AiRecommend fileId={d.id} onChanged={reload} />}
@@ -496,4 +498,35 @@ function VendorInvoices({ d, act }: { d: any; act: (b: any, done?: string) => Pr
       <button className="btn small" onClick={() => decide(x.id, 'rejected')}>Reject</button>
       <button className="btn small" onClick={() => decide(x.id, 'queried')}>Query</button></div>}
   </div>)}</div>;
+}
+
+/** 4 Dec (point 8): "Previous vendor rate available" — similar shipments, valid or expired, reused only after you confirm. */
+function RateHistory({ fileId, onUsed }: { fileId: string; onUsed: () => void }) {
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [all, setAll] = useState(false);
+  useEffect(() => { api(`/api/job-files/${fileId}/rate-history`).then(setD).catch(() => setD(null)); }, [fileId]);
+  if (!d?.rates?.length) return null;
+  const use = async (r: any) => {
+    if (!window.confirm(`Use the earlier rate from ${r.vendor_name}: ${fmtMoney(String(r.quoted_cost), r.currency)}${r.rate_valid_until ? `, valid until ${fmtDate(r.rate_valid_until)}` : ''}?\n\nIt is added to this enquiry as their rate (from ${r.request_no}, ${r.file_ref}). Check the differences shown first.`)) return;
+    setErr('');
+    try { await api(`/api/job-files/${fileId}/rate-history`, { body: { vendor_request_id: r.id, confirm: true } }); onUsed(); setD({ rates: d.rates.filter((x: any) => x.id !== r.id) }); }
+    catch (e: any) { setErr(e.message); }
+  };
+  const shown = all ? d.rates : d.rates.slice(0, 3);
+  return <div className="ai-box small" style={{ marginBottom: 10 }}><span className="ai-tag">AI</span> <b>Previous vendor rate available</b>
+    <span className="muted"> — for a similar shipment. Check it before asking the agents again.</span>
+    {err && <div className="msg err small">{err}</div>}
+    {shown.map((r: any) => <div key={r.id} style={{ borderTop: '1px solid var(--line-soft)', padding: '6px 0' }}>
+      <div><b>{r.vendor_name}</b> quoted <b>{fmtMoney(String(r.quoted_cost), r.currency)}</b> · {r.pol} → {r.pod} · {r.containers || [r.weight && `${r.weight} kg`, r.volume && `${r.volume} CBM`].filter(Boolean).join(', ') || '—'}
+        {' '}{r.valid === false ? <span className="badge" style={{ background: '#9B2C2C' }}>Expired {fmtDate(r.rate_valid_until)}</span>
+          : r.valid ? <span className="badge" style={{ background: '#22543D' }}>Valid until {fmtDate(r.rate_valid_until)}</span>
+          : <span className="badge" style={{ background: '#B7791F' }}>No validity given</span>}</div>
+      <div className="muted">Received {fmtDate(String(r.received_at).slice(0, 10))} · <a href={`/job-files/${r.file_id}`} target="_blank" rel="noreferrer">{r.file_ref}</a>
+        {r.quote_no && <> · quotation {r.quote_no}</>} · rate {r.request_no}{r.cargo && <> · {r.cargo}</>} · {r.score}% alike</div>
+      {r.differences.length > 0 && <div className="flag" style={{ display: 'block', whiteSpace: 'normal', marginTop: 2 }}>Differs: {r.differences.join(' · ')}</div>}
+      {r.valid !== false && <button className="btn small" style={{ marginTop: 4 }} onClick={() => use(r)}>Use this rate</button>}
+    </div>)}
+    {d.rates.length > 3 && <button className="linkish" style={{ color: 'var(--navy-700)', margin: 0 }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${d.rates.length}`}</button>}
+  </div>;
 }

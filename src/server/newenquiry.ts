@@ -305,8 +305,10 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
     division: direction === 'export' ? 'exports' : direction === 'import' ? 'imports' : direction === 'cross_trade' ? 'cross_trade' : null,
     direction, mode: mode ?? 'sea_fcl', incoterm,
     ...(svc.needs_clearance !== null ? { needs_clearance: svc.needs_clearance } : {}), ...(svc.needs_transport !== null ? { needs_transport: svc.needs_transport } : {}),
+    // 4 Dec (point 5): no freight for us (e.g. CIF import) but clearance / delivery asked → a Clearance & Delivery job
+    ...(svc.freight === false && (svc.needs_clearance || svc.needs_transport) ? { job_type: 'clearance_delivery' } : {}),
     cargo_ready_confirmed: readyConfirmed, remarks,
-    ai_notes: { services: svc.reasons, flags: [...svc.flags, ...flags, ...portSuggest,
+    ai_notes: { services: svc.reasons, job_type: svc.job_type, flags: [...svc.flags, ...flags, ...portSuggest,
       ...(!incoterm && likely && INCOTERMS.includes(likely) ? [`Incoterm not stated — it looks like ${likely}${x.incoterm_likely?.reason ? ` (${String(x.incoterm_likely.reason).slice(0, 160)})` : ''}. Confirm it with the customer before quoting.`]
         : !incoterm ? ['Incoterm not stated and not clear from the email — ask the customer.'] : [])], remarks: impacts,
       incoterm_likely: !incoterm && likely && INCOTERMS.includes(likely) ? likely : null },
