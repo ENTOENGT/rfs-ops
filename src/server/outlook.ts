@@ -168,6 +168,16 @@ export async function graph(userId: string, path: string, init: RequestInit = {}
   return j;
 }
 
+/** The raw answer (not JSON) — used for the email file itself (.eml) that the Outlook program opens. */
+export async function graphRaw(userId: string, path: string) {
+  const token = await accessToken(userId);
+  let res: Response;
+  try { res = await net(`https://graph.microsoft.com/v1.0${path}`, { headers: { Authorization: `Bearer ${token}` } }); }
+  catch { throw new ApiError(502, 'MS_UNREACHABLE', 'Could not reach Microsoft just now. Try again in a minute.'); }
+  if (!res.ok) throw new ApiError(502, 'MS_GRAPH', `Outlook: ${res.statusText}`.slice(0, 300));
+  return Buffer.from(await res.arrayBuffer());
+}
+
 // ---------------------------------------------------------------- Step 2: sending from the person's own Outlook
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Is this person's Outlook ready to send? (pilot user + connected) */

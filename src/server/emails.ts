@@ -30,7 +30,8 @@ export type Draft = { kind: string; id: string; file_id?: string | null; recipie
   /** 23 Nov: a file attached by itself when sent from Outlook (the quotation PDF; 27 Nov: the BL draft, href = its download) */ attach?: { name: string; href?: string };
   /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[];
   /** point 8 (1 Dec): the customer's documents offered with a rate request — the person unticks what should not go */ files?: { id: string; name: string; doc_type: string }[];
-  /** 4 Dec (point 10): a quotation's route options — which were revised, which go out */ route_options?: any[]; picked?: string[]; version_no?: number };
+  /** 4 Dec (point 10): a quotation's route options — which were revised, which go out */ route_options?: any[]; picked?: string[]; version_no?: number;
+  /** 5 Dec: the missing details this email asks the customer for */ asked?: { key: string; label: string }[] };
 
 /**
  * Point 8: the shipment documents that came from the customer (attached to their emails, or saved as invoice / packing list /
@@ -395,7 +396,7 @@ async function missingDraft(actor: Actor, id: string): Promise<Draft> {
     'Once we have these, we will send you our quotation.', '',
     await signature(actor),
   ].join('\n');
-  return { kind: 'enquiry_missing', id, recipients, subject: threadSubject({ ...f, ...g }), body,
+  return { kind: 'enquiry_missing', id, recipients, subject: threadSubject({ ...f, ...g }), body, asked: gaps.map((x: any) => ({ key: x.key, label: x.label })),
     note: recipients.length ? (gaps.length ? undefined : 'Nothing is missing on this enquiry.') : 'This customer has no email saved — add one under Customers → contacts.' };
 }
 
@@ -612,7 +613,15 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
       fileId = (await one('select job_file_id from quotations where id = $1', [b.id], c))?.job_file_id ?? null; qid = b.id;
     } else if (b.kind === 'job_file' || b.kind === 'enquiry_missing') {
       await loadFile(actor, b.id, c);
-      await event(c, actor, b.id, { kind: 'note', title: b.kind === 'enquiry_missing' ? 'Missing details asked from the customer' : t('Email prepared for the customer', 'Email sent to the customer'), new_value: detail }); fileId = b.id;
+      await event(c, actor, b.id, { kind: 'note', title: b.kind === 'enquiry_missing' ? 'Missing details asked from the customer' : t('Email prepared for the customer', 'Email sent to the customer'),
+        new_value: b.kind === 'enquiry_missing' && draft.asked?.length ? `${detail} — asked: ${draft.asked.map((x) => x.label).join(', ')}` : detail }); fileId = b.id;
+      // 5 Dec: what was asked and when is kept (so it is not asked twice), and a new enquiry waits in "Awaiting Cargo Details"
+      if (b.kind === 'enquiry_missing' && !failed && draft.asked?.length) {
+        await c.query(`update job_files set cargo_asked = coalesce(cargo_asked, '[]'::jsonb) || $2::jsonb where id = $1`,
+          [b.id, JSON.stringify(draft.asked.map((x) => ({ ...x, at: new Date().toISOString(), by: actor.full_name })))]);
+        const { setStage } = await import('./commercial');
+        await setStage(c, actor, b.id, 'cargo_awaited', { note: `Asked: ${draft.asked.map((x) => x.label).join(', ')}` });
+      }
     } else if (b.kind === 'clarify_customer' || b.kind === 'clarify_vendor') {
       // migration 039: the mismatch is marked as asked; the email is on the shipment (and on the vendor's request)
       const i = await one('select job_file_id, vendor_request_id, issue from scope_issues where id = $1', [b.id], c);

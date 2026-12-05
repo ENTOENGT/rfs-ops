@@ -489,6 +489,7 @@ export async function markLost(actor: Actor, fileId: string, b: any) {
 // ------------------------------------------------------------ overview (dashboard)
 export const COMMERCIAL_TILES: [string, string, string][] = [
   ['c_enquiry', 'New Enquiries', `f.stage = 'enquiry'`],
+  ['c_cargo', 'Awaiting Cargo Details', `f.stage = 'cargo_awaited'`],
   ['c_rates', 'Awaiting Agents Rates', `f.stage = 'rates_requested'`],
   ['c_quoting', 'Pending Quotation', `f.stage in ('rates_received','quotation_draft')`],
   ['c_approval', 'Manager Approval Pending', `f.stage = 'pending_approval'`],

@@ -215,56 +215,55 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
         {CURRENCIES.map(([c]) => <option key={c} value={c}>{c}</option>)}</select></label></div>
       {conv?.where === 'charges' && <div style={{ marginBottom: 10 }}>{convBox}</div>}
       {cur !== 'AED' && <p className="muted small" style={{ margin: '-4px 0 8px' }}>Quoted in {cur}. Reports show it in AED with today's rate (kept with the quotation) and in {cur}.</p>}
-      <div className="table-wrap"><table className="t" style={{ minWidth: 1000 }}>
-        <thead><tr><th style={{ width: '30%', minWidth: 220 }}>Charge</th>{multi && <th>Route option</th>}<th>Charged</th><th className="num">Qty</th>
-          {buyingView && <th className="num">Cost rate</th>}{canMargin && <th>Margin</th>}{sellingView && <th className="num">Selling rate</th>}
-          {sellingView && <th className="num">Amount</th>}<th /></tr></thead>
-        <tbody>{lines.map((l, i) => <tr key={i}>
-          <td><input value={l.description} onChange={(e) => setLine(i, 'description', e.target.value)} placeholder="e.g. Ocean freight, THC, DO fee" />
-            {l.vendor_request_id && (() => { const r = rates.find((x) => x.id === l.vendor_request_id); const w = r && cheaperThan(rates, r);
-              return r ? <div className="small" style={{ marginTop: 3 }}><span className="muted">Vendor rate {r.request_no} · {r.vendor_name}
-                {l.rate_mode && ` · ${l.rate_mode === 'split' ? 'split-up' : 'all-in'}`}
-                {l.cost_currency && l.cost_original && l.cost_currency !== cur && ` · ${l.cost_currency} ${Number(l.cost_original).toLocaleString()} × ${Number(l.cost_fx)}`}</span>
-                {w && <div className="flag" style={{ display: 'block', marginTop: 3, whiteSpace: 'normal' }}>{w}</div>}</div> : null; })()}
-            {/* migration 044: local charges, "if applicable" (not in the total), a note the customer sees, and the staff note */}
-            <div className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 3 }}>
-              {/* 4 Dec: which block the customer sees it in — origin charges (agent's currency), freight, local charges (AED) */}
-              <select style={{ width: 'auto', fontSize: 12, padding: '1px 4px' }} value={l.section ?? 'freight'} aria-label="Block on the quotation"
-                onChange={(e) => setF({ ...f, lines: lines.map((x, j) => (j !== i ? x : e.target.value === 'local' ? localInAed({ ...x, section: 'local' }, cur, lk.fx ?? {}) : { ...x, section: e.target.value })) })}>
-                <option value="origin">Origin charges</option><option value="freight">Freight</option><option value="local">Local charges</option></select>
-              <label style={{ display: 'flex', gap: 4, alignItems: 'center', whiteSpace: 'nowrap' }}><input type="checkbox" style={{ width: 'auto' }} checked={!!l.optional}
-                onChange={(e) => setLine(i, 'optional', e.target.checked)} />If applicable (not in total)</label>
-              <input style={{ flex: 1, minWidth: 120, fontSize: 12, padding: '2px 6px' }} value={l.note ?? ''} placeholder="Note the customer sees, e.g. as per receipt"
-                onChange={(e) => setLine(i, 'note', e.target.value)} aria-label="Note for the customer" /></div>
-            {buyingView && l.internal_note && <details className="muted small" style={{ marginTop: 3 }}><summary>Staff note</summary><div style={{ whiteSpace: 'pre-wrap' }}>{l.internal_note}</div></details>}</td>
-          {multi && <td><select style={{ minWidth: 120 }} value={l.route_id ?? ''} disabled={!!l.vendor_request_id && !!rates.find((x) => x.id === l.vendor_request_id)?.route_id} onChange={(e) => setLine(i, 'route_id', e.target.value)} aria-label="Option">
-            <option value="">Option?</option>{routes.map((r: any) => <option key={r.id} value={r.id}>{routeLabel(r)}</option>)}</select></td>}
-          <td><select style={{ minWidth: 130 }} aria-label="Charged" value={l.charge_unit} onChange={(e) => setLine(i, 'charge_unit', e.target.value)}>
-            {CHARGE_UNITS.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></td>
-          <td className="num"><input style={{ width: 80, textAlign: 'right' }} value={l.quantity} onChange={(e) => setLine(i, 'quantity', e.target.value)} inputMode="decimal" /></td>
-          {buyingView && <td className="num"><input style={{ width: 110, textAlign: 'right' }} value={l.cost_rate ?? ''} onChange={(e) => setLine(i, 'cost_rate', e.target.value)} inputMode="decimal" /></td>}
-          {canMargin && <td style={{ whiteSpace: 'nowrap' }}>
-            <select style={{ width: 118 }} value={l.margin_type ?? ''} onChange={(e) => setLine(i, 'margin_type', e.target.value)} aria-label="Margin type">
+      {/* 5 Dec: each charge is a card — description and option on top, the figures in a grid that wraps to the screen width (same
+          places on every card, so they line up), then its block, customer currency, "if applicable" and note */}
+      <div className="ql-list">{lines.map((l, i) => <div key={i} className={`ql-card${l.optional ? ' ql-optional' : ''}`}>
+        <div className="ql-top">
+          <label className="ql-f ql-desc"><span>Charge {i + 1}</span><input value={l.description} onChange={(e) => setLine(i, 'description', e.target.value)} placeholder="e.g. Ocean freight, THC, DO fee" /></label>
+          {multi && <label className="ql-f ql-route"><span>Route option</span><select title={routeLabel(routes.find((r: any) => r.id === l.route_id))} value={l.route_id ?? ''}
+            disabled={!!l.vendor_request_id && !!rates.find((x) => x.id === l.vendor_request_id)?.route_id} onChange={(e) => setLine(i, 'route_id', e.target.value)} aria-label="Option">
+            <option value="">Option?</option>{routes.map((r: any) => <option key={r.id} value={r.id}>{routeLabel(r)}</option>)}</select></label>}
+          <button className="btn small ql-x" type="button" disabled={lines.length === 1} onClick={() => setF({ ...f, lines: lines.filter((_, j) => j !== i) })} aria-label={`Remove charge ${i + 1}`}>✕</button>
+        </div>
+        {l.vendor_request_id && (() => { const r = rates.find((x) => x.id === l.vendor_request_id); const w = r && cheaperThan(rates, r);
+          return r ? <div className="small ql-vendor"><span className="muted">Vendor rate {r.request_no} · {r.vendor_name}
+            {l.rate_mode && ` · ${l.rate_mode === 'split' ? 'split-up' : 'all-in'}`}
+            {l.cost_currency && l.cost_original && l.cost_currency !== cur && ` · ${l.cost_currency} ${Number(l.cost_original).toLocaleString()} × ${Number(l.cost_fx)}`}</span>
+            {w && <div className="flag" style={{ display: 'block', marginTop: 3, whiteSpace: 'normal' }}>{w}</div>}</div> : null; })()}
+        <div className="ql-grid">
+          <label className="ql-f"><span>Charged</span><select aria-label="Charged" value={l.charge_unit} onChange={(e) => setLine(i, 'charge_unit', e.target.value)}>
+            {CHARGE_UNITS.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></label>
+          <label className="ql-f"><span>Qty</span><input className="num" value={l.quantity} onChange={(e) => setLine(i, 'quantity', e.target.value)} inputMode="decimal" /></label>
+          {buyingView && <label className="ql-f"><span>Cost rate ({cur})</span><input className="num" value={l.cost_rate ?? ''} onChange={(e) => setLine(i, 'cost_rate', e.target.value)} inputMode="decimal" /></label>}
+          {canMargin && <div className="ql-f ql-margin"><span>Margin</span><div className="ql-pair">
+            <select value={l.margin_type ?? ''} onChange={(e) => setLine(i, 'margin_type', e.target.value)} aria-label="Margin type">
               <option value="">Type rate</option><option value="percent">Margin %</option><option value="amount">Margin {cur}</option></select>
-            {l.margin_type && <input style={{ width: 80, textAlign: 'right', marginLeft: 4 }} value={l.margin_value ?? ''}
-              onChange={(e) => setLine(i, 'margin_value', e.target.value)} inputMode="decimal" placeholder={l.margin_type === 'percent' ? '%' : cur} aria-label="Margin" />}</td>}
-          {sellingView && <td className="num"><input style={{ width: 110, textAlign: 'right', background: l.margin_type || l.sell_currency ? 'var(--line-soft)' : undefined }}
+            {l.margin_type && <input className="num" value={l.margin_value ?? ''} onChange={(e) => setLine(i, 'margin_value', e.target.value)} inputMode="decimal"
+              placeholder={l.margin_type === 'percent' ? '%' : cur} aria-label="Margin" />}</div></div>}
+          {sellingView && <label className="ql-f"><span>Selling rate ({cur})</span><input className="num" style={{ background: l.margin_type || l.sell_currency ? 'var(--line-soft)' : undefined }}
             value={l.sell_rate ?? ''} readOnly={!!l.margin_type || !!l.sell_currency} title={l.margin_type ? 'Worked out from cost + margin' : l.sell_currency ? `Worked out from the ${l.sell_currency} amount` : ''}
-            onChange={(e) => setLine(i, 'sell_rate', e.target.value)} inputMode="decimal" />
-            {/* 4 Dec (point 9): the currency the customer sees this charge in (local charges: AED) */}
-            <div className="small" style={{ marginTop: 3, display: 'flex', gap: 4, justifyContent: 'flex-end', alignItems: 'center', whiteSpace: 'nowrap' }}>
-              <span className="muted">Customer sees</span>
-              <select style={{ width: 70, fontSize: 12, padding: '1px 4px' }} value={l.sell_currency || cur} onChange={(e) => setLine(i, 'sell_currency', e.target.value)} aria-label="Currency the customer sees">
-                {CURRENCIES.map(([c]) => <option key={c} value={c}>{c}</option>)}</select></div>
-            {l.sell_currency && <div className="small" style={{ marginTop: 3, display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
-              <input style={{ width: 90, textAlign: 'right', fontSize: 12, padding: '2px 6px', background: l.margin_type ? 'var(--line-soft)' : undefined }} value={l.sell_original ?? ''}
-                readOnly={!!l.margin_type} onChange={(e) => setLine(i, 'sell_original', e.target.value)} inputMode="decimal" aria-label={`Selling in ${l.sell_currency}`} placeholder={l.sell_currency} />
-              <input style={{ width: 70, textAlign: 'right', fontSize: 12, padding: '2px 6px' }} value={l.sell_fx ?? ''} title={`${cur} for 1 ${l.sell_currency}`}
-                onChange={(e) => setLine(i, 'sell_fx', e.target.value)} inputMode="decimal" aria-label={`${cur} for 1 ${l.sell_currency}`} /></div>}</td>}
-          {sellingView && <td className="num" style={l.optional ? { color: 'var(--muted, #6B7280)' } : undefined}>{fmtMoney((Math.round(Number(l.quantity || 0) * Math.round(Number(l.sell_rate || 0) * 100)) / 100).toFixed(2), '')}{l.optional && <div className="small">not in total</div>}</td>}
-          <td><button className="btn small" type="button" disabled={lines.length === 1} onClick={() => setF({ ...f, lines: lines.filter((_, j) => j !== i) })}>✕</button></td>
-        </tr>)}</tbody>
-      </table></div>
+            onChange={(e) => setLine(i, 'sell_rate', e.target.value)} inputMode="decimal" /></label>}
+          {sellingView && <div className="ql-f ql-amt"><span>Amount ({cur})</span><b>{fmtMoney((Math.round(Number(l.quantity || 0) * Math.round(Number(l.sell_rate || 0) * 100)) / 100).toFixed(2), '')}</b>
+            {l.optional && <small className="muted">not in total</small>}</div>}
+        </div>
+        <div className="ql-opts">
+          {/* 4 Dec: which block the customer sees it in — origin charges (agent's currency), freight, local charges (AED) */}
+          <label>Block <select value={l.section ?? 'freight'} aria-label="Block on the quotation"
+            onChange={(e) => setF({ ...f, lines: lines.map((x, j) => (j !== i ? x : e.target.value === 'local' ? localInAed({ ...x, section: 'local' }, cur, lk.fx ?? {}) : { ...x, section: e.target.value })) })}>
+            <option value="origin">Origin charges</option><option value="freight">Freight</option><option value="local">Local charges</option></select></label>
+          {/* 4 Dec (point 9): the currency the customer sees this charge in (local charges: AED) */}
+          {sellingView && <label>Customer sees <select value={l.sell_currency || cur} onChange={(e) => setLine(i, 'sell_currency', e.target.value)} aria-label="Currency the customer sees">
+            {CURRENCIES.map(([c]) => <option key={c} value={c}>{c}</option>)}</select></label>}
+          {sellingView && l.sell_currency && <span className="ql-pair">
+            <input className="ql-num" style={{ background: l.margin_type ? 'var(--line-soft)' : undefined }} value={l.sell_original ?? ''} readOnly={!!l.margin_type}
+              onChange={(e) => setLine(i, 'sell_original', e.target.value)} inputMode="decimal" aria-label={`Selling in ${l.sell_currency}`} placeholder={l.sell_currency} />
+            <span className="muted">at</span><input className="ql-num" style={{ width: 84 }} value={l.sell_fx ?? ''} title={`${cur} for 1 ${l.sell_currency}`}
+              onChange={(e) => setLine(i, 'sell_fx', e.target.value)} inputMode="decimal" aria-label={`${cur} for 1 ${l.sell_currency}`} /><span className="muted">{cur} / {l.sell_currency}</span></span>}
+          <label><input type="checkbox" checked={!!l.optional} onChange={(e) => setLine(i, 'optional', e.target.checked)} />If applicable (not in total)</label>
+          <input className="ql-note" value={l.note ?? ''} placeholder="Note the customer sees, e.g. as per receipt" onChange={(e) => setLine(i, 'note', e.target.value)} aria-label="Note for the customer" />
+          {buyingView && l.internal_note && <details className="muted"><summary>Staff note</summary><div style={{ whiteSpace: 'pre-wrap' }}>{l.internal_note}</div></details>}
+        </div>
+      </div>)}</div>
       {(() => { const seen = new Map<string, Set<string>>(); for (const l of lines) if (l.vendor_request_id) seen.set(l.route_id ?? '', new Set([...(seen.get(l.route_id ?? '') ?? []), l.vendor_request_id]));
         return [...seen.values()].some((v) => v.size > 1) && <div className="msg small" style={{ marginTop: 8 }}>One option holds one vendor's freight quote. On save, a second vendor's freight rate here becomes its own option (with the same local charges), so rates from different vendors are never mixed. A transporter's or customs broker's rate can stay beside it.</div>; })()}
       <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}><button className="btn small" type="button" onClick={() => setF({ ...f, lines: [...lines, emptyLine()] })}>+ Add charge</button></div>

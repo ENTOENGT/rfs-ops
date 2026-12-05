@@ -613,7 +613,7 @@ export async function lclCandidates(actor: Actor, p: Record<string, string>) {
   need(actor, 'lcl.manage');
   const params: unknown[] = [];
   let w = `where f.deleted_at is null and f.mode = 'sea_lcl' and f.status not in ('closed','cancelled')
-    and (f.stage is null or f.stage not in ('enquiry','rates_requested','rates_received','quotation_draft','pending_approval','sent_to_customer','lost','cancelled'))
+    and (f.stage is null or f.stage not in ('enquiry','cargo_awaited','rates_requested','rates_received','quotation_draft','pending_approval','sent_to_customer','lost','cancelled'))
     and not exists (select 1 from consolidation_shipments s where s.job_file_id = f.id and s.removed_at is null)`;
   if (p.q?.trim()) { params.push(`%${p.q.trim().toLowerCase()}%`); w += ` and f.search_text like $${params.length}`; }
   return q(`select f.id, f.job_no, f.enquiry_ref, f.shipping_ref, f.port_of_loading, f.port_of_discharge, f.origin, f.destination, f.packages, f.gross_weight_kg, f.volume_cbm,

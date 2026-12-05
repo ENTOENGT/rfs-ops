@@ -38,7 +38,7 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
       {opts && <div className="panel no-print" style={{ marginBottom: 10 }}><b className="small">Options that go to the customer{d.revision ? ` (revision ${d.revision.no})` : ''}</b>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 4 }}>{opts.route_options.map((o: any) => <label key={o.id} className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <input type="checkbox" style={{ width: 'auto' }} checked={opts.picked.includes(o.id)} disabled={opts.picked.length === 1 && opts.picked.includes(o.id)} onChange={(e) => pick(o.id, e.target.checked)} />
-          Option {o.option_no}: {o.name}{o.revised && <span className="badge" style={{ background: '#D97706' }}>Revised</span>}</label>)}</div>
+          {o.name}{o.revised && <span className="badge" style={{ background: '#D97706' }}>Revised</span>}</label>)}</div>
         <p className="muted small" style={{ margin: '4px 0 0' }}>Only the ticked options are on this copy, the PDF and the email.</p></div>}
       <div className="qp-sheet">
         <div className="qp-top">
@@ -72,8 +72,8 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
             <thead><tr><th>Description</th><th>Charged</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Amount</th></tr></thead>
             {/* migration 044: our local charges under their own heading; "if applicable" lines after the total, not counted */}
             {(() => { const secs = sectionsOf(o.lines);
-              const row = (l: any, i: number) => <tr key={i}><td>{l.description}{l.note ? ` (${l.note})` : ''}</td><td>{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
-                <td className="num">{fmtMoney(l.rate, l.currency)}</td><td className="num">{fmtMoney(l.amount, l.currency)}</td></tr>;
+              const row = (l: any, i: number) => <tr key={i} className="qp-line"><td>{l.description}{l.note ? ` (${l.note})` : ''}</td><td>{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
+                <td className="num">{fmtMoney(l.rate, '')}</td><td className="num">{fmtMoney(l.amount, l.currency)}</td></tr>;
               // 4 Dec: origin charges, freight and local charges in their own blocks, each with its subtotal
               return <tbody>{secs.map((x) => <Fragment key={x.key}>{secs.length > 1 && <tr className="qp-sec"><td colSpan={5}>{x.title}</td></tr>}
                 {x.lines.map((l: any, i: number) => row(l, i))}
@@ -81,13 +81,15 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
             <tfoot>{o.totals.by_currency.map((b: any) => <tr key={b.currency}><td colSpan={4} className="num"><b>{o.option_no ? `Option ${o.option_no} total` : 'Total'}{o.totals.by_currency.length > 1 ? ` in ${b.currency}` : ''}</b></td><td className="num"><b>{fmtMoney(b.amount, b.currency)}</b></td></tr>)}
               {o.totals.consolidated && <tr className="qp-all"><td colSpan={4} className="num">All in {o.totals.consolidated.currency} at {ratesText(o.totals)}</td><td className="num">{fmtMoney(o.totals.consolidated.amount, o.totals.consolidated.currency)}</td></tr>}
               {o.lines.some((l: any) => l.optional) && <><tr><td colSpan={5}><b>If applicable (not included in the total)</b></td></tr>
-                {o.lines.filter((l: any) => l.optional).map((l: any, i: number) => <tr key={i}><td>{l.description}{l.note ? ` (${l.note})` : ''}</td><td>{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
-                  <td className="num">{fmtMoney(l.rate, l.currency)}</td><td className="num">{fmtMoney(l.amount, l.currency)}</td></tr>)}</>}</tfoot>
+                {o.lines.filter((l: any) => l.optional).map((l: any, i: number) => <tr key={i} className="qp-line"><td>{l.description}{l.note ? ` (${l.note})` : ''}</td><td>{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
+                  <td className="num">{fmtMoney(l.rate, '')}</td><td className="num">{fmtMoney(l.amount, l.currency)}</td></tr>)}</>}</tfoot>
           </table></div>)}
         {d.options?.length > 1 && <p className="qp-note">Please tell us which option you choose.</p>}
         {c.quote_vat_note && <p className="qp-note qp-vat">{c.quote_vat_note}</p>}
         {block('Scope of service', d.scope)}{block('Exclusions', d.exclusions)}{block('Terms and conditions', d.terms)}{block('Payment / commercial conditions', d.payment_terms)}{block('Additional remarks', d.additional_remarks)}
         <p className="qp-sign">Thanks and Regards,<br /><b>{d.prepared_by}</b><br />{c.company_name}</p>
+        {/* 5 Dec: the same footer line as the PDF */}
+        <p className="qp-digital">This is a digitally printed document. No signature is required.</p>
       </div>
     </div>
   );

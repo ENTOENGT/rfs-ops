@@ -9,6 +9,7 @@ export const divisionOfDirection = (d: string | null | undefined) => d === 'impo
 /** code, name, colour, next action (what has to happen next, in plain words) */
 export const STAGES: [string, string, string, string][] = [
   ['enquiry', 'Enquiry', '#8A94A6', 'Ask agents or carriers for rates'],
+  ['cargo_awaited', 'Awaiting cargo details', '#C05621', 'Waiting for the customer to send the missing details'],   // 5 Dec
   ['rates_requested', 'Rates requested', '#B7791F', 'Waiting for rates'],
   ['rates_received', 'Rates received', '#2B6CB0', 'Compare rates and make the quotation'],
   ['quotation_draft', 'Quotation draft', '#2B6CB0', 'Finish the quotation and send it for approval'],
@@ -29,7 +30,7 @@ export const stageName = (c: string | null | undefined) => STAGES.find((s) => s[
 export const stageColor = (c: string | null | undefined) => STAGES.find((s) => s[0] === c)?.[2] ?? '#6B7280';
 export const nextAction = (c: string | null | undefined) => STAGES.find((s) => s[0] === c)?.[3] ?? '';
 /** Stages before the customer confirms (quotation work can still move the stage back here). */
-export const PRE_CONFIRM = ['enquiry', 'rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer'];
+export const PRE_CONFIRM = ['enquiry', 'cargo_awaited', 'rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer'];
 
 export const RATE_SOURCES: [string, string][] = [['shipping_line', 'Direct shipping line'], ['airline', 'Direct airline'],
   ['overseas_agent', 'Overseas agent'], ['agent_coordinator', 'Through Agent Coordinator'], ['other', 'Other']];
@@ -109,6 +110,7 @@ export function progressOf(d: any, today: string = new Date().toLocaleDateString
     : q ? { text: `Finish quotation ${q.quote_no} and send it for approval.`, label: 'Open quotation', href: quote }
     : { text: 'Make the quotation.', label: 'Prepare quotation', tab: 'rates' };
   else if (now === 2) next = { text: 'Vendor rates received. Ready to compare.', label: 'Compare vendor rates', tab: 'rates' };
+  else if (st === 'cargo_awaited' && !rates.length) next = { text: 'Missing details asked from the customer. Waiting for their reply.', label: 'Open emails', tab: 'emails' };   // 5 Dec
   else next = rates.length ? { text: `Waiting for vendor rates (${got} of ${rates.length} received).`, label: 'Open vendor rates', tab: 'rates' }
     : { text: 'Ask agents or carriers for rates.', label: 'Request vendor rates', tab: 'rates' };   // 27 Nov: routing options only when quoting several routes
   const pending = [

@@ -9,7 +9,6 @@
 import { Actor } from './auth';
 import { ApiError, audit, bad, forbidden, getSetting, notFound, one, q, tx } from './db';
 import { fxRate } from '../lib/currency';
-import { customerRounded } from '../lib/quoteRound';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -50,7 +49,9 @@ export async function negotiationPlan(actor: Actor, id: string, p: { route_id?: 
   if (!ls.length) throw bad('This option has no charges');
   const cost = r2(ls.reduce((t: number, l: any) => t + Number(l.cost_amount ?? 0), 0));
   const sell = r2(ls.reduce((t: number, l: any) => t + Number(l.sell_amount ?? 0), 0));
-  const shown = r2(sell + Number(customerRounded(ls).round_off));                 // what the customer was sent
+  // what the customer was sent for this option: the same figure as the email / PDF (per currency, rounded; all in the quotation's currency)
+  const { customerView } = await import('../lib/quoteView');
+  const shown = Number(customerView(ls, d.currency).totals(undefined).total);
   const min = Number(await getSetting('quote_min_margin_pct', 10));
   const x = await one('select salesman_id, currency, job_file_id from quotations where id = $1', [id]);
 
@@ -128,10 +129,17 @@ export async function matchTarget(c: any, actor: Actor, x: any, lines: any[], b:
   const fils = (v: unknown) => Math.round(Number(v ?? 0) * 100);
   const mine = lines.filter((l) => !l.optional && (!routeId || l.route_id === routeId));
   const amt = (l: any) => Math.round(Number(l.quantity) * fils(l.sell_rate));
-  const gap = mine.reduce((t, l) => t + amt(l), 0) - target;
+  // 5 Dec: measured against what the customer SAW for this option (rounded, per currency, all in the quotation's currency) —
+  // not the unrounded lines — so the new total they get is their target. The cut goes into a line in the quotation's currency.
+  const { customerView } = await import('../lib/quoteView');
+  const shown = fils(customerView(mine, x.currency).totals(undefined).total);
+  if (shown - target <= 0) throw bad('The target is not below the current selling');
+  const own = mine.filter((l) => !l.sell_currency || l.sell_currency === x.currency);
+  const others = shown - fils(customerView(own, x.currency).totals(undefined).total);      // the other currencies, in ours
+  const gap = own.reduce((t, l) => t + amt(l), 0) - (target - others);
   if (gap <= 0) throw bad('The target is not below the current selling');
   // the whole cut goes into the biggest line it fits into exactly (so the lines still add up to the target)
-  const l = mine.filter((l) => { const n = Number(l.quantity); return Number.isInteger(n) && n > 0 && gap % n === 0 && amt(l) > gap; }).sort((a, z) => amt(z) - amt(a))[0];
+  const l = own.filter((l) => { const n = Number(l.quantity); return Number.isInteger(n) && n > 0 && gap % n === 0 && amt(l) > gap; }).sort((a, z) => amt(z) - amt(a))[0];
   if (!l) throw new ApiError(409, 'NO_LINE', 'No single line can take this cut — change the selling rates by hand');
   const rate = ((fils(l.sell_rate) - gap / Number(l.quantity)) / 100).toFixed(2);
   await c.query('update quotation_lines set sell_rate = $2, margin_type = null, margin_value = null where id = $1', [l.id, rate]);   // a fixed price now

@@ -102,9 +102,11 @@ export default function Quotation({ params }: { params: { id: string } }) {
   return (
     <div className="page">
       <div className="page-head">
-        <h1>Quotation {d.quote_no}{d.version_no > 1 && <span className="muted"> v{d.version_no}</span>}</h1><span className="badge" style={{ background: d.status_color }}>{d.status_name}</span>
+        <h1>Quotation {d.quote_no}{d.version_no > 1 && <span className="muted"> · Revision {d.version_no - 1}</span>}</h1><span className="badge" style={{ background: d.status_color }}>{d.status_name}</span>
         {d.loss && <span className="loss-tag">LOSS</span>}
-        <span className="spacer" />
+      </div>
+      {/* 5 Dec: the actions in one tidy row under the title (they wrap together on small screens); hidden while editing */}
+      {!edit && <div className="q-actions">
         {d.can.edit && !edit && <button className="btn" onClick={() => setEdit({ ...d, lines: d.lines.map((l: any) => ({ ...l })) })}>Edit</button>}
         {d.can.submit && <button className="btn primary" onClick={() => (!d.loss || confirm('Selling is below cost — this is a LOSS quotation. Send it for approval anyway?')) && act({ action: 'submit' }, d.needs_approval ? 'Sent for approval.' : 'Approved.')}>{d.needs_approval === false ? 'Approve' : 'Send for approval'}</button>}
         {d.can.salesman_approve && <><button className="btn primary" onClick={() => (!d.loss || confirm('This is a LOSS quotation (selling below cost). Approve it?')) && act({ action: 'salesman_approve' }, 'Approved.')}>Approve{d.salesman_id !== me.id ? ' (for the Salesman)' : ''}</button>
@@ -127,8 +129,8 @@ export default function Quotation({ params }: { params: { id: string } }) {
           <a className="btn" href={`/api/quotations/${d.id}?format=xlsx`}>Excel</a>
           <EmailButton kind="quotation" id={d.id} label="Email customer" onLogged={load} /></>}
         {d.can.copy && <button className="btn" onClick={() => act({ action: 'copy' }, '')}>Copy</button>}
-        {d.can.cancel && <button className="btn danger" onClick={() => ask('cancel', 'Cancel this quotation? Give a reason:', 'Cancelled.')}>Cancel</button>}
-      </div>
+        {d.can.cancel && <><span className="spacer" /><button className="btn danger" onClick={() => ask('cancel', 'Cancel this quotation? Give a reason:', 'Cancelled.')}>Cancel</button></>}
+      </div>}
       {err && <div className="msg err">{err}</div>}
       {ok && <div className="msg ok">{ok}</div>}
       {d.loss && <div className="msg err"><b>Loss quotation:</b> the selling price is below cost{d.totals.margin !== undefined && <> ({fmtMoney(d.totals.margin, cur)})</>}. It needs the Salesman's and a manager's approval.</div>}
@@ -172,31 +174,10 @@ export default function Quotation({ params }: { params: { id: string } }) {
         <QuoteFields f={edit} setF={setEdit} minMargin={d.min_margin_pct} vendorRates={d.vendor_rates} jobNo={d.job_no ?? d.enquiry_ref ?? undefined} routes={d.routes ?? []} />
         <div className="form-actions"><button className="btn" onClick={() => setEdit(null)}>Cancel</button>
           <button className="btn primary" onClick={saveEdit}>Save changes</button></div>
-      </> : <div className="cols">
+      </> : <>
+        <ChargesPanel d={d} buyingView={buyingView} sellingView={sellingView} profitView={profitView} />
+        <div className="cols">
         <div>
-          <div className="panel"><h2>Charges ({cur}, excluding VAT)</h2>
-            <div className="table-wrap"><table className="t">
-              <thead><tr><th>Charge</th>{(d.options?.length ?? 0) > 1 && <th>Option</th>}<th>Charged</th><th className="num">Qty</th>
-                {buyingView && <th className="num">Cost rate</th>}{buyingView && <th className="num">Cost</th>}{profitView && <th>Margin</th>}
-                {sellingView && <th className="num">Selling rate</th>}{sellingView && <th className="num">Amount</th>}</tr></thead>
-              <tbody>{d.lines.map((l: any) => <tr key={l.id}><td>{l.description}</td>
-                {(d.options?.length ?? 0) > 1 && <td className="small">Option {d.options.find((o: any) => o.id === l.route_id)?.option_no ?? '?'}</td>}<td className="small">{l.unit_name}</td><td className="num">{Number(l.quantity)}</td>
-                {buyingView && <td className="num">{fmtMoney(l.cost_rate, '')}</td>}{buyingView && <td className="num">{fmtMoney(l.cost_amount, '')}</td>}
-                {profitView && <td className="small">{l.margin_type === 'percent' ? `${Number(l.margin_value)}%` : l.margin_type === 'amount' ? `+${fmtMoney(l.margin_value, '')}` : <span className="muted">typed</span>}</td>}
-                {sellingView && <td className="num">{fmtMoney(l.sell_rate, '')}</td>}{sellingView && <td className="num">{fmtMoney(l.sell_amount, '')}</td>}</tr>)}</tbody>
-            </table></div>
-            {(d.options?.length ?? 0) > 1 && <div className="small" style={{ marginTop: 10 }}><b>Options offered</b>
-              {d.options.map((o: any) => <div key={o.id} style={{ display: 'flex', gap: 10 }}><span>{routeLabel(o)}{d.selected_route_id === o.id && <b style={{ color: '#22543D' }}> — chosen</b>}</span>
-                <span className="spacer" />{o.sell_total && <b>{fmtMoney(o.sell_total, d.currency)}</b>}{o.margin && Number(o.margin) < 0 && <span className="flag">loss</span>}</div>)}</div>}
-            <dl className="kv" style={{ marginTop: 12 }}>
-              {d.totals.cost_total !== undefined && <><dt>Total cost</dt><dd>{fmtMoney(d.totals.cost_total, cur)}</dd></>}
-              {d.totals.sell_total !== undefined && <><dt>Total to customer</dt><dd><b>{fmtMoney(d.totals.sell_total, cur)}</b>
-                {d.round_off && Number(d.round_off.total) !== 0 && <div className="muted small" title="The customer copy, email and answer page show each total to the nearest 10. The difference is inside the biggest line; no rounding line is shown to the customer.">
-                  Customer sees it rounded: {fmtMoney(String(Number(d.totals.sell_total) + Number(d.round_off.total)), cur)} (round-off {Number(d.round_off.total) > 0 ? '+' : ''}{Number(d.round_off.total).toFixed(2)})</div>}</dd></>}
-              {d.totals.margin !== undefined && <><dt>Margin</dt><dd>{fmtMoney(d.totals.margin, cur)}{d.totals.margin_pct !== null && ` (${d.totals.margin_pct}%)`}
-                {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}% — needs approval</span>}</dd></>}
-            </dl>
-          </div>
           <QuoteDetails d={d} onSaved={(r) => { setD(r); setOk('Details saved'); }} />
           <div className="panel"><h2>Terms</h2>{d.terms_template_name && <p className="muted small" style={{ marginTop: 0 }}>From template "{d.terms_template_name}"{d.terms_edited ? ', changed for this quotation' : ''}</p>}
             <dl className="kv">{kv('Scope', d.scope)}{kv('Exclusions', d.exclusions)}{kv('Terms', d.terms)}{kv('Payment / commercial', d.payment_terms)}{kv('Additional remarks', d.additional_remarks)}</dl></div>
@@ -228,7 +209,56 @@ export default function Quotation({ params }: { params: { id: string } }) {
               <b>{e.title}</b>{e.details && <>: {e.details}</>}<div className="muted">{fmtDateTime(e.at)} · {e.user_name}</div></div>)}
           </div>
         </div>
-      </div>}
+      </div></>}
     </div>
   );
+}
+
+/**
+ * 5 Dec: the charges as the customer copy shows them — one block per route option, then origin charges / freight / local
+ * charges — with our cost and margin beside them (for those allowed to see), and what the customer sees in each currency.
+ */
+function ChargesPanel({ d, buyingView, sellingView, profitView }: { d: any; buyingView: boolean; sellingView: boolean; profitView: boolean }) {
+  const cur = d.currency;
+  const groups: { key: string; title: string | null; lines: any[]; o?: any }[] = (d.options?.length ?? 0) > 1
+    ? d.options.map((o: any) => ({ key: o.id, title: routeLabel(o), o, lines: d.lines.filter((l: any) => l.route_id === o.id) })).filter((g: any) => g.lines.length)
+    : [{ key: 'all', title: null, lines: d.lines }];
+  const SEC: [string, string][] = [['origin', 'Origin charges'], ['freight', 'Freight'], ['local', 'Local charges']];
+  const mixed = d.lines.some((l: any) => l.sell_currency && l.sell_currency !== cur);
+  const n = 1 + (buyingView ? 1 : 0) + (profitView ? 1 : 0) + (sellingView ? 1 : 0) + (sellingView && mixed ? 1 : 0);
+  const sum = (ls: any[], k: string) => ls.filter((l) => !l.optional).reduce((t, l) => t + Number(l[k] ?? 0), 0);
+  const row = (l: any) => <tr key={l.id} className={l.optional ? 'q-opt' : ''}>
+    <td>{l.description}{l.note && <span className="muted small"> ({l.note})</span>}
+      <div className="muted small">{l.unit_name}{Number(l.quantity) !== 1 && ` × ${Number(l.quantity)}`}{l.optional && ' · if applicable, not in the total'}</div></td>
+    {buyingView && <td className="num">{fmtMoney(l.cost_amount, '')}{Number(l.quantity) !== 1 && <div className="muted small">{fmtMoney(l.cost_rate, '')} each</div>}</td>}
+    {profitView && <td className="small">{l.margin_type === 'percent' ? `${Number(l.margin_value)}%` : l.margin_type === 'amount' ? `+${fmtMoney(l.margin_value, '')}` : <span className="muted">typed</span>}</td>}
+    {sellingView && mixed && <td className="num small">{l.sell_currency && l.sell_currency !== cur ? fmtMoney(String(Number(l.sell_original) * Number(l.quantity)), l.sell_currency) : <span className="muted">—</span>}</td>}
+    {sellingView && <td className="num">{fmtMoney(l.sell_amount, '')}{Number(l.quantity) !== 1 && <div className="muted small">{fmtMoney(l.sell_rate, '')} each</div>}</td>}</tr>;
+  return <div className="panel q-charges"><h2>Charges <span className="muted small">({cur}, excluding VAT)</span></h2>
+    <div className="table-wrap"><table className="t">
+      <thead><tr><th>Charge</th>
+        {buyingView && <th className="num">Cost</th>}{profitView && <th>Margin</th>}
+        {sellingView && mixed && <th className="num">Customer sees</th>}{sellingView && <th className="num">Selling ({cur})</th>}</tr></thead>
+      {groups.map((g) => <tbody key={g.key}>
+        {g.title && <tr className="q-opt-head"><td colSpan={n}>{g.title}{d.selected_route_id === g.key && <b style={{ color: '#22543D' }}> — chosen</b>}
+          {d.revised_options?.includes(g.key) && <span className="badge" style={{ background: '#D97706', marginLeft: 8 }}>Revised in revision {d.version_no - 1}</span>}</td></tr>}
+        {SEC.map(([k, name]) => { const ls = g.lines.filter((l: any) => (l.section ?? 'freight') === k && !l.optional);
+          return ls.length ? [<tr key={k} className="q-sec"><td colSpan={n}>{name}</td></tr>, ...ls.map(row)] : []; })}
+        {g.lines.filter((l: any) => l.optional).map(row)}
+        {(buyingView || sellingView) && <tr className="q-sum"><td>{g.title ? `Option ${g.o.option_no} total` : 'Total'}</td>
+          {buyingView && <td className="num">{fmtMoney(String(sum(g.lines, 'cost_amount')), '')}</td>}
+          {profitView && <td className="small">{(() => { const sl = sum(g.lines, 'sell_amount'), m = sl - sum(g.lines, 'cost_amount'); return sl > 0 ? `${(m / sl * 100).toFixed(1)}%` : ''; })()}</td>}
+          {sellingView && mixed && <td />}
+          {sellingView && <td className="num">{fmtMoney(String(sum(g.lines, 'sell_amount')), cur)}</td>}</tr>}
+      </tbody>)}
+    </table></div>
+    <dl className="kv q-totals">
+      {d.totals.cost_total !== undefined && <><dt>Total cost</dt><dd>{fmtMoney(d.totals.cost_total, cur)}</dd></>}
+      {d.totals.sell_total !== undefined && <><dt>Total to customer</dt><dd><b>{fmtMoney(d.totals.sell_total, cur)}</b>
+        {d.round_off && Number(d.round_off.total) !== 0 && <div className="muted small" title="The customer copy, email and answer page show each total to the nearest 10. The difference is inside the biggest line; no rounding line is shown to the customer.">
+          Customer sees it rounded: {fmtMoney(String(Number(d.totals.sell_total) + Number(d.round_off.total)), cur)} (round-off {Number(d.round_off.total) > 0 ? '+' : ''}{Number(d.round_off.total).toFixed(2)})</div>}</dd></>}
+      {d.totals.margin !== undefined && <><dt>Margin</dt><dd>{fmtMoney(d.totals.margin, cur)}{d.totals.margin_pct !== null && ` (${d.totals.margin_pct}%)`}
+        {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}% — needs approval</span>}</dd></>}
+    </dl>
+  </div>;
 }

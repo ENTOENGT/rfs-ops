@@ -9,7 +9,7 @@ import { DIVISIONS, STAGES } from '@/lib/commercialRules';
 import { MODES } from '@/lib/jobfileRules';
 
 const VIEW_NAME: Record<string, string> = {
-  c_all: 'All enquiries', c_open: 'Open enquiries', c_enquiry: 'New Enquiries', c_rates: 'Awaiting Agents Rates', c_quoting: 'Pending Quotation',
+  c_all: 'All enquiries', c_open: 'Open enquiries', c_enquiry: 'New Enquiries', c_cargo: 'Awaiting Cargo Details', c_rates: 'Awaiting Agents Rates', c_quoting: 'Pending Quotation',
   c_approval: 'Manager Approval Pending', c_sent: 'Awaiting Customer Approval', c_confirmed: 'Yet to Book', c_booking: 'Pending Booking',
   c_prealert: 'Awaiting Pre-Alert', c_prealert_received: 'Pre-alert to verify', c_awaiting_job: 'Pending Handover to Operations',
   c_handed_over: 'Handed over to Operations', c_lost: 'Lost / cancelled',
@@ -19,7 +19,7 @@ const VIEW_NAME: Record<string, string> = {
 // what the columns "Rate", "Quotation" and "Customer" say, from the stage
 const order = STAGES.map((s) => s[0]);
 const at = (stage: string, s: string) => order.indexOf(stage) >= order.indexOf(s);
-const rateStatus = (st: string) => st === 'enquiry' ? 'Not requested' : st === 'rates_requested' ? 'Requested' : ['lost', 'cancelled'].includes(st) ? '—' : 'Received';
+const rateStatus = (st: string) => st === 'enquiry' || st === 'cargo_awaited' ? 'Not requested' : st === 'rates_requested' ? 'Requested' : ['lost', 'cancelled'].includes(st) ? '—' : 'Received';
 const quoteStatus = (st: string) => !at(st, 'quotation_draft') || ['lost', 'cancelled'].includes(st) ? '—' : st === 'quotation_draft' ? 'Draft'
   : st === 'pending_approval' ? 'Pending approval' : st === 'sent_to_customer' ? 'Sent' : 'Confirmed';
 const custStatus = (st: string) => st === 'lost' ? 'Lost' : st === 'cancelled' ? 'Cancelled' : st === 'sent_to_customer' ? 'Waiting' : at(st, 'customer_confirmed') ? 'Confirmed' : '—';

@@ -23,7 +23,7 @@ export function shipmentType(direction: string | null, mode: string | null) {
 }
 
 const CONFIRMED = ['customer_confirmed', 'booking_requested', 'booking_confirmed', 'prealert_awaited', 'prealert_received', 'prealert_verified', 'handed_over'];
-const OPEN = ['enquiry', 'rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer', ...CONFIRMED.slice(0, -1)];
+const OPEN = ['enquiry', 'cargo_awaited', 'rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer', ...CONFIRMED.slice(0, -1)];
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
 const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((s, x) => s + x, 0) / xs.length) * 10) / 10 : null);
 

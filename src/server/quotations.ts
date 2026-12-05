@@ -522,7 +522,7 @@ async function createQuotationRow(actor: Actor, b: any) {
       const ref = f.job_no ?? f.enquiry_ref;
       if (['closed', 'cancelled'].includes(f.status)) throw bad(`Shipment ${ref} is ${f.status}`);
       if (f.customer_id !== vals.customer_id) throw bad(`Shipment ${ref} is for another customer`);
-      if (f.stage && !['enquiry', 'rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer', 'handed_over'].includes(f.stage))
+      if (f.stage && !['enquiry', 'cargo_awaited', 'rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer', 'handed_over'].includes(f.stage))
         throw new ApiError(409, 'STAGE', `The customer has already confirmed ${ref}. Revise the accepted quotation instead.`);
       vals.job_file_id = f.id;
       vals.salesman_id = f.salesman_id ?? vals.salesman_id;
@@ -793,7 +793,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         const m = await matchTarget(c, actor, x, lines, b);
         await set('draft', `, version_no = version_no + 1, approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
           salesman_decided_at = null, needs_manager = false, sent_at = null`);
-        await evt(c, actor, id, `Customer's target matched — version ${x.version_no + 1}`, `${m.line}: ${m.from} → ${m.to} (${x.currency} ${m.cut} off our margin)`);
+        await evt(c, actor, id, `Customer's target matched — revision ${x.version_no} (version ${x.version_no + 1})`, `${m.line}: ${m.from} → ${m.to} (${x.currency} ${m.cut} off our margin)`);
         if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
         break;
       }
@@ -880,6 +880,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
       default: throw bad('Unknown action');
     }
   });
+  if (action === 'match_target') await autoApprove(actor, id);      // 5 Dec: the lower price inside the cap is approved at once, like any save
   if (created) return { ...(await getQuotation(actor, id)), created_job_file: created };
   return getQuotation(actor, id);
 }
@@ -1054,6 +1055,7 @@ export async function customerExcel(actor: Actor, id: string) {
   for (const [k, v] of [['Scope of service', d.scope], ['Exclusions', d.exclusions], ['Terms and conditions', d.terms], ['Payment / commercial conditions', d.payment_terms], ['Additional remarks', d.additional_remarks]] as const)
     if (v) { add([]); add([k], bold); for (const line of String(v).split('\n')) add([line]); }
   add([]); add([`Prepared by ${d.prepared_by}${d.prepared_by_email && !d.prepared_by_email.endsWith('.local') ? ` (${d.prepared_by_email})` : ''}`]);
+  add([]); add(['This is a digitally printed document. No signature is required.'], { italic: true });   // 5 Dec: same line as the PDF
   ws.getColumn(1).alignment = { wrapText: true, vertical: 'top' };
   return { body: Buffer.from(await wb.xlsx.writeBuffer()), name: `${d.quote_no}.xlsx` };
 }

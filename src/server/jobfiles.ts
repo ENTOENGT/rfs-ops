@@ -361,7 +361,7 @@ export const VIEWS: Record<string, { label: string; sql: string }> = {
 export const COMMERCIAL_VIEWS: Record<string, string> = {
   c_all: `(f.stage <> 'handed_over' or f.confirmed_at is not null or f.salesman_id is not null)`,
   c_open: `f.stage not in ('handed_over','lost','cancelled')`,
-  c_enquiry: `f.stage = 'enquiry'`, c_rates: `f.stage = 'rates_requested'`, c_quoting: `f.stage in ('rates_received','quotation_draft')`,
+  c_enquiry: `f.stage = 'enquiry'`, c_cargo: `f.stage = 'cargo_awaited'`, c_rates: `f.stage = 'rates_requested'`, c_quoting: `f.stage in ('rates_received','quotation_draft')`,
   c_approval: `f.stage = 'pending_approval'`, c_sent: `f.stage = 'sent_to_customer'`, c_confirmed: `f.stage = 'customer_confirmed'`,
   c_booking: `f.stage = 'booking_requested'`, c_prealert: `f.stage in ('prealert_awaited','prealert_received')`,   // point 2: after sailing
   c_prealert_received: `f.stage = 'prealert_received'`, c_awaiting_job: `f.stage = 'prealert_verified'`,
@@ -545,7 +545,10 @@ export async function getJobFile(actor: Actor, id: string) {
       const all = await allEnquiryChecks();
       const mine = checksFor(all, f.division, f.mode);
       const shown = all.filter((x) => mine.includes(x) || (f.enquiry_details ?? {})[x.id]);   // an answer stays visible even if the item was switched off
-      return { enquiry_checks: shown, enquiry_gaps: f.status === 'enquiry' && PRE_CONFIRM.includes(f.stage ?? 'enquiry') ? enquiryGaps({ ...f, cargo_lines: cargoLines ?? [] }, all) : [] };
+      return { enquiry_checks: shown, enquiry_gaps: f.status === 'enquiry' && PRE_CONFIRM.includes(f.stage ?? 'enquiry')
+        // 5 Dec: when each still-missing detail was last asked from the customer (so it is not asked again by mistake)
+        ? enquiryGaps({ ...f, cargo_lines: cargoLines ?? [] }, all).map((g) => ({ ...g, asked_at: [...(f.cargo_asked ?? [])].reverse().find((x: any) => x.key === g.key)?.at ?? null })) : [],
+        cargo_asked: f.cargo_asked ?? [] };
     })()),
     // migration 027: unread team chat messages for this person
     chat_unread: (await one(`select count(*)::int n from job_chat_messages x where x.job_file_id = $1 and x.user_id <> $2
@@ -645,6 +648,21 @@ export async function updateJobFile(actor: Actor, id: string, b: any) {
       await event(c, actor, id, { kind: 'edit', title: `${FIELDS[k].label} changed`, field: FIELDS[k].label, old_value: await show(f[k]), new_value: await show(v) });
     }
     await refreshSearch(c, id);
+  });
+  // 5 Dec: the customer's details are all in — the enquiry leaves "Awaiting Cargo Details" for New Enquiries (rates next)
+  const g: any = await getJobFile(actor, id);
+  if (g.stage === 'cargo_awaited' && !(g.enquiry_gaps ?? []).length) { await cargoReceived(actor, id, { auto: true }); return getJobFile(actor, id); }
+  return g;
+}
+
+/** 5 Dec: the missing details came (or the user decides to go on without them): back to New Enquiries, ready for rates. */
+export async function cargoReceived(actor: Actor, id: string, b: any = {}) {
+  await tx(async (c) => {
+    const f = await loadFile(actor, id, c, true);
+    if (!canEdit(actor, f)) throw forbidden('You cannot change this Job File');
+    if (f.stage !== 'cargo_awaited') throw new ApiError(409, 'STAGE', 'This enquiry is not waiting for cargo details');
+    const { setStage } = await import('./commercial');
+    await setStage(c, actor, id, 'enquiry', { back: true, note: b.auto ? 'All missing details received' : txt(b.note, 300) ?? 'Cargo details received' });
   });
   return getJobFile(actor, id);
 }

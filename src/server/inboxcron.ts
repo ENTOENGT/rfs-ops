@@ -64,7 +64,7 @@ export async function runBackgroundReads(n = 3) {
   const bls = await blReplies(2);
   if (bls.length) await q('update email_messages set ai_bg_tries = ai_bg_tries + 1 where id = any($1)', [bls.map((m: any) => m.id)]);
   // 27 Nov: the best-vendor comparison is made here as soon as a rate is saved, so it is ready when the person opens the enquiry
-  const recs = await q(`select f.id, f.coordinator_id uid from job_files f where f.stage in ('enquiry', 'rates_requested', 'rates_received') and f.coordinator_id is not null
+  const recs = await q(`select f.id, f.coordinator_id uid from job_files f where f.stage in ('enquiry', 'cargo_awaited', 'rates_requested', 'rates_received') and f.coordinator_id is not null
       and exists (select 1 from vendor_requests r where r.job_file_id = f.id and r.service = 'rate' and r.quoted_cost is not null and r.updated_at > now() - interval '30 minutes'   -- shortcut: retried for 30 min if the AI fails, then left to the person's Compare button
        
         and r.updated_at > coalesce((select max(v.created_at) from vendor_recommendations v where v.job_file_id = f.id), 'epoch'::timestamptz))

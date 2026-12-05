@@ -6,7 +6,7 @@ import { one, q } from '../src/server/db';
 import { loadActor, Actor } from '../src/server/auth';
 import { COMMERCIAL_TILES } from '../src/server/commercial';
 import { canSeeLcl } from '../src/server/lcl';
-import { viewMessage, desktopLink } from '../src/server/mailview';
+import { viewMessage, messageEml } from '../src/server/mailview';
 
 let admin: Actor, cora: Actor, other: Actor;
 before(async () => {
@@ -17,7 +17,7 @@ before(async () => {
 });
 
 test('point 2: the pipeline keeps its stages and order, with the new names', () => {
-  assert.deepEqual(COMMERCIAL_TILES.slice(0, 9).map(([k, n]) => `${k}=${n}`), ['c_enquiry=New Enquiries', 'c_rates=Awaiting Agents Rates', 'c_quoting=Pending Quotation',
+  assert.deepEqual(COMMERCIAL_TILES.slice(0, 10).map(([k, n]) => `${k}=${n}`), ['c_enquiry=New Enquiries', 'c_cargo=Awaiting Cargo Details', 'c_rates=Awaiting Agents Rates', 'c_quoting=Pending Quotation',
     'c_approval=Manager Approval Pending', 'c_sent=Awaiting Customer Approval', 'c_confirmed=Yet to Book', 'c_booking=Pending Booking', 'c_prealert=Awaiting Pre-Alert',
     'c_awaiting_job=Pending Handover to Operations']);
 });
@@ -43,16 +43,19 @@ test('point 3: the email opens inside the CRM and in the Outlook app — only fr
     values ($1, 'MS-1', '<e1@x>', 'buyer@entoen.ae', 'Rates please', now(), 'unmatched', 'https://outlook.office.com/x') returning id`, [cora.id])).id;
   ol.setNetwork((async (u: any, init: any) => {
     const s = String(u); const j = (x: any) => new Response(JSON.stringify(x), { status: 200 });
-    if (s.includes('translateExchangeIds')) { assert.match(String(init.body), /"targetIdType":"entryId"/); return j({ value: [{ targetId: Buffer.from([0, 0, 0, 0, 0xab, 0xcd]).toString('base64') }] }); }
+    if (s.endsWith('MS-1/$value')) return new Response('From: buyer@entoen.ae\r\nSubject: Rates please\r\n\r\nNeed rates', { status: 200 });
     if (/MS-1\?/.test(s)) return j({ subject: 'Rates please', from: { emailAddress: { name: 'Buyer', address: 'buyer@entoen.ae' } }, toRecipients: [{ emailAddress: { address: 'cora@x.ae' } }],
       ccRecipients: [], receivedDateTime: '2026-12-04T08:00:00Z', body: { contentType: 'html', content: '<p>Need rates</p>' }, webLink: 'https://outlook.office.com/x', hasAttachments: false });
     return new Response('{}', { status: 404 });
   }) as typeof fetch);
   const m: any = await viewMessage(cora, { inbox_id: inbox });
-  assert.deepEqual([m.subject, m.html, m.desktop_link, m.web_link], ['Rates please', '<p>Need rates</p>', 'outlook:00000000ABCD', 'https://outlook.office.com/x']);
+  assert.deepEqual([m.subject, m.html, m.web_link], ['Rates please', '<p>Need rates</p>', 'https://outlook.office.com/x']);
+  // 5 Dec: "Open in Outlook app" = the email itself as an .eml file, which the Outlook program opens
+  const f = await messageEml(cora, { inbox_id: inbox });
+  assert.deepEqual([f.headers.get('content-type'), f.headers.get('content-disposition')], ['message/rfc822', 'attachment; filename="Rates please.eml"']);
+  assert.match(await f.text(), /Subject: Rates please/);
   await assert.rejects(viewMessage(other, { inbox_id: inbox }), /not found/i, 'someone else\'s mailbox');
-  ol.setNetwork((async () => new Response('{}', { status: 500 })) as typeof fetch);
-  assert.equal(await desktopLink(cora.id, 'MS-1'), null, 'no link → the web link is offered instead');
+  await assert.rejects(messageEml(other, { inbox_id: inbox }), /not found/i, 'someone else\'s mailbox: no file either');
 });
 
 test('point 1: inside the cap a quotation is approved when saved; outside it waits for "Send for approval"', async () => {

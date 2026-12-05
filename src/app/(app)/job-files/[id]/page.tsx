@@ -57,7 +57,7 @@ function Milestones({ d, act }: { d: any; act: (b: any) => Promise<unknown> }) {
 /** The tab that holds the next piece of work for the current stage. */
 function defaultTab(d: any, show: Record<string, boolean>) {
   const st = d.status === 'enquiry' ? d.stage : null;
-  const want = st === 'enquiry' ? 'rates'   // 27 Nov: straight to rates; Routing options is there when several routes are quoted
+  const want = st === 'enquiry' || st === 'cargo_awaited' ? 'rates'   // 27 Nov: straight to rates; Routing options is there when several routes are quoted
     : ['rates_requested', 'rates_received', 'quotation_draft', 'pending_approval', 'sent_to_customer'].includes(st) ? 'rates'
     : ['customer_confirmed', 'booking_requested'].includes(st) ? 'booking'
     : st === 'booking_confirmed' ? 'vessel' : 'overview';
@@ -185,7 +185,10 @@ export default function JobFile({ params }: { params: { id: string } }) {
       {!edit && <HandlersPanel d={d} reload={load} />}
       {(d.enquiry_gaps ?? []).length > 0 && <div className="gap-box" role="status">
             <b>Missing details ({d.enquiry_gaps.length})</b> <span className="muted small">— needed for an accurate quotation</span>
-            <ul>{d.enquiry_gaps.map((g: any) => <li key={g.key}>{g.label}{!g.built_in && <span className="muted small"> (your checklist)</span>}</li>)}</ul>
+            <ul>{d.enquiry_gaps.map((g: any) => <li key={g.key}>{g.label}{!g.built_in && <span className="muted small"> (your checklist)</span>}
+              {g.asked_at && <span className="muted small"> — asked {fmtDateTime(g.asked_at)}</span>}</li>)}</ul>
+            {/* 5 Dec: waiting for the customer — go on when the details come (or without them) */}
+            {d.stage === 'cargo_awaited' && d.can.edit && <button className="btn small" style={{ marginRight: 6 }} onClick={() => act({ action: 'cargo-received' }, 'Moved to New Enquiries.')}>Details received — move on</button>}
             {d.can.edit && <EmailButton kind="enquiry_missing" id={d.id} label="Ask the customer by email" className="btn small primary" onLogged={() => { load(); setEmailsKey((k) => k + 1); }} />}
             {d.can.edit && <button className="btn small" style={{ marginLeft: 6 }} onClick={() => { setEdit({ ...d, cargo_lines: (d.cargo_lines ?? []).map((l: any) => ({ ...l, length: Number(l.length), width: Number(l.width), height: Number(l.height), weight_kg: Number(l.weight_kg) })) }); window.scrollTo(0, 0); }}>Fill in</button>}
           </div>}

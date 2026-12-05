@@ -474,7 +474,21 @@ a.kpi:hover { border-color: var(--navy-100); box-shadow: var(--shadow); text-dec
 .qp-revtag { background: #D97706; color: #fff; font-weight: 700; font-size: 18px; letter-spacing: .04em; padding: 4px 12px; border-radius: 3px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .qp-all td { color: #6B7280; font-size: 12px; }
 .qp-vat { font-style: normal; font-weight: 600; color: #1E3A5F; }
-@media (max-width: 640px) { .qp-lines { font-size: 12px; } .qp-lines th:nth-child(2), .qp-lines td:nth-child(2) { display: none; } }
+.qp-meta dl dd { white-space: nowrap; }
+.qp-meta dl { flex: none; }
+.qp-digital { margin: 22px 0 0; padding-top: 8px; border-top: 1px solid var(--line); text-align: center; font-size: 11px; color: var(--muted); }
+/* 5 Dec: phones — the sheet fits the screen; a wide table scrolls inside the sheet, never the page */
+@media (max-width: 640px) {
+  .qp-sheet { padding: 16px 14px; overflow-x: auto; }
+  .qp-top, .qp-meta { flex-direction: column; gap: 10px; }
+  .qp-co { text-align: left; }
+  .qp-lines { font-size: 11.5px; }
+  .qp-lines th, .qp-lines td { padding: 5px 4px; }
+  /* phones: Description · Qty · Amount (the Charged and Rate columns hide; subtotal and total rows keep their amounts) */
+  .qp-lines thead th:nth-child(2), .qp-lines thead th:nth-child(4),
+  .qp-lines tr.qp-line td:nth-child(2), .qp-lines tr.qp-line td:nth-child(4) { display: none; }
+  .qp-revtop { flex-direction: column; align-items: flex-start; gap: 6px; }
+}
 @media print { .qp-sheet { border: 0; padding: 0; max-width: none; } .qp .page-head { display: none; } }
 
 /* tick-boxes list (several vendors for one rate request) */
@@ -1055,3 +1069,44 @@ fieldset { min-width: 0; }
   .btn, .btn:not(:disabled):hover, .btn:not(:disabled):active, .msg { transition: none; animation: none; transform: none; }
   .btn.is-done, .btn.is-failed { animation: none; }
 }
+
+/* 5 Dec: quotation page — actions under the title; charges grouped by option and block */
+.q-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: -8px 0 16px; }
+.q-actions .spacer { flex: 1; }
+.q-charges .t td, .q-charges .t th { vertical-align: top; }
+.q-charges table.t td, .q-charges table.t th { padding: 9px 10px; }
+.q-charges table.t th:first-child { width: 32%; min-width: 200px; }
+.q-charges table.t td.num, .q-charges table.t th.num, .q-charges table.t td.unit { white-space: nowrap; }
+.q-charges .q-opt-head td { background: var(--navy-50, #EEF2F7); color: var(--navy-700, #1E3A5F); font-weight: 700; padding-top: 10px; border-top: 2px solid var(--line); }
+.q-charges .q-sec td { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; padding-top: 8px; }
+.q-charges .q-sum td { font-weight: 700; border-top: 1px solid var(--line); }
+.q-charges .q-opt td { color: var(--muted); font-style: italic; }
+.q-totals { margin-top: 12px; max-width: 560px; margin-left: auto; }
+@media (max-width: 640px) { .q-actions { margin-top: -10px; } .q-actions .spacer { display: none; } .q-charges table.t th:first-child { min-width: 160px; } }
+/* 5 Dec: quotation form — one card per charge; the figures sit in a grid that wraps to the screen, same places on every card */
+.ql-list { display: flex; flex-direction: column; gap: 10px; }
+.ql-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface, #fff); }
+.ql-card.ql-optional { background: var(--surface-2, #F7F9FC); }
+.ql-top { display: flex; gap: 12px; align-items: flex-end; }
+.ql-f { display: flex; flex-direction: column; gap: 4px; margin: 0; min-width: 0; }
+.ql-f > span { font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+.ql-f input, .ql-f select { width: 100%; }
+.ql-f input.num { text-align: right; }
+.ql-desc { flex: 1; }
+.ql-route { width: 240px; flex: none; }
+.ql-x { flex: none; margin-bottom: 2px; }
+.ql-vendor { margin-top: 6px; }
+.ql-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px 12px; margin-top: 10px; align-items: end; }
+.ql-margin { grid-column: span 2; }
+.ql-pair { display: flex; gap: 6px; align-items: center; }
+.ql-pair select { flex: 1; min-width: 0; }
+.ql-pair input.num { width: 84px; flex: none; }
+.ql-amt b { font-size: 15px; text-align: right; padding: 7px 0; }
+.ql-amt small { text-align: right; }
+.ql-opts { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.ql-opts label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; margin: 0; }
+.ql-opts select { width: auto; min-width: 88px; font-size: 12px; padding: 3px 26px 3px 8px; }
+.ql-opts input[type="checkbox"] { width: auto; }
+.ql-opts .ql-num { width: 96px; text-align: right; font-size: 12px; padding: 3px 6px; }
+.ql-opts .ql-note { flex: 1; min-width: 180px; font-size: 12px; padding: 4px 8px; }
+@media (max-width: 640px) { .ql-top { flex-wrap: wrap; } .ql-route { width: 100%; order: 2; } .ql-x { order: 1; } .ql-desc { flex-basis: calc(100% - 50px); } }

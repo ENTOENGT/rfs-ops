@@ -1,7 +1,8 @@
 /**
  * 4 Dec (point 3): an email opened from the CRM without going to the Outlook website.
  *  - "View here": the email itself (from, to, date, the message, its files) shown inside the CRM — the page you were on stays.
- *  - "Open in Outlook app": a link the Outlook program on the computer opens (classic Outlook for Windows: outlook:<EntryID>).
+ *  - "Open in Outlook app": the email as an .eml file — opening it starts the Outlook program (classic and new Outlook, Windows
+ *    and Mac). 5 Dec: the old "outlook:" link only worked where Windows had that link switched on, so it did nothing for most people.
  *  - The website link is kept only as the last way, when there is no Outlook program.
  * Only emails in YOUR mailbox (Outlook gives each person their own); someone else's email shows its copy saved in the CRM.
  */
@@ -41,20 +42,19 @@ export async function viewMessage(actor: Actor, p: { inbox_id?: string | null; e
     to: (m.toRecipients ?? []).map((r: any) => r.emailAddress), cc: (m.ccRecipients ?? []).map((r: any) => r.emailAddress),
     html: m.body?.contentType === 'html' ? String(m.body.content ?? '') : null, text: m.body?.contentType !== 'html' ? String(m.body?.content ?? '') : null,
     files: files.map((a) => ({ id: a.id, name: a.name, size: a.size, type: a.contentType })),
-    desktop_link: await desktopLink(actor.id, id), web_link: m.webLink ?? null,
+    web_link: m.webLink ?? null,
   };
 }
 
-/** classic Outlook (Windows) opens "outlook:" + the message's EntryID in hex — Outlook gives the EntryID for its own id. */
-export async function desktopLink(userId: string, msId: string) {
-  try {
-    const { graph } = await import('./outlook');
-    const r: any = await graph(userId, '/me/translateExchangeIds', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ inputIds: [msId], sourceIdType: 'restId', targetIdType: 'entryId' }) });
-    const b64 = String(r?.value?.[0]?.targetId ?? '').replace(/-/g, '+').replace(/_/g, '/');
-    if (!b64) return null;
-    return `outlook:${Buffer.from(b64, 'base64').toString('hex').toUpperCase()}`;
-  } catch { return null; }
+/** The whole email as an .eml file (with its attachments): the computer opens it in the Outlook program. */
+export async function messageEml(actor: Actor, p: { inbox_id?: string | null; email_id?: string | null }) {
+  const id = await myMessage(actor, p);
+  const { graph, graphRaw } = await import('./outlook');
+  const enc = encodeURIComponent(id);
+  const [raw, m] = await Promise.all([graphRaw(actor.id, `/me/messages/${enc}/$value`), graph(actor.id, `/me/messages/${enc}?$select=subject`).catch(() => null)]);
+  if (!raw.length) throw notFound('Email');
+  const name = (String(m?.subject ?? 'email').replace(/[^\w.\- ()]/g, '_').trim().slice(0, 80) || 'email') + '.eml';
+  return new Response(raw, { headers: { 'Content-Type': 'message/rfc822', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' } });
 }
 
 /** One file of the email, downloaded through the CRM (stays in the CRM tab). */

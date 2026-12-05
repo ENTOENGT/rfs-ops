@@ -15,18 +15,14 @@ export function MailOpen({ inboxId, emailId, webLink, className = 'small' }: { i
   const q = inboxId ? `inbox_id=${inboxId}` : `email_id=${emailId}`;
   const get = async () => { if (m) return m; const r = await api(`/api/outlook/message?${q}`); setM(r); return r; };
   const view = async () => { setErr(''); setOpen(true); try { await get(); } catch (e: any) { setErr(e.message); } };
-  const app = async () => {
-    setErr('');
-    try {
-      const r = await get();
-      if (r.desktop_link) { window.location.href = r.desktop_link; setWeb(true); }      // the Outlook program takes it; this page stays
-      else { setErr('The Outlook program could not be asked for this email.'); setWeb(true); }
-    } catch (e: any) { setErr(e.message); setWeb(true); }
-  };
+  // 5 Dec: the email comes down as an .eml file; opening it starts the Outlook program (this page stays)
+  const [hint, setHint] = useState(false);
+  const app = () => { setErr(''); setHint(true); setWeb(true); };
   const link = m?.web_link ?? webLink;
   return <span className={className} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
     <button type="button" className="linkish" style={{ color: 'var(--navy-700)', margin: 0, padding: 0 }} onClick={view}>View email</button>
-    <button type="button" className="linkish" style={{ color: 'var(--navy-700)', margin: 0, padding: 0 }} onClick={app} title="Opens in the Outlook program on this computer (classic Outlook for Windows)">Open in Outlook app</button>
+    <a href={`/api/outlook/message?${q}&eml=1`} download onClick={app} style={{ color: 'var(--navy-700)' }} title="Downloads the email; open the file and it opens in the Outlook program">Open in Outlook app</a>
+    {hint && <span className="muted">Open the downloaded file — it opens in Outlook.</span>}
     {web && link && <a href={link} target="_blank" rel="noopener" className="muted" title="Only if the Outlook program did not open it">Outlook on the web</a>}
     {err && !open && <span className="flag">{err}</span>}
     {open && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setOpen(false)}>

@@ -16,6 +16,8 @@ const SOFT = rgb(0.93, 0.95, 0.98), ACCENT = rgb(0.85, 0.55, 0.13);
 const NAVY = rgb(0.118, 0.227, 0.373), GREY = rgb(0.38, 0.42, 0.47), LINE = rgb(0.85, 0.87, 0.9), HEAD = rgb(0.95, 0.96, 0.98), BLACK = rgb(0.1, 0.1, 0.12);
 const W = 595.28, H = 841.89, M = 42;
 const money = (n: unknown) => Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** 5 Dec: on customer documents that need no signature or stamp (same words everywhere). */
+export const DIGITAL_NOTE = 'This is a digitally printed document. No signature is required.';
 const fmtDate = (v: unknown) => { const d = v ? new Date(String(v).slice(0, 10) + 'T00:00:00') : null; return d && !isNaN(+d) ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; };
 
 export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Promise<{ bytes: Uint8Array; filename: string; quote_no: string }> {
@@ -29,15 +31,25 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   // the standard PDF fonts know Western characters only: anything else is written plainly instead of breaking the file
   const safe = (f: PDFFont, s: unknown) => [...String(s ?? '').replace(/→/g, 'to').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\r/g, '')]
     .map((ch) => { if (ch === '\n') return ch; try { f.encodeText(ch); return ch; } catch { return '?'; } }).join('');
-  let page: PDFPage = pdf.addPage([W, H]), y = H - M, pageNo = 1;
-  const footer = () => {
-    page.drawLine({ start: { x: M, y: 34 }, end: { x: W - M, y: 34 }, thickness: 0.5, color: LINE });
-    page.drawText(safe(font, d.company.company_name || 'Reliance Freight Systems'), { x: M, y: 22, size: 8, font, color: GREY });
-    if (d.revision) { const r = `REVISED QUOTATION · Revision ${d.revision.no}`; page.drawText(r, { x: (W - bold.widthOfTextAtSize(r, 8)) / 2, y: 22, size: 8, font: bold, color: ACCENT }); }
-    page.drawText(safe(font, `${d.quote_no} · page ${pageNo}`), { x: W - M - font.widthOfTextAtSize(`${d.quote_no} · page ${pageNo}`, 8), y: 22, size: 8, font, color: GREY });
+  let page: PDFPage = pdf.addPage([W, H]), y = H - M;
+  // 5 Dec: the footer goes on every page once the document is finished, so it can say "Page 1 of 3":
+  //   the digital-document line (centred), then the company · REVISED · quotation no. and page number. Content stops above it.
+  const BOTTOM = 70;
+  const footers = () => {
+    const pages = pdf.getPages(), italic = font;
+    pages.forEach((pg, i) => {
+      pg.drawLine({ start: { x: M, y: 48 }, end: { x: W - M, y: 48 }, thickness: 0.5, color: LINE });
+      const note = DIGITAL_NOTE; pg.drawText(note, { x: (W - italic.widthOfTextAtSize(note, 7.5)) / 2, y: 37, size: 7.5, font: italic, color: GREY });
+      pg.drawText(safe(font, d.company.company_name || 'Reliance Freight Systems'), { x: M, y: 24, size: 8, font, color: GREY });
+      if (d.revision) { const r = `REVISED QUOTATION · Revision ${d.revision.no}`; pg.drawText(r, { x: (W - bold.widthOfTextAtSize(r, 8)) / 2, y: 24, size: 8, font: bold, color: ACCENT }); }
+      const pn = safe(font, `${d.quote_no}${d.revision ? ` Rev. ${d.revision.no}` : ''} · Page ${i + 1} of ${pages.length}`);
+      pg.drawText(pn, { x: W - M - font.widthOfTextAtSize(pn, 8), y: 24, size: 8, font, color: GREY });
+    });
   };
-  const newPage = () => { footer(); page = pdf.addPage([W, H]); pageNo++; y = H - M; };
-  const room = (h: number) => { if (y - h < 50) newPage(); };
+  const newPage = () => { page = pdf.addPage([W, H]); y = H - M; };
+  let cont = '';                                                // "Option 2 (continued)" when a table goes on to the next page
+  const nextPage = () => { newPage(); if (cont) { page.drawText(safe(bold, cont), { x: M, y, size: 9, font: bold, color: GREY }); y -= 16; } };
+  const room = (h: number) => { if (y - h < BOTTOM) nextPage(); };
   const wrap = (f: PDFFont, text: unknown, size: number, width: number) => {
     const out: string[] = [];
     for (const para of safe(f, text).split('\n')) {
@@ -68,6 +80,7 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   y = Math.min(y - lh, cy) - 22;
   // 4 Dec: a revised quotation says so at the top, in its own colour band (never on the original)
   if (d.revision) {
+    y -= 8;                                                     // clear of the logo
     const tag = 'REVISED QUOTATION', tw = bold.widthOfTextAtSize(tag, 16);
     page.drawRectangle({ x: M, y: y - 6, width: tw + 20, height: 26, color: ACCENT });
     page.drawText(tag, { x: M + 10, y: y + 1, size: 16, font: bold, color: rgb(1, 1, 1) });
@@ -80,14 +93,15 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   // ---- customer (left) and quotation facts (right)
   const top = y;
   text('To', M, 8, font, GREY); y -= 12;
-  para(d.customer.name, M, 250, 10.5, bold);
-  if (d.customer.contact) para(`Attn: ${d.customer.contact}`, M, 250, 9);
-  if (d.customer.address) para(d.customer.address, M, 250, 9, font, GREY);
-  if (d.customer.trn) para(`TRN ${d.customer.trn}`, M, 250, 9, font, GREY);
+  const CW = W - 2 * M - 230;                                   // the customer's block never runs into the facts on the right
+  para(d.customer.name, M, CW, 10.5, bold);
+  if (d.customer.contact) para(`Attn: ${d.customer.contact}`, M, CW, 9);
+  if (d.customer.address) para(d.customer.address, M, CW, 9, font, GREY);
+  if (d.customer.trn) para(`TRN ${d.customer.trn}`, M, CW, 9, font, GREY);
   const left = y; y = top;
   const facts: [string, string][] = [['Quotation no.', d.revision ? `${d.quote_no} Rev. ${d.revision.no}` : d.quote_no], ['Date', fmtDate(d.date)],
     ...(d.revision ? [['Revised on', fmtDate(d.revision.date)] as [string, string]] : []), ['Valid until', fmtDate(d.valid_until)], ...(d.enquiry_reference ? [['Your reference', d.enquiry_reference] as [string, string]] : [])];
-  for (const [k, v] of facts) { text(k, W - M - 210, 9, font, GREY); text(v, W - M - 110, 9.5, bold); y -= 14; }
+  for (const [k, v] of facts) { text(k, W - M - 210, 9, font, GREY); for (const l of wrap(bold, v, 9.5, 110)) { page.drawText(l, { x: W - M - 110, y, size: 9.5, font: bold, color: BLACK }); y -= 13; } y -= 1; }
   y = Math.min(left, y) - 10;
 
   // ---- shipment
@@ -123,8 +137,9 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   }
 
   // ---- charges: one table per route option, each with its total
-  const cols = [{ k: 'description', w: W - 2 * M - 300, a: 'l', t: 'Description' }, { k: 'unit_name', w: 90, a: 'l', t: 'Charged' }, { k: 'quantity', w: 40, a: 'r', t: 'Qty' },
-    { k: 'rate', w: 80, a: 'r', t: 'Rate' }, { k: 'amount', w: 90, a: 'r', t: 'Amount' }];
+  const R = W - M - 6;                                          // the right edge every amount lines up on
+  const cols = [{ k: 'description', w: W - 2 * M - 276, a: 'l', t: 'Description' }, { k: 'unit_name', w: 80, a: 'l', t: 'Charged' }, { k: 'quantity', w: 34, a: 'r', t: 'Qty' },
+    { k: 'rate', w: 72, a: 'r', t: 'Rate' }, { k: 'amount', w: 90, a: 'r', t: 'Amount' }];
   const tables = d.options ?? [{ option_no: null, lines: d.lines, total: d.total, totals: d.totals, details: d.details }];
   // migration 044: our local charges under their own heading; "if applicable" lines after the total, not counted in it
   const withNote = (l: any) => (l.note ? `${l.description} (${l.note})` : l.description);
@@ -132,26 +147,31 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
     for (const l of ls) {
       const cells: Record<string, string> = { description: withNote(l), unit_name: l.unit_name ?? '', quantity: String(Number(l.quantity)), rate: money(l.rate), amount: `${l.currency} ${money(l.amount)}` };
       const desc = wrap(font, cells.description, 9.5, cols[0].w - 10);
-      const h = desc.length * 12 + 8;
-      if (y - h < 60) { newPage(); headRow(); }
+      const h = (desc.length - 1) * 12 + 19;                    // 6 above the letters, 6 below, the same on every row
+      if (y - h < BOTTOM) { nextPage(); headRow(); }
       let x = M + 6;
       for (const col of cols) {
         if (col.k === 'description') desc.forEach((l2, i) => page.drawText(l2, { x, y: y - i * 12, size: 9.5, font, color: BLACK }));
         else { const s2 = safe(font, cells[col.k]); page.drawText(s2, { x: col.a === 'r' ? x + col.w - 12 - font.widthOfTextAtSize(s2, 9.5) : x, y, size: 9.5, font, color: BLACK }); }
         x += col.w;
       }
-      y -= h; page.drawLine({ start: { x: M, y: y + 9 }, end: { x: W - M, y: y + 9 }, thickness: 0.5, color: LINE });
+      page.drawLine({ start: { x: M, y: y - (desc.length - 1) * 12 - 6 }, end: { x: W - M, y: y - (desc.length - 1) * 12 - 6 }, thickness: 0.5, color: LINE });
+      y -= h;
     }
   };
-  const subHead = (t: string) => { room(24); page.drawRectangle({ x: M, y: y - 5, width: W - 2 * M, height: 17, color: HEAD }); page.drawText(safe(bold, t), { x: M + 6, y: y, size: 9, font: bold, color: NAVY }); y -= 20; };
+  const subHead = (t: string) => { room(26); y -= 2; page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 19, color: HEAD }); page.drawText(safe(bold, t), { x: M + 6, y: y, size: 9, font: bold, color: NAVY }); y -= 21; };
   let headRow = () => {};
   for (const o of tables) {
-    if (o.option_no) { room(40); text(`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' to ')}${o.label ? ` — ${o.label}` : ''}${o.selected ? ' (chosen)' : ''}`, M, 10.5, bold, NAVY);
-      if (o.revised && d.revision) { const r = `Revised in revision ${d.revision.no}`; page.drawText(r, { x: W - M - bold.widthOfTextAtSize(r, 8.5), y, size: 8.5, font: bold, color: ACCENT }); }
-      y -= 16; }
+    if (o.option_no) {
+      room(60); y -= 4;
+      const tag = o.revised && d.revision ? `Revised in revision ${d.revision.no}` : '';
+      if (tag) page.drawText(tag, { x: W - M - bold.widthOfTextAtSize(tag, 8.5), y, size: 8.5, font: bold, color: ACCENT });
+      para(`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' to ')}${o.label ? ` — ${o.label}` : ''}${o.selected ? ' (chosen)' : ''}`, M, W - 2 * M - (tag ? 140 : 0), 10.5, bold, NAVY, 1.3);
+      y -= 2; }
     if (o.details) { const dt = detailText(o.details); if (dt) { para(dt, M, W - 2 * M, 9, font, GREY); y -= 4; } }
+    cont = o.option_no ? `Option ${o.option_no} (continued)` : 'Charges (continued)';
     headRow = () => { room(22); page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: NAVY });
-      let x = M + 6; for (const col of cols) { const s2 = col.t; page.drawText(s2, { x: col.a === 'r' ? x + col.w - 12 - bold.widthOfTextAtSize(s2, 8.5) : x, y: y, size: 8.5, font: bold, color: rgb(1, 1, 1) }); x += col.w; } y -= 22; };
+      let x = M + 6; for (const col of cols) { const s2 = col.t; page.drawText(s2, { x: col.a === 'r' ? x + col.w - 12 - bold.widthOfTextAtSize(s2, 8.5) : x, y: y, size: 8.5, font: bold, color: rgb(1, 1, 1) }); x += col.w; } y -= 21; };
     headRow();
     // 4 Dec: origin charges, freight and local charges each in their own block with a subtotal (when there is more than one)
     const secs = sectionsOf(o.lines);
@@ -160,24 +180,26 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
       rows(sec.lines);
       if (secs.length > 1) for (const b of sec.subtotal) {
         room(18); y -= 3; const k = `${sec.title.replace(/ \(.*\)$/, '')} total`, v = `${b.currency} ${money(b.amount)}`;
-        page.drawText(k, { x: W - M - 120 - bold.widthOfTextAtSize(k, 9), y, size: 9, font: bold, color: GREY });
-        page.drawText(v, { x: W - M - 8 - bold.widthOfTextAtSize(v, 9.5), y, size: 9.5, font: bold, color: BLACK }); y -= 19; }
+        page.drawText(k, { x: R - 110 - bold.widthOfTextAtSize(k, 9), y, size: 9, font: bold, color: GREY });
+        page.drawText(v, { x: R - bold.widthOfTextAtSize(v, 9.5), y, size: 9.5, font: bold, color: BLACK }); y -= 19; }
     }
     // 4 Dec (point 9): a total per currency in a soft box; one total in the quotation's currency at the stated rate, if chosen
     const tl: [string, string, boolean][] = o.totals.by_currency.map((b: any) => [`${o.option_no ? `Option ${o.option_no} total` : 'Total'}${o.totals.by_currency.length > 1 ? ` in ${b.currency}` : ''}`, `${b.currency} ${money(b.amount)}`, true]);
     if (o.totals.consolidated) tl.push([`All in ${o.totals.consolidated.currency}`, `${o.totals.consolidated.currency} ${money(o.totals.consolidated.amount)}`, false]);
     const rates = o.totals.consolidated ? safe(font, `at ${ratesText(o.totals)}`) : '';
-    const bh = tl.length * 16 + 10 + (rates ? 12 : 0);
-    room(bh + 8); y -= 4;
+    const bh = tl.length * 16 + (rates ? 12 : 0) + 6;
+    if (y - bh - 14 < BOTTOM) nextPage();                         // the totals never stand alone without saying whose they are
+    y -= 6;
     page.drawRectangle({ x: W - M - 300, y: y - bh + 12, width: 300, height: bh, color: SOFT });
     for (const [k, v, strong] of tl) {
       const f = strong ? bold : font, sz = strong ? 10.5 : 8.5, col = strong ? NAVY : GREY, ks = safe(f, k);
-      page.drawText(ks, { x: W - M - 120 - f.widthOfTextAtSize(ks, sz), y, size: sz, font: f, color: col });
-      page.drawText(v, { x: W - M - 8 - f.widthOfTextAtSize(v, strong ? 11 : 9), y, size: strong ? 11 : 9, font: f, color: col });
+      page.drawText(ks, { x: R - 110 - f.widthOfTextAtSize(ks, sz), y, size: sz, font: f, color: col });
+      page.drawText(v, { x: R - f.widthOfTextAtSize(v, strong ? 11 : 9), y, size: strong ? 11 : 9, font: f, color: col });
       y -= 16;
     }
-    if (rates) { page.drawText(rates, { x: W - M - 8 - font.widthOfTextAtSize(rates, 7.5), y: y + 4, size: 7.5, font, color: GREY }); y -= 12; }
-    y -= 10;
+    if (rates) { page.drawText(rates, { x: R - font.widthOfTextAtSize(rates, 7.5), y: y + 4, size: 7.5, font, color: GREY }); y -= 12; }
+    y -= 14;
+    cont = '';
     const extra = o.lines.filter((l: any) => l.optional);
     if (extra.length) { subHead('If applicable (not included in the total)'); rows(extra); y -= 6; }
     y -= 4;
@@ -198,6 +220,6 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   if (img) { const w = Math.min(220, sig.width), h = sig.height * (w / sig.width); room(h + 6); page.drawImage(img, { x: M, y: y - h + 8, width: w, height: h }); y -= h + 4; }
   else { para(d.prepared_by, M, W - 2 * M, 10, bold, NAVY); if (d.prepared_by_email && !String(d.prepared_by_email).endsWith('.local')) para(d.prepared_by_email, M, W - 2 * M, 9, font, GREY);
     para(d.company.company_name || 'Reliance Freight Systems', M, W - 2 * M, 9, font, GREY); }
-  footer();
+  footers();
   return { bytes: await pdf.save(), filename: `Quotation ${d.quote_no}.pdf`.replace(/[\\/:*?"<>|]/g, '-'), quote_no: d.quote_no };
 }

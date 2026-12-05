@@ -33,7 +33,7 @@ export async function homeDashboard(actor: Actor) {
         count(*) filter (where ${V.c_approval})::int approval, count(*) filter (where ${V.c_sent})::int sent, count(*) filter (where ${V.c_confirmed})::int confirmed,
         count(*) filter (where ${V.c_booking})::int booking, count(*) filter (where ${V.c_prealert})::int prealert, count(*) filter (where ${V.c_awaiting_job})::int awaiting_job,
         count(*) filter (where ${V.c_vessel_pending})::int vessel, count(*) filter (where ${V.c_bl_customer})::int bl_customer, count(*) filter (where ${V.c_bl_correction})::int bl_correction,
-        count(*) filter (where ${V.c_cust_pending})::int cust_pending, count(*) filter (where ${V.c_active})::int active, count(*) filter (where ${V.c_enquiry})::int new_enq,
+        count(*) filter (where ${V.c_cust_pending})::int cust_pending, count(*) filter (where ${V.c_active})::int active, count(*) filter (where ${V.c_enquiry})::int new_enq, count(*) filter (where ${V.c_cargo})::int cargo,
         count(*) filter (where f.created_at >= date_trunc('month', now() at time zone 'Asia/Dubai'))::int this_month
       ${base}`, params);
     const quotes = actor.has('quotes.view') ? (await (await import('./quotations')).listQuotations(actor, { status: 'open', page_size: '1' })).total : 0;
@@ -103,7 +103,7 @@ export async function homeDashboard(actor: Actor) {
     weekly = await q(`select to_char(w, 'DD Mon') week, (select count(*)::int from job_files f where f.deleted_at is null and (${V.c_all})${wscope}
         and f.enquiry_ref is not null and f.created_at >= w and f.created_at < w + interval '7 days') count
       from generate_series(date_trunc('week', now() at time zone 'Asia/Dubai') - interval '7 weeks', date_trunc('week', now() at time zone 'Asia/Dubai'), interval '1 week') w order by w`, wp);
-    pipeline = [['c_enquiry', 'New Enquiries', c.new_enq], ['c_rates', 'Awaiting Agents Rates', c.rates], ['c_quoting', 'Pending Quotation', c.quoting], ['c_approval', 'Manager Approval Pending', c.approval],
+    pipeline = [['c_enquiry', 'New Enquiries', c.new_enq], ['c_cargo', 'Awaiting Cargo Details', c.cargo], ['c_rates', 'Awaiting Agents Rates', c.rates], ['c_quoting', 'Pending Quotation', c.quoting], ['c_approval', 'Manager Approval Pending', c.approval],
       ['c_sent', 'Awaiting Customer Approval', c.sent], ['c_confirmed', 'Yet to Book', c.confirmed], ['c_booking', 'Pending Booking', c.booking], ['c_prealert', 'Awaiting Pre-Alert', c.prealert],
       ['c_awaiting_job', 'Pending Handover to Operations', c.awaiting_job]].map(([key, label, count]) => ({ key: key as string, label: label as string, count: count as number }));
   }
@@ -132,7 +132,7 @@ export async function homeDashboard(actor: Actor) {
     if (role === 'lcl_team') {
       const x = await one(`select
           (select count(*)::int from job_files f where f.deleted_at is null and f.mode = 'sea_lcl' and f.status not in ('closed','cancelled')
-             and (f.stage is null or f.stage not in ('enquiry','rates_requested','rates_received','quotation_draft','pending_approval','sent_to_customer','lost','cancelled'))
+             and (f.stage is null or f.stage not in ('enquiry','cargo_awaited','rates_requested','rates_received','quotation_draft','pending_approval','sent_to_customer','lost','cancelled'))
              and not exists (select 1 from consolidation_shipments s where s.job_file_id = f.id and s.removed_at is null)) waiting,
           (select count(*)::int from consolidations where status in ('open','ready')) open,
           (select count(*)::int from consolidations where status in ('dispatched','departed')) transit,

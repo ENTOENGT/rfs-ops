@@ -28,6 +28,8 @@ export const MODULES: NavModule[] = [
     { href: '/commercials/enquiries', label: 'All enquiries' },
     { href: '/commercials/enquiries?mine=1', label: 'My enquiries' },
     { href: '/commercials/enquiries?assigned=1', label: 'Assigned to me' },
+    { href: '/commercials/enquiries?view=c_enquiry', label: 'New Enquiries', section: 'Pipeline' },
+    { href: '/commercials/enquiries?view=c_cargo', label: 'Awaiting Cargo Details', section: 'Pipeline' },   // 5 Dec
     { href: '/job-files/new', label: 'New enquiry', perm: 'jobfiles.create', section: 'Create' }] },
   { key: 'rates', label: 'Rates', icon: 'scale', perm: ['vendors.requests', 'vendors.manage', 'rates.agent_coordination'], items: [
     { href: '/vendor-requests?service=rate&rate_source=overseas_agent', label: 'Agent rate requests' },
