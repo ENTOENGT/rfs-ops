@@ -396,6 +396,10 @@ const SETTINGS: Record<string, (v: any) => unknown> = {
   ...Object.fromEntries(['USD', 'EUR', 'INR', 'CNY'].map((c) => [`fx_${c}`, (v: any) => {
     if (v === '' || v === null || v === undefined) return null;
     const n = Number(v); if (!Number.isFinite(n) || n <= 0 || n > 100000) throw bad(`${c} rate: a number more than 0 (how many AED for 1 ${c})`); return n; }])),
+  // 6 Dec: buying and selling rates for imports and exports (blank = the general rate above)
+  ...Object.fromEntries((['import', 'export'] as const).flatMap((d) => (['buy', 'sell'] as const).flatMap((sd) => ['USD', 'EUR', 'INR', 'CNY'].map((c) => [`fx_${d}_${sd}_${c}`, (v: any) => {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = Number(v); if (!Number.isFinite(n) || n <= 0 || n > 100000) throw bad(`${d === 'import' ? 'Import' : 'Export'} ${sd === 'buy' ? 'buying' : 'selling'} ${c} rate: a number more than 0 (AED for 1 ${c})`); return n; }])))),
   quote_validity_days: (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 365) throw bad('Quotation validity must be 1–365 days'); return n; },
 };
 export async function getSettings(actor: Actor) {

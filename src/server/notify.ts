@@ -27,6 +27,8 @@ export const EVENTS: [string, string][] = [
   // 1 Dec (commit 4): BL release, shipment changes, pre-alert check and vendor invoice, documents
   ['bl_release', 'BL release method confirmed'], ['bl_release_late', 'BL release method not confirmed'], ['shipment_change', 'Shipment change from an email'],
   ['prealert_check', 'Pre-alert checked by AI'], ['invoice_difference', 'Vendor invoice differs from the agreed rate'], ['document_saved', 'Document saved from an email'],
+  // 6 Dec: a better vendor rate after the customer gave a target — quote the target, not lower
+  ['quote_target', 'Better vendor rate — quote the customer\'s target'],
 ];
 export const eventName = (c: string | null | undefined) => EVENTS.find(([k]) => k === c)?.[1] ?? c ?? '';
 

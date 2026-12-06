@@ -6,7 +6,7 @@ import { NewVendorRequest } from '@/components/NewVendorRequest';
 import { EmailButton } from '@/components/EmailButton';
 import { useMe } from '@/components/Shell';
 import { CHARGE_SECTIONS, RATE_SOURCES } from '@/lib/commercialRules';
-import { CURRENCIES, CURRENCY_CODES, fxRate } from '@/lib/currency';
+import { CURRENCIES, CURRENCY_CODES, fxRate, fxFor } from '@/lib/currency';
 
 const LABEL: Record<string, string> = { quoted: 'Rate received', confirmed: 'Confirmed', in_progress: 'In progress', completed: 'Completed', disputed: 'Problem / dispute', cancelled: 'Cancel', revise: 'Revised rate' };
 const blankCharge = (cur: string) => ({ section: 'freight', description: '', basis: '', quantity: '1', amount: '', currency: cur, exchange_rate: '1' });
@@ -22,7 +22,7 @@ function RateFields({ s, set, d }: { s: any; set: (v: any) => void; d: any }) {
       <label className="f"><span>Rate source</span><select value={s.rate_source ?? ''} onChange={(e) => set({ ...s, rate_source: e.target.value })}>
         {RATE_SOURCES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
       <label className="f"><span>Currency of the rate</span><select value={s.currency} onChange={(e) => set({ ...s, currency: e.target.value,
-        charges: (s.charges ?? []).map((c: any) => ({ ...c, exchange_rate: String(fxRate(c.currency, e.target.value, lk.fx ?? {}) ?? c.exchange_rate) })) })}>
+        charges: (s.charges ?? []).map((c: any) => ({ ...c, exchange_rate: String(fxRate(c.currency, e.target.value, fxFor(lk.fx ?? {}, d.file_direction, 'buy')) ?? c.exchange_rate) })) })}>
         {CURRENCIES.map(([c, n]) => <option key={c} value={c}>{c} — {n}</option>)}</select></label>
       <label className="f"><span>Vendor reference</span><input value={s.vendor_reference} onChange={(e) => set({ ...s, vendor_reference: e.target.value })} /></label>
       <label className="f"><span>Valid until</span><input type="date" value={s.rate_valid_until} onChange={(e) => set({ ...s, rate_valid_until: e.target.value })} /></label>
@@ -44,7 +44,7 @@ function RateFields({ s, set, d }: { s: any; set: (v: any) => void; d: any }) {
           <td><input value={c.basis} onChange={(e) => setCh(i, 'basis', e.target.value)} placeholder="per container" style={{ width: 120 }} /></td>
           <td><input value={c.quantity} onChange={(e) => setCh(i, 'quantity', e.target.value)} style={{ width: 60 }} inputMode="decimal" /></td>
           <td><input value={c.amount} onChange={(e) => setCh(i, 'amount', e.target.value)} style={{ width: 100 }} inputMode="decimal" /></td>
-          <td><select value={c.currency} style={{ width: 86 }} aria-label="Currency" onChange={(e) => { const x = fxRate(e.target.value, s.currency || d.currency, lk.fx ?? {});
+          <td><select value={c.currency} style={{ width: 86 }} aria-label="Currency" onChange={(e) => { const x = fxRate(e.target.value, s.currency || d.currency, fxFor(lk.fx ?? {}, d.file_direction, 'buy'));
             set({ ...s, charges: charges.map((y: any, j: number) => j === i ? { ...y, currency: e.target.value, exchange_rate: x ? String(x) : y.exchange_rate } : y) }); }}>
             {CURRENCY_CODES.map((c) => <option key={c}>{c}</option>)}</select></td>
           <td><input value={c.exchange_rate} onChange={(e) => setCh(i, 'exchange_rate', e.target.value)} style={{ width: 80 }} inputMode="decimal" /></td>

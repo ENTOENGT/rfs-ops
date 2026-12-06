@@ -13,7 +13,7 @@
  */
 import { Actor } from './auth';
 import { audit, bad, forbidden, notFound, one, q, tx } from './db';
-import { fxRate } from '../lib/currency';
+import { fxRate, fxFor } from '../lib/currency';
 import { scopeConflicts } from '../lib/opsRules';
 import { canDo } from '../lib/permissions';
 
@@ -183,10 +183,12 @@ export async function calcLocal(actor: Actor, b: CalcIn) {
     return { params: p, guess, card: null, choices, lines: [], missing, currency: cur };
   }
   const lines = await q('select * from local_charge_lines where card_id = $1 order by sort_order', [card.id]);
-  const rate = fxRate(card.currency, cur, fx);
-  if (!rate) { missing.push(`No exchange rate from ${card.currency} to ${cur} in Settings — the amounts are in ${card.currency}.`); }
-  const k = rate ?? 1;
-  const conv = (n: number) => r2(n * k);
+  // 6 Dec: our cost at the BUYING rate, the customer's selling at the SELLING rate (Settings, by import / export)
+  const rd = f?.direction ?? b.direction ?? p.direction;                 // cross trade uses the export rates
+  const rate = fxRate(card.currency, cur, fxFor(fx, rd, 'buy')), srate = fxRate(card.currency, cur, fxFor(fx, rd, 'sell'));
+  if (!rate || !srate) { missing.push(`No exchange rate from ${card.currency} to ${cur} in Settings — the amounts are in ${card.currency}.`); }
+  const k = rate ?? 1, ks = srate ?? k;
+  const conv = (n: number) => r2(n * k), convS = (n: number) => r2(n * ks);
 
   // what we are asked to do
   const needC = guess.needs_clearance ?? null, needT = guess.needs_transport ?? null;
@@ -200,8 +202,10 @@ export async function calcLocal(actor: Actor, b: CalcIn) {
   const add = (l: any, x: { description: string; unit: string; qty: number; amount: number; how: string; extraNote?: string | null }) => {
     const note = [l.tag === 'receipt' ? 'as per receipt' : null, l.note, x.extraNote].filter(Boolean).join('; ') || null;
     const per = r2(x.amount);
-    const cost = l.sell_only ? 0 : conv(per), sell = conv(per);
+    const cost = l.sell_only ? 0 : conv(per), sell = convS(per);
+    // 6 Dec: the card's own amounts (AED) go with each line, so the quotation keeps them in AED and never re-reads them as USD
     out.push({ key: `${l.id}:${x.description}`, card_line_id: l.id, service: l.service, description: x.description, charge_unit: x.unit, quantity: String(x.qty),
+      cost_original: (l.sell_only ? 0 : per).toFixed(2), sell_original: per.toFixed(2),
       cost_rate: cost.toFixed(2), sell_rate: sell.toFixed(2), optional: l.tag === 'if_applicable', note, sell_only: !!l.sell_only,
       include: !l.sell_only && !((l.service === 'clearance' && needC === false) || (l.service === 'transport' && needT === false)),
       how: `${x.how}${card.currency !== cur && rate ? ` · ${card.currency}→${cur} × ${rate}` : ''}`,
@@ -251,5 +255,6 @@ export async function calcLocal(actor: Actor, b: CalcIn) {
   const left = [...new Set(out.filter((l) => !l.include && !l.sell_only).map((l) => l.service))];
   if (left.length) missing.push(`${left.map((x) => (x === 'transport' ? 'Transport' : x === 'clearance' ? 'Clearance' : x)).join(' and ')} left unticked: the enquiry does not ask for it (Incoterm / the customer's request). Tick it if they want it.`);
   if (out.some((l) => l.sell_only)) missing.push('Our own charge (e.g. RFS handling) is not ticked — tick it when this customer pays it.');
-  return { params: p, guess, card: { id: card.id, name: card.name, version: card.version, currency: card.currency, notes: card.notes, updated_at: card.updated_at }, choices, lines: out, missing, currency: cur };
+  return { params: p, guess, card: { id: card.id, name: card.name, version: card.version, currency: card.currency, notes: card.notes, updated_at: card.updated_at }, choices, lines: out, missing, currency: cur,
+    fx: rate === null ? null : String(Math.round(rate * 1e6) / 1e6), fx_sell: srate === null ? null : String(Math.round(srate * 1e6) / 1e6), no_rate: rate === null || srate === null };   // 6 Dec: no rate → the lines can't be added (no 1:1 guess)
 }

@@ -1,8 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api, fmtMoney } from './api';
-import { sellFromMargin, localInAed } from './QuoteForm';
-import { useMe } from './Shell';
+import { sellFromMargin, nativeLine } from './QuoteForm';
 
 const r2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 const TAG: Record<string, string> = { receipt: 'as per receipt' };
@@ -14,7 +13,6 @@ const TAG: Record<string, string> = { receipt: 'as per receipt' };
  * or inside the all-in price (the breakup kept in the line's staff note). "If applicable" lines stay separate, not in the total.
  */
 export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: any) => void; routes: any[]; cur: string }) {
-  const { lk } = useMe();
   const [d, setD] = useState<any>(null);
   const [p, setP] = useState<any>({});
   const [on, setOn] = useState<Record<string, boolean>>({});
@@ -40,9 +38,12 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
   const note = d?.card ? `From the card "${d.card.name}" (version ${d.card.version})` : '';
   const add = () => {
     if (!picked.length) return setErr('Tick at least one charge');
+    // 6 Dec: never guess 1:1 — without an exchange rate the card's AED amounts can't go on a quotation in another currency
+    if (d.no_rate) return setErr(`No exchange rate from ${d.card?.currency} to ${cur} in Settings. Add it there first.`);
     const toLine = (l: any, route_id: string) => ({ description: l.description, charge_unit: l.charge_unit, quantity: l.quantity, cost_rate: l.cost_rate,
       sell_rate: l.sell_rate, margin_type: '', margin_value: '', route_id, section: 'local', optional: !!l.optional, note: l.note ?? '', internal_note: `${note}: ${l.how}` });
-    const toLineAed = (l: any, rid: string) => localInAed(toLine(l, rid), cur, lk.fx ?? {});   // point 9: the customer sees local charges in AED
+    // 6 Dec: local charges keep the card's own amounts (AED) for cost AND selling; the quotation figure is worked out from them
+    const toLineAed = (l: any, rid: string) => nativeLine(toLine(l, rid), d.card?.currency ?? 'AED', l.cost_original ?? l.cost_rate, l.sell_original ?? l.sell_rate, cur, d.fx ?? '1', d.fx_sell ?? d.fx ?? '1');
     const targets = routes.length > 1 ? routes.map((r: any) => r.id) : [''];
     let out = [...lines];
     if (how === 'all_in' && allIn.length) {

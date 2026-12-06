@@ -55,3 +55,15 @@ export function sectionsOf<T extends { section?: string | null; optional?: boole
     return { key, title: subtotal.length === 1 ? `${name} (${subtotal[0].currency})` : name, lines, subtotal };
   }).filter((s) => s.lines.length);
 }
+
+const r2s = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+/**
+ * 6 Dec: a charge whose amounts are in its own currency (local charges: AED). Cost and selling keep that currency's figures;
+ * the quotation's currency figures are worked out from them — never the other way round, so nothing is converted twice.
+ */
+export function nativeLine<T extends object>(l: T, c: string, costOrig: string, sellOrig: string, cur: string, rate: string, sellRate: string = rate) {
+  if (c === cur) return { ...l, cost_currency: c, cost_original: costOrig, cost_fx: '1', cost_rate: costOrig, sell_currency: null, sell_original: null, sell_fx: null, sell_rate: sellOrig };
+  // 6 Dec: the cost at the BUYING rate, the selling at the SELLING rate (Settings, by import / export)
+  return { ...l, cost_currency: c, cost_original: costOrig, cost_fx: rate, cost_rate: r2s(Number(costOrig) * Number(rate)),
+    sell_currency: c, sell_original: sellOrig, sell_fx: sellRate, sell_rate: r2s(Number(sellOrig) * Number(sellRate)) };
+}

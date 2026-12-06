@@ -14,7 +14,7 @@ import { ApiError, bad, forbidden, notFound, one, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
 import { event, getJobFile, loadFile } from './jobfiles';
 import { customerScope, SVC_LABEL } from '../lib/opsRules';
-import { fxRate } from '../lib/currency';
+import { fxRate, fxFor } from '../lib/currency';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' });
@@ -22,7 +22,8 @@ const canUse = (a: Actor) => a.fin.buyingView && (a.isSuperAdmin || a.has('vendo
 
 /** The rates received on the enquiry, each with its total in AED (Settings rates) and its charge lines. */
 async function ratesOf(fileId: string) {
-  const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
+  const dir = (await q('select direction from job_files where id = $1', [fileId]))[0]?.direction;
+  const fx = fxFor(Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)])), dir, 'buy');   // 6 Dec: what we pay
   const rows = await q(`select r.id, r.request_no, r.status, r.quoted_cost::float total, r.currency, r.transit_days, r.free_days, r.etd, r.routing, r.carrier,
       r.rate_valid_until, r.inclusions, r.exclusions, r.vendor_reference, r.quote_details, r.rate_version, r.route_id, r.updated_at, v.name vendor_name, vt.name team_name
     from vendor_requests r join vendors v on v.id = r.vendor_id left join vendor_teams vt on vt.id = r.team_id

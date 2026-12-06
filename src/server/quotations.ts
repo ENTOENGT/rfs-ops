@@ -17,7 +17,7 @@ import { ApiError, bad, Db, forbidden, getSetting, notFound, one, q, tx } from '
 import { fromFils, toFils } from '../lib/finance';
 import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStatusColor, label, detailText } from '../lib/jobfileRules';
 import { createJobFile } from './jobfiles';
-import { fxRate, isCurrency } from '../lib/currency';
+import { fxRate, fxFor, isCurrency } from '../lib/currency';
 import { customerRounded } from '../lib/quoteRound';
 import { ratesText, sectionsOf } from '../lib/quoteView';
 import { scopeConflicts } from '../lib/opsRules';
@@ -233,9 +233,11 @@ export async function getQuotation(actor: Actor, id: string) {
   const scopeFlags = x.job_file_id ? scopeConflicts({ incoterm: extra.file_incoterm, direction: x.direction, needs_clearance: extra.file_clearance, needs_transport: extra.file_transport },
     { freight: lines.some((l) => l.section !== 'local' && l.vendor_request_id) }) : [];
   const revised_options = await changedOptions(id, x.version_no ?? 1, lines);   // 4 Dec (point 10)
+  const { customerTargets } = await import('./negotiate');
+  const customer_targets = actor.fin.sellingView ? await customerTargets(x, lines) : [];   // 6 Dec: never below what the customer asked
   // the button says "Approve" when the quotation is inside the cap (no one else has to approve it)
   const ap = x.status === 'draft' && lines.length ? await approvalNeed(actor, x, quoteTotals(lines)) : null;
-  return { ...v, events, versions, responses, revised_options, needs_approval: ap ? ap.needSalesman || ap.needManager : undefined, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
+  return { ...v, events, versions, responses, revised_options, customer_targets, needs_approval: ap ? ap.needSalesman || ap.needManager : undefined, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
     approvals: { salesman: x.salesman_id ? (x.salesman_decision ?? (pending ? 'waiting' : null)) : null,
       manager: x.needs_manager ? (x.approved_by && pending ? 'approved' : pending ? 'waiting' : null) : null },
     can: { edit: editable, submit: x.status === 'draft' && actor.has('quotes.edit'),
@@ -626,7 +628,7 @@ async function approvalNeed(actor: Actor, x: any, t: ReturnType<typeof quoteTota
   const min = Number(await getSetting('quote_salesman_margin_pct', 5));
   const sMax = Number(await getSetting('quote_salesman_value_aed', 100000));
   const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`, [], db)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
-  const toAed = fxRate(x.currency, 'AED', fx);
+  const toAed = fxRate(x.currency, 'AED', fxFor(fx, x.direction, 'sell'));   // 6 Dec: the quotation's value at the selling rate
   const lowMargin = t.margin_pct === null || Number(t.margin_pct) < min;
   const bigValue = toAed === null ? true : Number(t.sell_total) * toAed > sMax;   // no exchange rate: ask rather than guess
   const low = lowMargin || bigValue;
@@ -786,14 +788,23 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         break;
       }
       case 'match_target': {
-        // point 12: match the customer's target from our margin — this version is kept, the next one opens with the lower selling
-        need('quotes.edit'); from('approved', 'sent');
+        need('quotes.edit');
         const { matchTarget } = await import('./negotiate');
+        // 6 Dec: still being worked on (a draft, e.g. after a better vendor rate): changed in place, no new revision
+        const notSentYet = x.status === 'approved' && !x.sent_at && x.sent_version !== x.version_no;
+        if (['draft', 'pending_approval'].includes(x.status) || notSentYet) {
+          const m = await matchTarget(c, actor, x, lines, b);
+          if (x.status !== 'draft') await set('draft', ', approved_by = null, approved_at = null, needs_manager = false');
+          await evt(c, actor, id, m.cut < 0 ? 'Selling raised to the customer\'s target' : 'Customer\'s target matched', `${m.line}: ${m.from} → ${m.to}`);
+          break;
+        }
+        // point 12: match the customer's target from our margin — this version is kept, the next one opens with the new selling
+        from('approved', 'sent');
         await snapshot(c, actor, x, 'revised');
         const m = await matchTarget(c, actor, x, lines, b);
         await set('draft', `, version_no = version_no + 1, approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
           salesman_decided_at = null, needs_manager = false, sent_at = null`);
-        await evt(c, actor, id, `Customer's target matched — revision ${x.version_no} (version ${x.version_no + 1})`, `${m.line}: ${m.from} → ${m.to} (${x.currency} ${m.cut} off our margin)`);
+        await evt(c, actor, id, `Customer's target matched — revision ${x.version_no} (version ${x.version_no + 1})`, `${m.line}: ${m.from} → ${m.to} (${m.cut < 0 ? `raised by ${x.currency} ${-m.cut}` : `${x.currency} ${m.cut} off our margin`})`);
         if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
         break;
       }

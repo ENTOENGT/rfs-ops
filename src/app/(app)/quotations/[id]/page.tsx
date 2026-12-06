@@ -5,6 +5,7 @@ import { QuoteAnswers, QuoteDetails } from '@/components/QuoteDetails';
 import { NegotiatePanel } from '@/components/NegotiatePanel';
 import { routeLabel } from '@/lib/routingRules';
 import { useRouter } from 'next/navigation';
+import { customerView, totalsText, ratesText } from '@/lib/quoteView';
 import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime, fmtMoney } from '@/components/api';
 import { useMe } from '@/components/Shell';
@@ -171,10 +172,16 @@ export default function Quotation({ params }: { params: { id: string } }) {
 
       {edit ? <>
         {d.status !== 'draft' && <div className="msg warn">Saving changes puts this quotation back to draft — it must be approved again.</div>}
-        <QuoteFields f={edit} setF={setEdit} minMargin={d.min_margin_pct} vendorRates={d.vendor_rates} jobNo={d.job_no ?? d.enquiry_ref ?? undefined} routes={d.routes ?? []} />
+        <QuoteFields f={edit} setF={setEdit} minMargin={d.min_margin_pct} vendorRates={d.vendor_rates} jobNo={d.job_no ?? d.enquiry_ref ?? undefined} routes={d.routes ?? []} targets={d.customer_targets ?? []} />
         <div className="form-actions"><button className="btn" onClick={() => setEdit(null)}>Cancel</button>
           <button className="btn primary" onClick={saveEdit}>Save changes</button></div>
       </> : <>
+        {/* 6 Dec: below the customer's own target (e.g. after a better vendor rate) — quote their target, not lower */}
+        {(d.customer_targets ?? []).filter((g: any) => g.below).map((g: any) => <div key={g.route_id ?? 'all'} className="msg warn" role="alert">
+          <b>{g.option_no ? `Option ${g.option_no}: below` : 'Below'} the customer's target.</b> They asked for {g.target_text}; this quotation now gives {fmtMoney(String(g.now), d.currency)} —
+          {' '}{fmtMoney(String(g.gap), d.currency)} less than they asked. Quote their target, not lower: the better rate is our margin.
+          {d.can.edit !== false && ['draft', 'pending_approval', 'approved', 'sent'].includes(d.status) && <button className="btn small primary" style={{ marginLeft: 8 }}
+            onClick={() => act({ action: 'match_target', route_id: g.route_id, target: String(g.target), raise: true }, 'Raised to the customer\'s target.')}>Raise to the customer's target</button>}</div>)}
         <ChargesPanel d={d} buyingView={buyingView} sellingView={sellingView} profitView={profitView} />
         <div className="cols">
         <div>
@@ -224,21 +231,32 @@ function ChargesPanel({ d, buyingView, sellingView, profitView }: { d: any; buyi
     ? d.options.map((o: any) => ({ key: o.id, title: routeLabel(o), o, lines: d.lines.filter((l: any) => l.route_id === o.id) })).filter((g: any) => g.lines.length)
     : [{ key: 'all', title: null, lines: d.lines }];
   const SEC: [string, string][] = [['origin', 'Origin charges'], ['freight', 'Freight'], ['local', 'Local charges']];
-  const mixed = d.lines.some((l: any) => l.sell_currency && l.sell_currency !== cur);
-  const n = 1 + (buyingView ? 1 : 0) + (profitView ? 1 : 0) + (sellingView ? 1 : 0) + (sellingView && mixed ? 1 : 0);
-  const sum = (ls: any[], k: string) => ls.filter((l) => !l.optional).reduce((t, l) => t + Number(l[k] ?? 0), 0);
-  const row = (l: any) => <tr key={l.id} className={l.optional ? 'q-opt' : ''}>
-    <td>{l.description}{l.note && <span className="muted small"> ({l.note})</span>}
-      <div className="muted small">{l.unit_name}{Number(l.quantity) !== 1 && ` × ${Number(l.quantity)}`}{l.optional && ' · if applicable, not in the total'}</div></td>
-    {buyingView && <td className="num">{fmtMoney(l.cost_amount, '')}{Number(l.quantity) !== 1 && <div className="muted small">{fmtMoney(l.cost_rate, '')} each</div>}</td>}
-    {profitView && <td className="small">{l.margin_type === 'percent' ? `${Number(l.margin_value)}%` : l.margin_type === 'amount' ? `+${fmtMoney(l.margin_value, '')}` : <span className="muted">typed</span>}</td>}
-    {sellingView && mixed && <td className="num small">{l.sell_currency && l.sell_currency !== cur ? fmtMoney(String(Number(l.sell_original) * Number(l.quantity)), l.sell_currency) : <span className="muted">—</span>}</td>}
-    {sellingView && <td className="num">{fmtMoney(l.sell_amount, '')}{Number(l.quantity) !== 1 && <div className="muted small">{fmtMoney(l.sell_rate, '')} each</div>}</td>}</tr>;
-  return <div className="panel q-charges"><h2>Charges <span className="muted small">({cur}, excluding VAT)</span></h2>
+  const n = 1 + (buyingView ? 1 : 0) + (profitView ? 1 : 0) + (sellingView ? 1 : 0);
+  // 6 Dec: every figure in the charge's OWN currency (freight USD, local charges AED) — never an AED amount under a USD heading
+  const costOf = (l: any): [string, number] => (l.cost_currency && l.cost_original != null ? [l.cost_currency, Number(l.cost_original) * Number(l.quantity)] : [cur, Number(l.cost_amount ?? 0)]);
+  const sellOf = (l: any): [string, number] => (l.sell_currency ? [l.sell_currency, Number(l.sell_original) * Number(l.quantity)] : [cur, Number(l.sell_amount ?? 0)]);
+  const byCur = (ls: any[], f: (l: any) => [string, number]) => { const m = new Map<string, number>();
+    for (const l of ls) { if (l.optional) continue; const [c, v] = f(l); m.set(c, (m.get(c) ?? 0) + Math.round(v * 100)); }
+    return [...m].sort(([a], [b]) => (a === cur ? -1 : b === cur ? 1 : a.localeCompare(b))).map(([c, v]) => fmtMoney((v / 100).toFixed(2), c)).join(' + '); };
+  const base = (ls: any[], k: string) => ls.filter((l) => !l.optional).reduce((t, l) => t + Number(l[k] ?? 0), 0);
+  const allIn = (ls: any[], f: (l: any) => [string, number], k: string, tail = ' all in') => (ls.some((l) => !l.optional && f(l)[0] !== cur)
+    ? <div className="muted small">= {fmtMoney(base(ls, k).toFixed(2), cur)}{tail}</div> : null);   // only when another currency is in it
+  const each = (c: string, rate: unknown, q: unknown) => (Number(q) !== 1 ? <div className="muted small">{fmtMoney(rate as string, c)} each</div> : null);
+  const row = (l: any) => { const [cc, cv] = costOf(l), [sc, sv] = sellOf(l);
+    return <tr key={l.id} className={l.optional ? 'q-opt' : ''}>
+      <td>{l.description}{l.note && <span className="muted small"> ({l.note})</span>}
+        <div className="muted small">{l.unit_name}{Number(l.quantity) !== 1 && ` × ${Number(l.quantity)}`}{l.optional && ' · if applicable, not in the total'}</div></td>
+      {buyingView && <td className="num">{fmtMoney(cv.toFixed(2), cc)}{each(cc, cc === cur ? l.cost_rate : l.cost_original, l.quantity)}
+        {cc !== cur && <div className="muted small">= {fmtMoney(l.cost_amount, cur)}</div>}</td>}
+      {profitView && <td className="small">{l.margin_type === 'percent' ? `${Number(l.margin_value)}%` : l.margin_type === 'amount' ? `+${fmtMoney(l.margin_value, cur)}` : <span className="muted">fixed price</span>}</td>}
+      {sellingView && <td className="num">{fmtMoney(sv.toFixed(2), sc)}{each(sc, sc === cur ? l.sell_rate : l.sell_original, l.quantity)}
+        {sc !== cur && <div className="muted small">= {fmtMoney(l.sell_amount, cur)}</div>}</td>}</tr>; };
+  const oldLocal = buyingView && cur !== 'AED' && d.lines.some((l: any) => l.section === 'local' && !(l.cost_currency && l.cost_original != null));
+  const seen = sellingView ? customerView(d.lines, cur) : null;
+  return <div className="panel q-charges"><h2>Charges <span className="muted small">(excluding VAT)</span></h2>
+    {oldLocal && <div className="msg warn small">Some local charges have no currency of their own, so their figures count as {cur}. If they are AED amounts, press Edit — the form offers "They are AED amounts".</div>}
     <div className="table-wrap"><table className="t">
-      <thead><tr><th>Charge</th>
-        {buyingView && <th className="num">Cost</th>}{profitView && <th>Margin</th>}
-        {sellingView && mixed && <th className="num">Customer sees</th>}{sellingView && <th className="num">Selling ({cur})</th>}</tr></thead>
+      <thead><tr><th>Charge</th>{buyingView && <th className="num">Cost</th>}{profitView && <th>Margin</th>}{sellingView && <th className="num">Selling (what the customer sees)</th>}</tr></thead>
       {groups.map((g) => <tbody key={g.key}>
         {g.title && <tr className="q-opt-head"><td colSpan={n}>{g.title}{d.selected_route_id === g.key && <b style={{ color: '#22543D' }}> — chosen</b>}
           {d.revised_options?.includes(g.key) && <span className="badge" style={{ background: '#D97706', marginLeft: 8 }}>Revised in revision {d.version_no - 1}</span>}</td></tr>}
@@ -246,17 +264,15 @@ function ChargesPanel({ d, buyingView, sellingView, profitView }: { d: any; buyi
           return ls.length ? [<tr key={k} className="q-sec"><td colSpan={n}>{name}</td></tr>, ...ls.map(row)] : []; })}
         {g.lines.filter((l: any) => l.optional).map(row)}
         {(buyingView || sellingView) && <tr className="q-sum"><td>{g.title ? `Option ${g.o.option_no} total` : 'Total'}</td>
-          {buyingView && <td className="num">{fmtMoney(String(sum(g.lines, 'cost_amount')), '')}</td>}
-          {profitView && <td className="small">{(() => { const sl = sum(g.lines, 'sell_amount'), m = sl - sum(g.lines, 'cost_amount'); return sl > 0 ? `${(m / sl * 100).toFixed(1)}%` : ''; })()}</td>}
-          {sellingView && mixed && <td />}
-          {sellingView && <td className="num">{fmtMoney(String(sum(g.lines, 'sell_amount')), cur)}</td>}</tr>}
+          {buyingView && <td className="num">{byCur(g.lines, costOf)}{allIn(g.lines, costOf, 'cost_amount')}</td>}
+          {profitView && <td className="small">{(() => { const sl = base(g.lines, 'sell_amount'), m = sl - base(g.lines, 'cost_amount'); return sl > 0 ? `${(m / sl * 100).toFixed(1)}%` : ''; })()}</td>}
+          {sellingView && <td className="num">{byCur(g.lines, sellOf)}{allIn(g.lines, sellOf, 'sell_amount')}</td>}</tr>}
       </tbody>)}
     </table></div>
     <dl className="kv q-totals">
-      {d.totals.cost_total !== undefined && <><dt>Total cost</dt><dd>{fmtMoney(d.totals.cost_total, cur)}</dd></>}
-      {d.totals.sell_total !== undefined && <><dt>Total to customer</dt><dd><b>{fmtMoney(d.totals.sell_total, cur)}</b>
-        {d.round_off && Number(d.round_off.total) !== 0 && <div className="muted small" title="The customer copy, email and answer page show each total to the nearest 10. The difference is inside the biggest line; no rounding line is shown to the customer.">
-          Customer sees it rounded: {fmtMoney(String(Number(d.totals.sell_total) + Number(d.round_off.total)), cur)} (round-off {Number(d.round_off.total) > 0 ? '+' : ''}{Number(d.round_off.total).toFixed(2)})</div>}</dd></>}
+      {d.totals.cost_total !== undefined && <><dt>Total cost</dt><dd>{byCur(d.lines, costOf)}{allIn(d.lines, costOf, 'cost_amount', ' all in, at the rates used')}</dd></>}
+      {seen && <><dt>Total to customer</dt><dd><b>{totalsText(seen.totals(undefined))}</b>
+        <div className="muted small">As the customer sees it (each currency to the nearest 10){seen.totals(undefined).consolidated ? ` · all in ${fmtMoney(seen.totals(undefined).consolidated!.amount, cur)} at ${ratesText(seen.totals(undefined))}` : ''}</div></dd></>}
       {d.totals.margin !== undefined && <><dt>Margin</dt><dd>{fmtMoney(d.totals.margin, cur)}{d.totals.margin_pct !== null && ` (${d.totals.margin_pct}%)`}
         {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}% — needs approval</span>}</dd></>}
     </dl>

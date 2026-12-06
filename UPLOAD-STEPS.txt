@@ -1,8 +1,10 @@
-Commit 6 (Awaiting Cargo Details, quotation layout, requotation check, page numbers, digital-document line, Outlook app)
+Commits 7 + 8 together (local charges stay in AED; currency-aware quotation page; customer target never undercut;
+buying and selling exchange rates for import and export)
 
-Upload Commit 5 Part C first if you have not yet.
-1. In Supabase, SQL Editor: open db/migrations/057_cargo_awaited.sql from this zip, paste it, press Run.
-   (Safe to run twice. Adds the new stage and one column; no data is removed.)
-2. Upload all other files in this zip to GitHub in ONE commit (keep the folders), message:
-   Commit 6
-3. Wait for Netlify to finish the deploy.
+Use this ONE zip instead of rfs-commit7.zip and rfs-commit8.zip. No SQL. Commit 6 must already be uploaded.
+1. Upload all files in this zip to GitHub in ONE commit (keep the folders), message:
+   Commits 7 and 8
+2. Wait for Netlify to finish the deploy.
+3. Open each quotation that already has local charges on a USD quotation, press Edit, then press
+   "They are AED amounts" (yellow note), check the figures and Save.
+4. Settings > Exchange rates - buying and selling: fill in the rates you want (blank = the general rate).

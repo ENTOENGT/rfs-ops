@@ -357,6 +357,9 @@ export async function vendorRequestAction(actor: Actor, id: string, b: any, clie
         and x.status in ('draft','pending_approval','approved','sent')`, [id], c);
       if (used.length) await evt(c, actor, id, 'Check the quotations using this rate', used.map((u) => u.quote_no).join(', '));
       if (r.job_file_id) await (await import('./notify')).notifyGroup(c, actor, r.job_file_id, 'rate_updated', `${r.request_no} version ${r.rate_version + 1}`, { vendorRequestId: id });
+      // 6 Dec: the vendor came down — if the customer gave a target, remind to quote the target (not lower)
+      if (r.job_file_id && Number(now.quoted_cost) < Number(r.quoted_cost))
+        await (await import('./negotiate')).targetReminder(c, actor, r.job_file_id, id, `${r.request_no}: vendor now ${r.currency} ${now.quoted_cost} (was ${r.quoted_cost})`);
       return;
     }
     const to = String(b.status ?? '');

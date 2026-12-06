@@ -11,7 +11,7 @@
  *     (or a revised rate if one was already in), in their name, with history. Or Dismiss. Nothing is saved by the AI itself.
  *  4. A reply with no price ("we will revert") is noted as such; the request keeps waiting.
  */
-import { fxRate } from '../lib/currency';
+import { fxRate, fxFor } from '../lib/currency';
 import { Actor } from './auth';
 import { ApiError, Db, bad, forbidden, notFound, one, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
@@ -197,7 +197,7 @@ export async function readQuote(actor: Actor, emailId: string) {
   const old = await one(`select * from ai_suggestions where email_id = $1 and kind = 'quote'`, [emailId]);
   if (old) return { suggestion: old };                                    // read once
   const r = await one(`select r.*, v.name vendor_name from vendor_requests r join vendors v on v.id = r.vendor_id where r.id = $1`, [e.vendor_request_id]);
-  const f = await one('select enquiry_ref, job_no, mode, port_of_loading, port_of_discharge, origin, destination, gross_weight_kg, volume_cbm from job_files where id = $1', [e.job_file_id]);
+  const f = await one('select enquiry_ref, job_no, mode, direction, port_of_loading, port_of_discharge, origin, destination, gross_weight_kg, volume_cbm from job_files where id = $1', [e.job_file_id]);
 
   const body = (await emailText(e)).slice(0, 12000);
   const box = e.attachment_count && e.message_id
@@ -228,7 +228,8 @@ Leave a field out when the email does not say it — never write "not stated", "
     quantity: num(l?.quantity) ?? 1, amount: num(l?.amount), currency: String(l?.currency ?? '').trim().toUpperCase().slice(0, 3) || null,
   })).filter((l: any) => l.amount !== null);
   const charges = chargesOf(x?.charges);
-  const fx = Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)]));
+  // 6 Dec: a vendor's lines in other currencies are what we pay — the BUYING rate for this shipment's direction
+  const fx = fxFor(Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)])), f?.direction, 'buy');
   const t = settleTotal(num(x?.total), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges, fx);
   const { total, currency } = t;
   const hasRate = !!x?.has_rate && total !== null;

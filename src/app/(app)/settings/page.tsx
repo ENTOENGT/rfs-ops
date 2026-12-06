@@ -178,6 +178,22 @@ export default function Settings() {
         <div className="form-actions"><button className="btn primary" onClick={() => run(() => api('/api/settings', { method: 'PUT', body: f }), 'Settings saved')}>Save settings</button></div>
       </div>
 
+      {/* 6 Dec: buying and selling rates, for imports and exports — blank uses the general rate above */}
+      <div className="panel">
+        <h2>Exchange rates — buying and selling</h2>
+        <p className="muted small" style={{ marginTop: 0 }}>How many AED for 1 unit. <b>Buying</b> converts what we pay (agent and local-charge costs); <b>selling</b> converts what the customer pays
+          (a charge shown in another currency, the all-in total). Exports and cross trade use the export rates; imports and others the import rates. Leave blank to use the general rate above.</p>
+        <div className="table-wrap"><table className="t" style={{ maxWidth: 760 }}>
+          <thead><tr><th>Currency</th><th className="num">Import · buying</th><th className="num">Import · selling</th><th className="num">Export · buying</th><th className="num">Export · selling</th></tr></thead>
+          <tbody>{CURRENCIES.filter(([c]) => c !== 'AED').map(([c, n]) => <tr key={c}><td>1 {c} <span className="muted small">({n}, general {f[`fx_${c}`] || '—'})</span></td>
+            {(['import_buy', 'import_sell', 'export_buy', 'export_sell'] as const).map((k) => <td key={k} className="num">
+              <input type="number" step="any" style={{ width: 110, textAlign: 'right' }} placeholder={f[`fx_${c}`] ? String(f[`fx_${c}`]) : ''} aria-label={`${k.replace('_', ' ')} ${c}`}
+                value={f[`fx_${k}_${c}`] ?? ''} onChange={(e) => setF({ ...f, [`fx_${k}_${c}`]: e.target.value })} /></td>)}</tr>)}</tbody>
+        </table></div>
+        <div className="form-actions"><button className="btn primary" onClick={() => run(() => api('/api/settings', { method: 'PUT',
+          body: Object.fromEntries(Object.entries(f).filter(([k]) => /^fx_(import|export)_(buy|sell)_[A-Z]{3}$/.test(k))) }), 'Exchange rates saved')}>Save exchange rates</button></div>
+      </div>
+
       <div className="panel">
         <h2>Tracking links</h2>
         <p className="muted small" style={{ marginTop: 0 }}>The "Track" buttons on a shipment open the line's own tracking page. One line each: <b>Name | words in the line name | web address</b> with <b>{'{number}'}</b> where

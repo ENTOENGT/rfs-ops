@@ -55,7 +55,7 @@ export function NegotiatePanel({ d, act }: { d: any; act: (b: any, done: string)
         <table className="t compact" style={{ marginTop: 8 }}><tbody>
           <tr><td>Our selling now</td><td className="num">{n(p.now.sell)}</td><td className="muted small">margin {n(p.now.margin)} ({p.now.margin_pct ?? '—'}%)</td></tr>
           <tr><td>Our cost (vendors)</td><td className="num">{n(p.now.cost)}</td><td /></tr>
-          <tr><td><b>Customer's target</b></td><td className="num"><b>{n(p.target)}</b></td><td className="muted small">{n(p.match.cut)} below our price</td></tr>
+          <tr><td><b>Customer's target</b></td><td className="num"><b>{n(p.target)}</b></td><td className="muted small">{p.match.cut >= 0 ? `${n(p.match.cut)} below our price` : `${n(-p.match.cut)} ABOVE our price — quote their target, not lower`}</td></tr>
         </tbody></table>
         <p className="small"><b>{p.advice}</b></p>
         {p.now.sell > p.target && <div className="grid g2" style={{ alignItems: 'start' }}>
