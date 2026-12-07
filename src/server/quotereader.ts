@@ -11,6 +11,7 @@
  *     (or a revised rate if one was already in), in their name, with history. Or Dismiss. Nothing is saved by the AI itself.
  *  4. A reply with no price ("we will revert") is noted as such; the request keeps waiting.
  */
+import type { PoolClient } from 'pg';
 import { fxRate, fxFor } from '../lib/currency';
 import { Actor } from './auth';
 import { ApiError, Db, bad, forbidden, notFound, one, q, tx } from './db';
@@ -19,7 +20,7 @@ import { readAttachments } from './attachments';
 import { emailText } from './agent';
 import { event, loadFile } from './jobfiles';
 import { isCurrency } from '../lib/currency';
-import { CHARGE_SECTIONS } from '../lib/commercialRules';
+import { CHARGE_SECTIONS, PRE_CONFIRM } from '../lib/commercialRules';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const PUBLIC = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'live.com', 'icloud.com', 'me.com', 'aol.com', 'msn.com',
@@ -125,12 +126,14 @@ const TOOL = {
       inclusions: { type: 'string' }, exclusions: { type: 'string', description: 'What is not included (subject to, excluding…), short.' },
       quote: { type: 'string', description: 'The few words in the email that give the price (copied, max 160 characters).' },
       summary: { type: 'string', description: 'One short sentence: what the vendor offers.' },
+      port_of_loading: { type: 'string', description: 'The port / airport of loading the vendor quotes from (the first option\'s), when they name it, e.g. "Nhava Sheva", "Shanghai". Never an address.' },
+      origin: { type: 'string', description: 'The origin place (city, country) the vendor quotes from, when they name it.' },
       options: { type: 'array', description: 'ONLY when they offer two or more different choices for this shipment (two lines, direct and via, two loading ports, two services): every choice, the first one included, in their order. Leave out when there is one offer.',
         items: { type: 'object', properties: {
           label: { type: 'string', description: 'What makes this choice different, in a few words, e.g. "MSC direct", "CMA CGM via Colombo", "from Mundra". The customer sees it: never the agent\'s own company name or prices' },
           total: { type: 'number' }, currency: { type: 'string' }, carrier: { type: 'string' }, routing: { type: 'string' },
           transit_days: { type: 'integer' }, free_days: { type: 'integer' }, etd: { type: 'string', description: 'YYYY-MM-DD' }, valid_until: { type: 'string', description: 'YYYY-MM-DD' },
-          port_of_loading: { type: 'string', description: 'Only when this choice loads at another port than asked' }, port_of_discharge: { type: 'string', description: 'Only when it discharges at another port than asked' },
+          port_of_loading: { type: 'string', description: 'The port / airport of loading of this choice, when the vendor names it' }, port_of_discharge: { type: 'string', description: 'Only when it discharges at another port than asked' },
           charges: { type: 'array', items: { type: 'object', properties: { section: { type: 'string', enum: CHARGE_SECTIONS.map(([k]) => k) }, description: { type: 'string' }, basis: { type: 'string' },
             quantity: { type: 'number' }, amount: { type: 'number' }, currency: { type: 'string' } }, required: ['section', 'description', 'amount', 'currency'] } },
         }, required: ['label', 'total', 'currency'] } },
@@ -144,7 +147,7 @@ const TERMINAL = /\b(dp\s*world|ad\s*ports?|abu\s*dhabi\s*ports?|khalifa\s*port|
 export const lineOnly = (v: string | null) => (v && TERMINAL.test(v) ? null : v);
 
 /** Raised when the reading changes: suggestions read the old way (not yet saved) are read again. */
-const QUOTE_V = 2;
+const QUOTE_V = 3;                                                  // 3: the port of loading and origin (7 Dec)
 const NOT_SAID = /^\s*(not\s+(stated|mentioned|given|specified|provided|included)|n\/?a|none|nil|-+)\b/i;
 /** "Not stated in reply" and the like are no answer; "Direct (no transhipment stated)" → "Direct". */
 export const blank = (v: string | null) => { if (!v || NOT_SAID.test(v)) return null; const s = v.replace(/\s*\([^)]*\b(not|no)\b[^)]*\bstated\)/i, '').trim(); return s || null; };
@@ -241,7 +244,7 @@ Leave a field out when the email does not say it — never write "not stated", "
     v: QUOTE_V, quoted_cost: total, currency, currency_ok: isCurrency(currency), charges: isCurrency(currency) ? t.lines : [], charges_seen: charges, note: t.note,
     transit_days: int(x?.transit_days, 365), free_days: int(x?.free_days, 365), etd: date(x?.etd), routing: blank(txt(x?.routing, 300)), carrier: lineOnly(blank(txt(x?.carrier, 120))),
     rate_valid_until: date(x?.valid_until), vendor_reference: ref, inclusions: blank(txt(x?.inclusions, 2000)), exclusions: blank(txt(x?.exclusions, 2000)),
-    quote: txt(x?.quote, 200),
+    quote: txt(x?.quote, 200), pol: blank(txt(x?.port_of_loading, 80)), origin: blank(txt(x?.origin, 120)),
   } : { v: QUOTE_V };
   // 24 Nov (migration 043): the vendor's options, each its own rate — the person picks which go on the quotation
   if (hasRate && Array.isArray(x?.options) && x.options.length >= 2) {
@@ -288,10 +291,96 @@ export async function quoteBox(actor: Actor, fileId: string) {
     where e.job_file_id = $1 and e.direction = 'in' and r.service = 'rate' and r.status in ('requested', 'quoted')
       and not exists (select 1 from ai_suggestions s where s.email_id = e.id and s.kind = 'quote') order by e.sent_at desc nulls last limit 8`, [fileId])
     .then((rs) => rs.filter((m: any) => !isBounce(m)).slice(0, 5));          // a bounce linked before 23 Nov is not read
-  return { allowed: true, configured: aiConfig().ready, open, no_rate: noRate, unread };
+  // 7 Dec: a rate saved with only some of the vendor's options — the others can still be added (until the customer confirms)
+  const f = await one('select stage from job_files where id = $1', [fileId]);
+  const left = [];
+  if (PRE_CONFIRM.includes(f?.stage ?? '')) {
+    for (const s of await q(`select s.id, s.job_file_id, s.vendor_request_id, s.answers, s.applied_keys, r.request_no, v.name vendor_name
+        from ai_suggestions s join vendor_requests r on r.id = s.vendor_request_id join vendors v on v.id = r.vendor_id
+        where s.job_file_id = $1 and s.kind = 'quote' and s.status = 'applied' and jsonb_array_length(coalesce(s.answers->'options', '[]')) >= 2
+        order by s.decided_at desc`, [fileId])) {
+      const used = await usedOptions(s);
+      const options = (s.answers.options as any[]).map((o, i) => ({ i, label: o.label, carrier: o.carrier ?? null, routing: o.routing ?? null, transit_days: o.transit_days ?? null,
+        quoted_cost: o.quoted_cost, currency: o.currency, pol: o.pol ?? null })).filter((o) => !used.has(o.i));
+      if (options.length) left.push({ id: s.id, request_no: s.request_no, vendor_name: s.vendor_name, options });
+    }
+  }
+  return { allowed: true, configured: aiConfig().ready, open, no_rate: noRate, unread, left };
 }
 
 // ------------------------------------------------------------------ 3. Save rate / Dismiss
+/** The rate-request fields from what the person checked (or one of the vendor's options). */
+function fieldsOf(o: any, ch: any[], useCharges: boolean) {
+  const fields: any = { quoted_cost: String(num(o.quoted_cost)), currency: String(o.currency).toUpperCase() };
+  for (const k of ['transit_days', 'free_days']) fields[k] = o[k] === '' || o[k] === null || o[k] === undefined ? null : o[k];
+  for (const k of ['etd', 'routing', 'carrier', 'rate_valid_until', 'vendor_reference', 'inclusions', 'exclusions']) fields[k] = o[k] ?? null;
+  // the charge lines only when kept as the AI read them (adding up to the rate; point 10: other currencies at their exchange rate)
+  const sum = Math.round(ch.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate ?? 1) * 100, 0)) / 100;
+  if (useCharges && ch.length && sum === num(o.quoted_cost) && ch.every((l) => l.currency === fields.currency || Number(l.exchange_rate) > 0)) {
+    fields.charges = ch.map((l) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: String(l.exchange_rate ?? 1) }));
+    delete fields.quoted_cost;
+  }
+  return fields;
+}
+
+/** One of the vendor's options as its own route option + rate request (migration 043). Returns "VR-… (option n: label)". */
+async function newOption(c: PoolClient, actor: Actor, fileId: string, requestId: string, o: any, useCharges: boolean) {
+  const { addOption } = await import('./routing');
+  const { vendorRequestAction } = await import('./vendorreqs');
+  const full = await one(`select r.*, v.name vendor_name from vendor_requests r join vendors v on v.id = r.vendor_id where r.id = $1`, [requestId], c);
+  const fr = await one('select * from job_files where id = $1', [fileId], c);
+  const from = await one('select * from vendor_requests where id = $1', [requestId], c);   // option 1 exists once the first addOption ran
+  const base = from.route_id ? await one('select * from enquiry_routes where id = $1', [from.route_id], c) : null;
+  const route = await addOption(c, actor, fr, {
+    origin_country: base?.origin_country ?? undefined, origin_city: base?.origin_city ?? fr.origin ?? undefined,
+    pol: o.pol ?? base?.pol ?? fr.port_of_loading ?? undefined, destination_country: base?.destination_country ?? undefined,
+    destination_city: base?.destination_city ?? fr.destination ?? undefined, pod: o.pod ?? base?.pod ?? fr.port_of_discharge ?? undefined,
+    mode: base?.mode ?? fr.mode ?? undefined, cargo_description: base?.cargo_description ?? fr.cargo_description ?? undefined,
+    label: String(o.label).slice(0, 200) });   // the customer sees it: never the vendor's name
+  const nr = await one(`insert into vendor_requests (request_no, vendor_id, job_file_id, department_id, service, description, currency, created_by, rate_source, route_id, team_id)
+      values ('VR-' || nextval('vendor_request_no_seq'), $1, $2, $3, 'rate', $4, $5, $6, $7, $8, $9) returning id, request_no`,
+    [full.vendor_id, fileId, full.department_id, `${o.label} — option ${route.option_no}, from ${full.vendor_name}'s reply to ${full.request_no}\n\n${String(full.description ?? '').slice(0, 1500)}`,
+     String(o.currency).toUpperCase(), actor.id, full.rate_source, route.id, full.team_id], c);
+  await c.query(`insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1, $2, $3, $4, $5)`,
+    [nr.id, 'Request created', `Another option the vendor gave in the reply to ${full.request_no} (AI reading, checked)`, actor.id, actor.full_name]);
+  await vendorRequestAction(actor, nr.id, { status: 'quoted', ...fieldsOf(o, o.charges ?? [], useCharges) }, c);
+  return `${nr.request_no} (option ${route.option_no}: ${o.label})`;
+}
+
+/**
+ * 7 Dec: the port of loading and origin are not asked from the customer — the vendor's email gives them. Empty ones on the
+ * enquiry (and on the rate's route option) are filled from the saved rate; a different port is only noted, never overwritten.
+ */
+async function fillPlace(c: Db, actor: Actor, fileId: string, requestId: string, v: any) {
+  const pol = typeof v.pol === 'string' && v.pol.trim() ? v.pol.trim().slice(0, 120) : null;
+  const origin = typeof v.origin === 'string' && v.origin.trim() ? v.origin.trim().slice(0, 120) : null;
+  if (!pol && !origin) return;
+  const f = await one('select port_of_loading, origin from job_files where id = $1', [fileId], c);
+  const set: [string, string, string][] = [];
+  if (pol && !f.port_of_loading) set.push(['port_of_loading', pol, 'Port of loading']);
+  if (origin && !f.origin) set.push(['origin', origin, 'Origin']);
+  if (set.length) {
+    await c.query(`update job_files set ${set.map(([k], i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() where id = $1`, [fileId, ...set.map(([, x]) => x)]);
+    for (const [, x, label] of set) await event(c, actor, fileId, { kind: 'edit', title: `${label} taken from the vendor's email`, field: label, new_value: x });
+  }
+  if (pol && f.port_of_loading && f.port_of_loading.trim().toLowerCase() !== pol.toLowerCase()) {
+    await event(c, actor, fileId, { kind: 'note', title: `The vendor quotes from ${pol}; the enquiry says ${f.port_of_loading} — check before quoting` });
+  }
+  const r = await one('select route_id from vendor_requests where id = $1', [requestId], c);
+  if (r?.route_id) await c.query(`update enquiry_routes set pol = coalesce(pol, $2), origin_city = coalesce(origin_city, $3), updated_at = now()
+    where id = $1 and (pol is null or origin_city is null)`, [r.route_id, pol, origin]);
+}
+
+/** Which of the vendor's options are already on the enquiry: recorded when saved (option:N), else the same vendor's rate at that price. */
+async function usedOptions(s: any, db?: Db) {
+  const rec = (Array.isArray(s.applied_keys) ? s.applied_keys : []).map((k: unknown) => /^option:(\d+)$/.exec(String(k))?.[1]).filter(Boolean).map(Number);
+  if (rec.length) return new Set<number>(rec);
+  const opts: any[] = s.answers?.options ?? [];
+  const rates = await q(`select quoted_cost, currency from vendor_requests where job_file_id = $1 and service = 'rate' and status <> 'cancelled'
+    and vendor_id = (select vendor_id from vendor_requests where id = $2)`, [s.job_file_id, s.vendor_request_id], db);
+  return new Set<number>(opts.map((o, i) => (rates.some((r: any) => Number(r.quoted_cost) === Number(o.quoted_cost) && r.currency === o.currency) ? i : -1)).filter((i) => i >= 0));
+}
+
 export async function applyQuote(actor: Actor, id: string, b: any) {
   if (!isUuid(id)) throw notFound('Suggestion');
   if (!canRead(actor)) throw forbidden('Only people who handle rate requests and see cost can save a rate');
@@ -309,18 +398,6 @@ export async function applyQuote(actor: Actor, id: string, b: any) {
   const v = { ...base, ...(b?.rate ?? {}) };
   if (num(v.quoted_cost) === null) throw bad('Enter the rate');
   if (!isCurrency(v.currency)) throw bad('Rate currency: AED, USD, EUR, INR or CNY');
-  const fieldsOf = (o: any, ch: any[], useCharges: boolean) => {
-    const fields: any = { quoted_cost: String(num(o.quoted_cost)), currency: String(o.currency).toUpperCase() };
-    for (const k of ['transit_days', 'free_days']) fields[k] = o[k] === '' || o[k] === null || o[k] === undefined ? null : o[k];
-    for (const k of ['etd', 'routing', 'carrier', 'rate_valid_until', 'vendor_reference', 'inclusions', 'exclusions']) fields[k] = o[k] ?? null;
-    // the charge lines only when kept as the AI read them (adding up to the rate; point 10: other currencies at their exchange rate)
-    const sum = Math.round(ch.reduce((t, l) => t + Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate ?? 1) * 100, 0)) / 100;
-    if (useCharges && ch.length && sum === num(o.quoted_cost) && ch.every((l) => l.currency === fields.currency || Number(l.exchange_rate) > 0)) {
-      fields.charges = ch.map((l) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: String(l.exchange_rate ?? 1) }));
-      delete fields.quoted_cost;
-    }
-    return fields;
-  };
   const fields = fieldsOf(v, Array.isArray(base.charges) ? base.charges : [], !!b?.use_charges);
   const extra: number[] = [...new Set<number>((Array.isArray(b?.extra) ? b.extra : []).filter((i: unknown) => Number.isInteger(i) && opts[i as number] && i !== mainNo))];
   for (const i of extra) if (!isCurrency(opts[i].currency)) throw bad(`${opts[i].label}: the rate currency must be AED, USD, EUR, INR or CNY`);
@@ -329,35 +406,15 @@ export async function applyQuote(actor: Actor, id: string, b: any) {
   await tx(async (c) => {
     if (r.status === 'requested') await vendorRequestAction(actor, r.id, { status: 'quoted', ...fields }, c);
     else await vendorRequestAction(actor, r.id, { what: 'revise_rate', note: 'New rate from the vendor\'s email (AI suggestion, checked)', ...fields }, c);
+    await fillPlace(c, actor, s.job_file_id, r.id, v);
     if (extra.length) {
       const f = await loadFile(actor, s.job_file_id, c);
       const { canEdit } = await import('./jobfiles');
       if (!canEdit(actor, f)) throw forbidden('You cannot add options to this enquiry');
-      const { addOption } = await import('./routing');
-      const full = await one(`select r.*, v.name vendor_name from vendor_requests r join vendors v on v.id = r.vendor_id where r.id = $1`, [r.id], c);
-      for (const i of extra) {
-        const o = opts[i];
-        const fr = await one('select * from job_files where id = $1', [f.id], c);
-        const from = await one('select * from vendor_requests where id = $1', [r.id], c);   // option 1 now exists (made by the first addOption)
-        const base = from.route_id ? await one('select * from enquiry_routes where id = $1', [from.route_id], c) : null;
-        const route = await addOption(c, actor, fr, {
-          origin_country: base?.origin_country ?? undefined, origin_city: base?.origin_city ?? fr.origin ?? undefined,
-          pol: o.pol ?? base?.pol ?? fr.port_of_loading ?? undefined, destination_country: base?.destination_country ?? undefined,
-          destination_city: base?.destination_city ?? fr.destination ?? undefined, pod: o.pod ?? base?.pod ?? fr.port_of_discharge ?? undefined,
-          mode: base?.mode ?? fr.mode ?? undefined, cargo_description: base?.cargo_description ?? fr.cargo_description ?? undefined,
-          label: String(o.label).slice(0, 200) });   // the customer sees it: never the vendor's name
-        const nr = await one(`insert into vendor_requests (request_no, vendor_id, job_file_id, department_id, service, description, currency, created_by, rate_source, route_id, team_id)
-            values ('VR-' || nextval('vendor_request_no_seq'), $1, $2, $3, 'rate', $4, $5, $6, $7, $8, $9) returning id, request_no`,
-          [full.vendor_id, f.id, full.department_id, `${o.label} — option ${route.option_no}, from ${full.vendor_name}'s reply to ${full.request_no}\n\n${String(full.description ?? '').slice(0, 1500)}`,
-           String(o.currency).toUpperCase(), actor.id, full.rate_source, route.id, full.team_id], c);
-        await c.query(`insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1, $2, $3, $4, $5)`,
-          [nr.id, 'Request created', `Another option the vendor gave in the reply to ${full.request_no} (AI reading, checked)`, actor.id, actor.full_name]);
-        await vendorRequestAction(actor, nr.id, { status: 'quoted', ...fieldsOf(o, o.charges ?? [], b?.use_charges !== false) }, c);
-        added.push(`${nr.request_no} (option ${route.option_no}: ${o.label})`);
-      }
+      for (const i of extra) added.push(await newOption(c, actor, f.id, r.id, opts[i], b?.use_charges !== false));
     }
     await c.query(`update ai_suggestions set status = 'applied', applied_keys = $2, decided_by = $3, decided_at = now() where id = $1`,
-      [id, JSON.stringify([...Object.keys(fields), ...(added.length ? ['options'] : [])]), actor.id]);
+      [id, JSON.stringify([...Object.keys(fields), ...(added.length ? ['options'] : []), ...(opts.length ? [mainNo ?? 0, ...extra].map((i) => `option:${i}`) : [])]), actor.id]);
     await c.query(`insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1, $2, $3, $4, $5)`,
       [r.id, 'Rate filled in from the vendor\'s email (AI suggestion, checked)', `${fields.currency} ${num(v.quoted_cost)}${added.length ? ` — other options added: ${added.join(', ')}` : ''}`, actor.id, actor.full_name]);
     await event(c, actor, s.job_file_id, { kind: 'note', title: `Rate saved from the vendor's email — ${r.request_no}`, new_value: added.length ? `Also as options: ${added.join(', ')}` : 'AI suggestion, checked' });
@@ -397,4 +454,36 @@ export async function addSplitUp(actor: Actor, id: string) {
   await vendorRequestAction(actor, r.id, { what: 'revise_rate', note: 'Split-up added from the vendor\'s email (read by AI)', currency: r.currency,
     charges: o.charges.map((l: any) => ({ section: l.section, description: l.description, basis: l.basis, quantity: String(l.quantity), amount: String(l.amount), currency: l.currency, exchange_rate: String(l.exchange_rate ?? 1) })) });
   return { ok: true, lines: o.charges.length };
+}
+
+/**
+ * 7 Dec: the vendor gave two options and only one was ticked when the rate was saved — add another one now, as its own option
+ * with its own rate (the same as ticking it at the time). Allowed until the customer confirms.
+ */
+export async function addLeftOption(actor: Actor, id: string, b: any) {
+  if (!isUuid(id)) throw notFound('Suggestion');
+  if (!canRead(actor)) throw forbidden('Only people who handle rate requests and see cost can add a vendor\'s option');
+  const i = Number(b?.option);
+  const added = await tx(async (c) => {
+    const s = await one(`select * from ai_suggestions where id = $1 and kind = 'quote' for update`, [id], c);
+    if (!s) throw notFound('Suggestion');
+    if (s.status !== 'applied') throw bad('Save the vendor\'s rate first');
+    const opts: any[] = Array.isArray(s.answers?.options) ? s.answers.options : [];
+    if (!Number.isInteger(i) || !opts[i]) throw bad('Choose the option to add');
+    const used = await usedOptions(s, c);
+    if (used.has(i)) throw bad(`${opts[i].label} is already on this enquiry`);
+    if (!isCurrency(opts[i].currency)) throw bad(`${opts[i].label}: the rate currency must be AED, USD, EUR, INR or CNY`);
+    const f = await loadFile(actor, s.job_file_id, c, true);
+    const { canEdit } = await import('./jobfiles');
+    if (!canEdit(actor, f)) throw forbidden('You cannot add options to this enquiry');
+    const r = await one('select id, request_no from vendor_requests where id = $1', [s.vendor_request_id], c);
+    const one_ = await newOption(c, actor, f.id, r.id, opts[i], true);
+    await c.query(`update ai_suggestions set applied_keys = $2 where id = $1`,
+      [id, JSON.stringify([...(Array.isArray(s.applied_keys) ? s.applied_keys.filter((k: unknown) => !/^option:/.test(String(k))) : []), ...[...used, i].map((n) => `option:${n}`)])]);
+    await c.query(`insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1, $2, $3, $4, $5)`,
+      [r.id, 'Another option from the vendor\'s email added', one_, actor.id, actor.full_name]);
+    await event(c, actor, f.id, { kind: 'note', title: `Vendor's other option added — ${r.request_no}`, new_value: one_ });
+    return one_;
+  });
+  return { ok: true, added };
 }

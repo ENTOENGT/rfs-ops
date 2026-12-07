@@ -1,10 +1,9 @@
-Commits 7 + 8 together (local charges stay in AED; currency-aware quotation page; customer target never undercut;
-buying and selling exchange rates for import and export)
+RFS CRM - update 9 (7 Dec)
 
-Use this ONE zip instead of rfs-commit7.zip and rfs-commit8.zip. No SQL. Commit 6 must already be uploaded.
-1. Upload all files in this zip to GitHub in ONE commit (keep the folders), message:
-   Commits 7 and 8
-2. Wait for Netlify to finish the deploy.
-3. Open each quotation that already has local charges on a USD quotation, press Edit, then press
-   "They are AED amounts" (yellow note), check the figures and Save.
-4. Settings > Exchange rates - buying and selling: fill in the rates you want (blank = the general rate).
+1. Upload these files to GitHub in ONE commit (same folders as in this zip).
+2. No SQL to run in Supabase this time.
+3. Wait for Netlify to finish the deploy.
+
+What changes:
+- A vendor gave two options and you saved only one: the other now shows in the AI box on the enquiry with an "Add as option" button.
+- Port of loading is no longer asked from the customer. When you save the vendor's rate, the port of loading and origin from the vendor's email go on the enquiry (only if empty there). The quotation shows them.

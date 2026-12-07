@@ -128,7 +128,7 @@ test('21 Nov: "all in 4500" with its breakup → 4500, the three parts as lines;
     exclusions: 'Not stated in reply', summary: 'USD 4,500 all in', charges: [L('Ocean freight (all-in breakup)', 4500), L('Transportation', 500), L('Customs', 75), L('Ocean freight', 3925)] };
   const m = await file(mail({ from_addr: 'quotes@nhavalog.in', subject: `RE: ${reqB.request_no}` }));
   const s: any = (await readQuote(admin, m.id)).suggestion;
-  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 2]);
+  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 3]);
 });
 
 test('a suggestion read the old way (not saved yet) is read again', async () => {

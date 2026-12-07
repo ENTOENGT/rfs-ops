@@ -53,6 +53,8 @@ export function incotermNeeds(term: string | null | undefined, direction: string
   }
   // courier and "others" have no ports of their own (migration 024)
   if (mode === 'courier' || mode === 'other') { need.delete('port_of_loading'); need.delete('port_of_discharge'); }
+  // 7 Dec: the port of loading is not asked from the customer — the vendor's rate email gives it, and the AI fills it in then
+  need.delete('port_of_loading');
   return { need, scope, notes };
 }
 

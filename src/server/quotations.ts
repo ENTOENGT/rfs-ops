@@ -376,11 +376,13 @@ export async function optionDetails(x: any, lines: any[], routes: any[], db?: Db
   const rates = ids.length ? await q(`select r.id, r.carrier, r.transit_days, r.free_days, r.etd, r.rate_valid_until, coalesce(v.vendor_type, '') = any($2) not_freight
     from vendor_requests r left join vendors v on v.id = r.vendor_id where r.id = any($1)`, [ids, NOT_FREIGHT], db) : [];
   const saved = x.details ?? {};
+  // 7 Dec: with no options, the enquiry's own ports (the port of loading may have come from the vendor's email after the quotation was made)
+  const jf = !used.length && x.job_file_id ? await one('select port_of_loading, port_of_discharge from job_files where id = $1', [x.job_file_id], db) : null;
   return (used.length ? used : [null]).map((r) => {
     const key = r?.id ?? 'main';
     const mine = lines.filter((l) => !r || l.route_id === r.id);
     const fv = rates.find((v) => !v.not_freight && mine.some((l) => l.vendor_request_id === v.id));
-    const d: any = { pol: r ? (r.pol ?? r.origin_city) : x.origin, pod: r ? (r.pod ?? r.destination_city) : x.destination, line: fv?.carrier ?? null,
+    const d: any = { pol: r ? (r.pol ?? r.origin_city) : (jf?.port_of_loading ?? x.origin), pod: r ? (r.pod ?? r.destination_city) : (jf?.port_of_discharge ?? x.destination), line: fv?.carrier ?? null,
       transit_days: fv?.transit_days ?? null, free_days: fv?.free_days ?? null, etd: fv?.etd ?? null, eta: null, valid_until: x.valid_until };
     for (const [k, v] of Object.entries(saved[key] ?? {})) if (!blankish(v)) d[k] = v;
     if (!d.eta && d.etd && d.transit_days !== null && DATE.test(String(d.etd))) {

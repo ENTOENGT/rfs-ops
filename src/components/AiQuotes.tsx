@@ -33,7 +33,13 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
     if (d?.allowed && d.configured && m && !reading) read(m);
   }, [d, reading]);
 
-  if (!d?.allowed || !d.configured || (!d.open.length && !d.no_rate.length && !reading && !err && !ok && !d.unread.length)) return null;
+  if (!d?.allowed || !d.configured || (!d.open.length && !d.no_rate.length && !(d.left ?? []).length && !reading && !err && !ok && !d.unread.length)) return null;
+  // 7 Dec: an option the vendor gave that was not ticked when the rate was saved — add it now
+  const addLeft = async (s: any, o: any) => {
+    setErr(''); setOk('');
+    try { const r = await api(`/api/ai/quotes/${s.id}`, { body: { action: 'add_option', option: o.i } }); setOk(`Added for the quotation: ${r.added}.`); load(); onSaved(); flashField(['Rates and quotation']); }
+    catch (e: any) { setErr(e.message); }
+  };
   const val = (s: any, k: string) => edit[s.id]?.[k] ?? s.rate?.[k] ?? '';
   const put = (s: any, k: string) => (e: any) => setEdit({ ...edit, [s.id]: { ...(edit[s.id] ?? {}), [k]: e.target.value } });
   const save = async (s: any) => {
@@ -79,6 +85,8 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
           <p className="small" style={{ margin: '4px 0 6px' }}><b>{s.vendor_name}</b> · {s.request_no} · {fmtDateTime(s.sent_at)}{s.summary && <> — {s.summary}</>}
             {s.request_status === 'quoted' && s.current_cost && <span className="muted"> (a rate is already in: {fmtMoney(s.current_cost, s.current_currency)} — saving makes this a new version)</span>}</p>
           {s.rate?.quote && <span className="ai-quote" style={{ marginBottom: 6 }}>“{s.rate.quote}”</span>}
+          {(m?.pol || s.rate?.origin) && <p className="small" style={{ margin: '0 0 6px' }}>From the vendor: {[s.rate?.origin && `origin ${s.rate.origin}`, m?.pol && `port of loading ${m.pol}`].filter(Boolean).join(' · ')}
+            <span className="muted"> — goes on the enquiry when it is empty there</span></p>}
           {opts(s).length > 0 && <div className="small" style={{ margin: '4px 0 8px' }}>
             <b>The vendor gave {opts(s).length} options. Which do you want to offer the customer?</b> Each ticked option is its own option on the quotation, with its own total.
             <div className="table-wrap"><table className="t compact" style={{ marginTop: 4 }}>
@@ -122,6 +130,13 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
             <button className="btn small" onClick={() => dismiss(s)}>Dismiss</button></div>
         </div>;
       })}
+      {(d.left ?? []).map((s: any) => <div key={s.id} className="ai-item">
+        <p className="small" style={{ margin: '4px 0' }}><b>{s.vendor_name}</b> ({s.request_no}) also offered — not on the enquiry yet:</p>
+        <div className="table-wrap"><table className="t compact"><tbody>{s.options.map((o: any) => <tr key={o.i}>
+          <td><b>{o.label}</b>{o.pol && <div className="muted">from {o.pol}</div>}</td><td>{[o.carrier, o.routing].filter(Boolean).join(' · ') || '—'}</td>
+          <td className="num">{o.transit_days ? `${o.transit_days} days` : '—'}</td><td className="num">{fmtMoney(o.quoted_cost, o.currency)}</td>
+          <td><button className="btn small" onClick={() => addLeft(s, o)}>Add as option</button></td></tr>)}</tbody></table></div>
+      </div>)}
       {d.no_rate.map((s: any) => <p key={s.id} className="small" style={{ margin: '6px 0' }}>
         <b>{s.vendor_name}</b> ({s.request_no}) replied {fmtDate(s.sent_at)} without a rate: <i>{s.unclear?.[0]?.note ?? s.summary}</i> — still waiting.
         {' '}<button className="linkish" onClick={() => dismiss(s)}>OK</button></p>)}

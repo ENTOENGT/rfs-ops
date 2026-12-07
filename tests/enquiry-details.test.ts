@@ -68,17 +68,18 @@ test('lines are saved and the shipment totals come from them, also after an edit
 
 // ---------------------------------------------------------------- Incoterm details
 const needs = (t: string, dir: string, tr = false) => [...incotermNeeds(t, dir, tr).need].sort();
+// 7 Dec: the port of loading is never asked from the customer — the vendor's rate email gives it
 test('the Incoterm decides which details are needed', () => {
   assert.deepEqual(needs('EXW', 'import'), ['delivery_address', 'pickup_address']);
   assert.deepEqual(needs('FCA', 'import'), ['named_place', 'port_of_discharge']);
-  assert.deepEqual(needs('FOB', 'import'), ['port_of_discharge', 'port_of_loading']);
-  assert.deepEqual(needs('FOB', 'import', true), ['delivery_address', 'port_of_discharge', 'port_of_loading']);
+  assert.deepEqual(needs('FOB', 'import'), ['port_of_discharge']);
+  assert.deepEqual(needs('FOB', 'import', true), ['delivery_address', 'port_of_discharge']);
   assert.deepEqual(needs('CIF', 'import'), ['port_of_discharge']);
   assert.deepEqual(needs('DDP', 'import'), ['delivery_address']);
   assert.deepEqual(needs('EXW', 'export'), ['pickup_address']);
-  assert.deepEqual(needs('FOB', 'export'), ['pickup_address', 'port_of_loading']);
-  assert.deepEqual(needs('CIF', 'export'), ['cargo_value', 'port_of_discharge', 'port_of_loading']);
-  assert.deepEqual(needs('DAP', 'cross_trade'), ['delivery_address', 'port_of_discharge', 'port_of_loading']);
+  assert.deepEqual(needs('FOB', 'export'), ['pickup_address']);
+  assert.deepEqual(needs('CIF', 'export'), ['cargo_value', 'port_of_discharge']);
+  assert.deepEqual(needs('DAP', 'cross_trade'), ['delivery_address', 'port_of_discharge']);
   assert.deepEqual(incotermMissing({ incoterm: 'CIF', direction: 'export', port_of_loading: 'Jebel Ali', port_of_discharge: 'Mombasa', cargo_value: 5000 }), ['cargo_value']);
 });
 
