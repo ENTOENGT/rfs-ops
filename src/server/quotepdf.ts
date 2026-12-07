@@ -8,7 +8,7 @@ import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 import { Actor } from './auth';
 import { customerCopy } from './quotations';
 import { LOGO_PNG_B64, LOGO_SIZE } from './brandLogo';
-import { detailText } from '../lib/jobfileRules';
+import { detailText, viaOf } from '../lib/jobfileRules';
 import { ratesText, sectionsOf } from '../lib/quoteView';
 import { one } from './db';
 
@@ -108,20 +108,28 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   const cargo = [d.cargo_description, d.packages && `${d.packages} packages`, d.gross_weight_kg && `${Number(d.gross_weight_kg).toLocaleString('en-US')} kg`,
     d.volume_cbm && `${Number(d.volume_cbm)} CBM`, d.chargeable_weight_kg && `chargeable ${Number(d.chargeable_weight_kg).toLocaleString('en-US')} kg`].filter(Boolean).join(' · ');
   const ship: [string, string][] = [['Service', [d.service_name, d.direction_name].filter(Boolean).join(' · ')],
-    ...((d.origin || d.destination) ? [['Route', [d.origin, d.destination].filter(Boolean).join(' to ')] as [string, string]] : []), ...(cargo ? [['Cargo', cargo] as [string, string]] : [])];
+    ...((d.origin || d.destination) ? [['Route', [d.origin, d.destination].filter(Boolean).join(' to ') + (d.via ? ` via ${d.via}` : '')] as [string, string]] : []), ...(cargo ? [['Cargo', cargo] as [string, string]] : [])];
   const shipH = ship.reduce((h, [, v]) => h + wrap(font, v, 9.5, W - 2 * M - 90).length * 13, 0) + 14;
   room(shipH);
   page.drawRectangle({ x: M, y: y - shipH + 8, width: W - 2 * M, height: shipH, color: HEAD });
   y -= 6;
   for (const [k, v] of ship) { text(k, M + 10, 9, font, GREY); const ls = wrap(font, v, 9.5, W - 2 * M - 90); for (const l of ls) { page.drawText(l, { x: M + 80, y, size: 9.5, font, color: BLACK }); y -= 13; } }
   y -= 18;
-  // a small, quiet route drawing: origin ● - - - (ship / plane / truck) - - - ● destination
+  // a small, quiet route drawing: origin ● - - - (ship / plane / truck) - - - ● destination; 7 Dec: with a transhipment,
+  // origin ● - - (ship) - - ◆ via Colombo - - - ● destination
   if (d.origin || d.destination) {
     room(44);
-    const x1 = M + 8, x2 = W - M - 8, mid = (x1 + x2) / 2, ly = y - 12;
+    const x1 = M + 8, x2 = W - M - 8, ly = y - 12;
+    const vx = d.via ? x1 + (x2 - x1) * 0.62 : null;                 // the via stop, a little past the middle
+    const mid = vx ? (x1 + vx) / 2 : (x1 + x2) / 2;                  // the ship sails the first leg
     page.drawCircle({ x: x1, y: ly, size: 3.2, color: NAVY }); page.drawCircle({ x: x2, y: ly, size: 3.2, borderColor: NAVY, borderWidth: 1.2 });
     page.drawLine({ start: { x: x1 + 6, y: ly }, end: { x: mid - 22, y: ly }, thickness: 1, color: GREY, dashArray: [3, 3] });
     page.drawLine({ start: { x: mid + 22, y: ly }, end: { x: x2 - 6, y: ly }, thickness: 1, color: GREY, dashArray: [3, 3] });
+    if (vx) {
+      page.drawSvgPath('M 0 -4.5 L 4.5 0 L 0 4.5 L -4.5 0 Z', { x: vx, y: ly, color: ACCENT });   // a small diamond: the transhipment port
+      const vt = safe(bold, `via ${d.via}`);
+      page.drawText(vt, { x: vx - bold.widthOfTextAtSize(vt, 8) / 2, y: ly + 8, size: 8, font: bold, color: ACCENT });
+    }
     const mode = /air/i.test(String(d.service_name)) ? 'air' : /land|road|truck|pickup|delivery/i.test(String(d.service_name)) ? 'land' : 'sea';
     // drawn in SVG coordinates (y goes down): the deck / road is at 0
     const icon = mode === 'air' ? 'M -12 -2 L 12 -2 L 16 0 L 12 2 L -12 2 Z M -1 -2 L 6 -2 L -5 -12 L -9 -12 Z M -1 2 L 6 2 L -5 12 L -9 12 Z M -12 -2 L -9 -2 L -13 -8 L -16 -8 Z'
@@ -166,7 +174,7 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
       room(60); y -= 4;
       const tag = o.revised && d.revision ? `Revised in revision ${d.revision.no}` : '';
       if (tag) page.drawText(tag, { x: W - M - bold.widthOfTextAtSize(tag, 8.5), y, size: 8.5, font: bold, color: ACCENT });
-      para(`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' to ')}${o.label ? ` — ${o.label}` : ''}${o.selected ? ' (chosen)' : ''}`, M, W - 2 * M - (tag ? 140 : 0), 10.5, bold, NAVY, 1.3);
+      para(`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' to ')}${viaOf(o.details?.routing) ? ` via ${viaOf(o.details?.routing)}` : ''}${o.label ? ` — ${o.label}` : ''}${o.selected ? ' (chosen)' : ''}`, M, W - 2 * M - (tag ? 140 : 0), 10.5, bold, NAVY, 1.3);
       y -= 2; }
     if (o.details) { const dt = detailText(o.details); if (dt) { para(dt, M, W - 2 * M, 9, font, GREY); y -= 4; } }
     cont = o.option_no ? `Option ${o.option_no} (continued)` : 'Charges (continued)';

@@ -1,9 +1,13 @@
-RFS CRM - update 9 (7 Dec)
+RFS CRM - update 9 + 10 (7 Dec)
+
+This zip has everything from rfs-commit9.zip plus the new fixes. Upload this one (if you already uploaded rfs-commit9.zip, uploading this on top is fine).
 
 1. Upload these files to GitHub in ONE commit (same folders as in this zip).
-2. No SQL to run in Supabase this time.
+2. No SQL to run in Supabase.
 3. Wait for Netlify to finish the deploy.
 
 What changes:
-- A vendor gave two options and you saved only one: the other now shows in the AI box on the enquiry with an "Add as option" button.
-- Port of loading is no longer asked from the customer. When you save the vendor's rate, the port of loading and origin from the vendor's email go on the enquiry (only if empty there). The quotation shows them.
+- A vendor option you did not tick can be added later ("Add as option" in the AI box on the enquiry).
+- Port of loading / origin come from the vendor's email, not asked from the customer.
+- Direct / Via: shown on the quotation page (tag on each option), the print copy and the PDF. The route drawing at the top of the PDF shows the via port.
+- "Open in my email" now downloads the email as a file. Open it and it opens in Outlook with the charges table, the Accept / Reject / Negotiate buttons and the PDF attached - press Send.

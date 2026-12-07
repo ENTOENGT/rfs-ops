@@ -59,8 +59,10 @@ const refOf = (x: any): { label: string; no: string } | null => x?.job_no ? { la
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** 23 Nov: the email text as simple HTML (paragraphs, line breaks); a block still there unchanged becomes its table. */
 export function toHtml(body: string, blocks: { text: string; html: string }[] = []) {
-  let rest = body.replace(/\r/g, ''), out = '';
-  const b = blocks.find((x) => x.text && rest.includes(x.text));
+  // 7 Dec: spaces at line ends, Windows line breaks and extra blank lines (Outlook / the browser add them) do not stop the table
+  const norm = (t: string) => t.replace(/\r/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
+  let rest = norm(body), out = '';
+  const b = blocks.map((x) => ({ ...x, text: norm(x.text) })).find((x) => x.text && rest.includes(x.text));
   const para = (t: string) => t.split(/\n{2,}/).map((p) => p.trim() ? `<p style="margin:0 0 12px">${esc(p.trim()).replace(/\n/g, '<br>')}</p>` : '').join('');
   if (b) {
     const i = rest.indexOf(b.text);
@@ -539,12 +541,10 @@ export async function threadAnchor(kind: string, id: string): Promise<string | n
       and not exists (select 1 from vendors v where lower(v.email) = lower(e.from_addr)) order by e.created_at desc limit 1`, [fileId]))?.message_id ?? null;
 }
 
-export async function emailSend(actor: Actor, b: any) {
-  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update, options: optParam(b) }); // also re-checks permission
-  const { sendMail } = await import('./outlook');
-  const text = String(b.body ?? draft.body);
+/** The files that go with an email: the quotation PDF (unless unticked), a stored file, and the customer documents left ticked. */
+async function attachmentsFor(actor: Actor, b: any, draft: Draft) {
   // 23 Nov: the quotation PDF goes with it (unless unticked), and the charges as a table
-  const attachments = draft.attach && b.attach_pdf !== false && b.kind === 'quotation'
+  const attachments: { name: string; contentType: string; contentBytes: string }[] = draft.attach && b.attach_pdf !== false && b.kind === 'quotation'
     ? await (async () => { const { quotationPdf } = await import('./quotepdf'); const p = await quotationPdf(actor, b.id, draft.picked);
       return [{ name: p.filename, contentType: 'application/pdf', contentBytes: Buffer.from(p.bytes).toString('base64') }]; })()
     // 27 Nov: a stored file (the BL draft) goes as it is
@@ -561,6 +561,39 @@ export async function emailSend(actor: Actor, b: any) {
       if (doc) attachments.push({ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') });
     }
   }
+  return attachments;
+}
+
+/**
+ * 7 Dec: "Open in my email" — a mailto link can only carry plain text, so the charges lost their table and the Accept / Reject /
+ * Negotiate buttons. Instead the email comes down as an .eml file (a draft, X-Unsent) that Outlook opens ready to send: the same
+ * HTML as "Send from my Outlook", with the PDF attached.
+ */
+export async function emailEml(actor: Actor, b: any) {
+  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update, options: optParam(b) }); // also re-checks permission
+  const text = String(b.body ?? draft.body);
+  const html = toHtml(text, draft.blocks ?? []);
+  const files = await attachmentsFor(actor, b, draft);
+  const list = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((x) => EMAIL.test(x));
+  const enc = (t: string) => (/^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.from(t).toString('base64')}?=`);
+  const b64 = (buf: Buffer | string) => Buffer.from(buf).toString('base64').replace(/.{76}/g, '$&\r\n');
+  const mix = `mix_${Date.now().toString(36)}`, alt = `alt_${Date.now().toString(36)}`;
+  const head = [`To: ${list(b.to).join(', ')}`, ...(list(b.cc).length ? [`Cc: ${list(b.cc).join(', ')}`] : []),
+    `Subject: ${enc(String(b.subject ?? draft.subject).replace(/[\r\n]+/g, ' '))}`, 'X-Unsent: 1', 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${mix}"`];
+  const parts = [`--${mix}`, `Content-Type: multipart/alternative; boundary="${alt}"`, '',
+    `--${alt}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64(text),
+    `--${alt}`, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64(`<html><body>${html}</body></html>`), `--${alt}--`,
+    ...files.flatMap((f) => [`--${mix}`, `Content-Type: ${f.contentType}; name="${f.name.replace(/"/g, '')}"`, 'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${f.name.replace(/"/g, '')}"`, '', f.contentBytes.replace(/.{76}/g, '$&\r\n')]), `--${mix}--`, ''];
+  const name = `${String(b.subject ?? draft.subject).replace(/[^\w .-]+/g, ' ').trim().slice(0, 80) || 'Email'}.eml`;
+  return new Response([...head, '', ...parts].join('\r\n'), { headers: { 'content-type': 'message/rfc822', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' } });
+}
+
+export async function emailSend(actor: Actor, b: any) {
+  const draft = await emailDraft(actor, { kind: b.kind, id: b.id, update: b.update, options: optParam(b) }); // also re-checks permission
+  const { sendMail } = await import('./outlook');
+  const text = String(b.body ?? draft.body);
+  const attachments = await attachmentsFor(actor, b, draft);
   let sent: Awaited<ReturnType<typeof sendMail>>;
   try {
     sent = await sendMail(actor.id, { to: Array.isArray(b.to) ? b.to : [], cc: Array.isArray(b.cc) ? b.cc : [],

@@ -15,7 +15,7 @@
 import { Actor } from './auth';
 import { ApiError, bad, Db, forbidden, getSetting, notFound, one, q, tx } from './db';
 import { fromFils, toFils } from '../lib/finance';
-import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStatusColor, label, detailText } from '../lib/jobfileRules';
+import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStatusColor, label, detailText, viaOf } from '../lib/jobfileRules';
 import { createJobFile } from './jobfiles';
 import { fxRate, fxFor, isCurrency } from '../lib/currency';
 import { customerRounded } from '../lib/quoteRound';
@@ -373,7 +373,7 @@ export async function optionDetails(x: any, lines: any[], routes: any[], db?: Db
   if (!FREIGHT_SERVICES.includes(x.service_type)) return [];
   const used = routes.filter((r) => lines.some((l) => l.route_id === r.id));
   const ids = [...new Set(lines.map((l) => l.vendor_request_id).filter(Boolean))];
-  const rates = ids.length ? await q(`select r.id, r.carrier, r.transit_days, r.free_days, r.etd, r.rate_valid_until, coalesce(v.vendor_type, '') = any($2) not_freight
+  const rates = ids.length ? await q(`select r.id, r.carrier, r.routing, r.transit_days, r.free_days, r.etd, r.rate_valid_until, coalesce(v.vendor_type, '') = any($2) not_freight
     from vendor_requests r left join vendors v on v.id = r.vendor_id where r.id = any($1)`, [ids, NOT_FREIGHT], db) : [];
   const saved = x.details ?? {};
   // 7 Dec: with no options, the enquiry's own ports (the port of loading may have come from the vendor's email after the quotation was made)
@@ -382,7 +382,7 @@ export async function optionDetails(x: any, lines: any[], routes: any[], db?: Db
     const key = r?.id ?? 'main';
     const mine = lines.filter((l) => !r || l.route_id === r.id);
     const fv = rates.find((v) => !v.not_freight && mine.some((l) => l.vendor_request_id === v.id));
-    const d: any = { pol: r ? (r.pol ?? r.origin_city) : (jf?.port_of_loading ?? x.origin), pod: r ? (r.pod ?? r.destination_city) : (jf?.port_of_discharge ?? x.destination), line: fv?.carrier ?? null,
+    const d: any = { pol: r ? (r.pol ?? r.origin_city) : (jf?.port_of_loading ?? x.origin), pod: r ? (r.pod ?? r.destination_city) : (jf?.port_of_discharge ?? x.destination), line: fv?.carrier ?? null, routing: fv?.routing ?? null,
       transit_days: fv?.transit_days ?? null, free_days: fv?.free_days ?? null, etd: fv?.etd ?? null, eta: null, valid_until: x.valid_until };
     for (const [k, v] of Object.entries(saved[key] ?? {})) if (!blankish(v)) d[k] = v;
     if (!d.eta && d.etd && d.transit_days !== null && DATE.test(String(d.etd))) {
@@ -399,7 +399,7 @@ function parseDetails(v: any) {
   for (const [key, o] of Object.entries<any>(v)) {
     if (key !== 'main' && !isUuid(key)) continue;
     const d: any = {};
-    for (const k of ['pol', 'pod', 'line']) if (!blankish(o?.[k])) d[k] = txt(o[k], 120);
+    for (const k of ['pol', 'pod', 'line', 'routing']) if (!blankish(o?.[k])) d[k] = txt(o[k], 120);
     for (const k of ['transit_days', 'free_days']) if (!blankish(o?.[k])) { const n = Number(o[k]); if (!Number.isInteger(n) || n < 0 || n > 365) throw bad(`${DETAIL_NAMES[k]}: days from 0 to 365`); d[k] = n; }
     for (const k of ['etd', 'eta', 'valid_until']) if (!blankish(o?.[k])) { if (!DATE.test(String(o[k]))) throw bad(`${DETAIL_NAMES[k]}: choose a date`); d[k] = o[k]; }
     out[key] = d;
@@ -999,6 +999,10 @@ export async function customerCopy(actor: Actor, id: string, how: 'print' | 'exc
   const tot = (route?: string | null) => { const t = view.totals(route); return consolidated ? t : { ...t, consolidated: null }; };
   await tx(async (c) => evt(c, actor, id, how === 'excel' ? 'Customer copy downloaded (Excel)' : how === 'pdf' ? 'Quotation PDF made' : 'Customer copy opened for print / PDF'));
   const t = tot(undefined);
+  // 7 Dec: the transhipment port for the route line and the PDF's route drawing — only when every option shown goes the same way
+  const shown = used.length > 1 || (sendable && used.length === 1) ? used.map((r) => details.find((d) => d.option_no === r.option_no)) : [details[0]];
+  const vias = [...new Set(shown.map((d) => viaOf(d?.routing)))];
+  const via = vias.length === 1 ? vias[0] : null;
   // 4 Dec: a revised quotation says so — revision 1 is version 2, dated when it was opened; the quotation number stays the same
   const rev = (x.version_no ?? 1) > 1 ? await one(`select at from quotation_versions where quotation_id = $1 and version_no = $2 and reason = 'revised' order by id desc limit 1`, [id, x.version_no - 1]) : null;
   return {
@@ -1007,7 +1011,7 @@ export async function customerCopy(actor: Actor, id: string, how: 'print' | 'exc
     valid_until: x.valid_until, currency: x.currency, status: x.status,
     customer: { name: extra.customer_name, address: extra.customer_address, trn: extra.customer_trn, contact: extra.customer_contact },
     enquiry_reference: x.enquiry_reference, service_name: label(SERVICE_TYPES, x.service_type), direction_name: label(DIRECTIONS, x.direction),
-    origin: x.origin, destination: x.destination, cargo_description: x.cargo_description, packages: x.packages,
+    origin: x.origin, destination: x.destination, via, cargo_description: x.cargo_description, packages: x.packages,
     gross_weight_kg: x.gross_weight_kg, volume_cbm: x.volume_cbm, chargeable_weight_kg: x.chargeable_weight_kg,
     lines: lines.map(cline), total: t.total, totals: t,
     details: used.length > 1 || (sendable && used.length === 1) ? null : details[0] ?? null, scope: x.scope, exclusions: x.exclusions, terms: x.terms, additional_remarks: x.additional_remarks, payment_terms: x.payment_terms,

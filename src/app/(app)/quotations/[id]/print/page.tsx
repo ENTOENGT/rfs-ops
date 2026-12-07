@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { Fragment, useEffect, useState } from 'react';
 import { api, fmtDate, fmtMoney } from '@/components/api';
-import { detailText } from '@/lib/jobfileRules';
+import { detailText, viaOf } from '@/lib/jobfileRules';
 import { ratesText, sectionsOf } from '@/lib/quoteView';
 
 /**
@@ -60,12 +60,12 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
         </div>
         <dl className="qp-ship">
           <dt>Service</dt><dd>{d.service_name} · {d.direction_name}</dd>
-          {(d.origin || d.destination) && <><dt>Route</dt><dd>{[d.origin, d.destination].filter(Boolean).join(' → ')}</dd></>}
+          {(d.origin || d.destination) && <><dt>Route</dt><dd>{[d.origin, d.destination].filter(Boolean).join(' → ')}{d.via && <b> via {d.via}</b>}</dd></>}
           {cargo && <><dt>Cargo</dt><dd>{cargo}</dd></>}
         </dl>
         {/* Part G2: one table per route option, each with its own total; the customer picks one */}
         {(d.options ?? [{ option_no: null, lines: d.lines, total: d.total, totals: d.totals, details: d.details }]).map((o: any) => <div key={o.option_no ?? 'all'} style={{ marginBottom: 14 }}>
-          {o.option_no && <h3 style={{ margin: '10px 0 4px', fontSize: 14 }}>Option {o.option_no}: {[o.pol, o.pod].filter(Boolean).join(' → ')}{o.label ? ` — ${o.label}` : ''}{o.selected ? ' (chosen)' : ''}
+          {o.option_no && <h3 style={{ margin: '10px 0 4px', fontSize: 14 }}>Option {o.option_no}: {[o.pol, o.pod].filter(Boolean).join(' → ')}{viaOf(o.details?.routing) && ` via ${viaOf(o.details?.routing)}`}{o.label ? ` — ${o.label}` : ''}{o.selected ? ' (chosen)' : ''}
             {o.revised && d.revision && <span className="qp-rev"> · revised in revision {d.revision.no}</span>}</h3>}
           {detailText(o.details) && <p className="qp-note" style={{ margin: '0 0 6px' }}>{detailText(o.details)}</p>}
           <table className="qp-lines">

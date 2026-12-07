@@ -2,9 +2,9 @@
 import { useState } from 'react';
 import { api, fmtDateTime, fmtMoney } from './api';
 import { routeLabel } from '@/lib/routingRules';
-import { detailText } from '@/lib/jobfileRules';
+import { detailText, viaOf } from '@/lib/jobfileRules';
 
-const FIELDS: [string, string, string][] = [['pol', 'POL', 'text'], ['pod', 'POD', 'text'], ['line', 'Line / airline', 'text'], ['transit_days', 'Transit (days)', 'number'],
+const FIELDS: [string, string, string][] = [['pol', 'POL', 'text'], ['pod', 'POD', 'text'], ['line', 'Line / airline', 'text'], ['routing', 'Routing (Direct / Via …)', 'text'], ['transit_days', 'Transit (days)', 'number'],
   ['free_days', 'Free days', 'number'], ['etd', 'ETD', 'date'], ['eta', 'ETA', 'date'], ['valid_until', 'Valid until', 'date']];
 
 /**
@@ -27,7 +27,8 @@ export function QuoteDetails({ d, onSaved }: { d: any; onSaved: (r: any) => void
       {err && <div className="msg err small">{err}</div>}
       {d.scope_flags?.length > 0 && <div className="msg warn small" style={{ marginTop: 8 }}><b>Incoterm check:</b> {d.scope_flags.join(' ')}</div>}
       {d.details.map((o: any) => <div key={o.key} style={{ marginTop: 8 }}>
-        <b className="small">{name(o)}</b>
+        <b className="small">{name(o)}</b>{viaOf(o.routing) ? <span className="flag" style={{ marginLeft: 8 }}>Via {viaOf(o.routing)}</span>
+          : o.routing && /direct/i.test(o.routing) ? <span className="badge outline" style={{ marginLeft: 8 }}>Direct</span> : null}
         {!f ? <p className="small" style={{ margin: '2px 0' }}>{detailText(o) || '—'}</p>
           : <div className="grid g4" style={{ marginTop: 4 }}>{FIELDS.map(([k, label, type]) => <label key={k} className="f"><span>{label}</span>
             <input type={type} value={f[o.key]?.[k] ?? ''} placeholder={o[k] === null || o[k] === undefined ? '' : String(o[k])}

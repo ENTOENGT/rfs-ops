@@ -118,3 +118,63 @@ test('no adding once the customer has confirmed', async () => {
   assert.deepEqual((await quoteBox(cora, fileId) as any).left, []);
   await assert.rejects(addLeftOption(cora, s.id, { option: 1 }), /confirmed|locked/i);
 });
+
+test('a rate via a transhipment port: the quotation page, customer copy and PDF say "via Colombo"; a direct one says Direct', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const { quotationPdf } = await import('../src/server/quotepdf');
+  const make = async (routing: string) => {
+    const { fileId, emailId } = await setup();
+    answer = { ...TWO, options: undefined, routing };
+    const s: any = (await readQuote(cora, emailId)).suggestion;
+    await applyQuote(cora, s.id, {});
+    const rq = await one(`select id from vendor_requests where job_file_id = $1`, [fileId]);
+    const id = (await qt.createQuotation(cora, { customer_id: cust, service_type: 'sea_fcl', job_file_id: fileId, currency: 'USD', valid_until: D(10), origin: 'Mumbai', destination: 'Dubai',
+      lines: [{ description: 'Ocean freight', charge_unit: 'shipment', quantity: '1', cost_rate: '2400', margin_type: 'percent', margin_value: '10', vendor_request_id: rq.id }] })).id;
+    if ((await one('select status from quotations where id = $1', [id])).status !== 'approved') await qt.quotationAction(admin, id, { action: 'approve' });
+    return id;
+  };
+  const via = await make('Via Colombo');
+  assert.equal((await qt.getQuotation(cora, via) as any).details[0].routing, 'Via Colombo', 'the quotation page shows the routing');
+  const c: any = await qt.customerCopy(cora, via);
+  assert.deepEqual([c.via, c.details.routing], ['Colombo', 'Via Colombo']);
+  let hasPdf = true; try { execFileSync('pdftotext', ['-v'], { stdio: 'ignore' }); } catch { hasPdf = false; }
+  if (hasPdf) {
+    const f = join(mkdtempSync(join(tmpdir(), 'via-')), 'q.pdf'); writeFileSync(f, (await quotationPdf(cora, via)).bytes);
+    const txt = execFileSync('pdftotext', ['-layout', f, '-']).toString();
+    assert.match(txt, /Mumbai to Dubai via Colombo/, 'route line');
+    assert.match(txt, /Routing: Via Colombo/);
+    assert.ok((txt.match(/via Colombo/g) ?? []).length >= 2, 'the route drawing names the via port too');
+  }
+  const direct: any = await qt.customerCopy(cora, await make('Direct'));
+  assert.deepEqual([direct.via, direct.details.routing], [null, 'Direct']);
+});
+
+test('"Open in my email": the quotation comes down as an Outlook draft with the charges table, the answer buttons and the PDF', async () => {
+  const { emailDraft, emailEml, toHtml } = await import('../src/server/emails');
+  const { fileId, emailId } = await setup();
+  answer = { ...TWO, options: undefined };
+  const s: any = (await readQuote(cora, emailId)).suggestion;
+  await applyQuote(cora, s.id, {});
+  const rq = await one(`select id from vendor_requests where job_file_id = $1`, [fileId]);
+  const id = (await qt.createQuotation(cora, { customer_id: cust, service_type: 'sea_fcl', job_file_id: fileId, currency: 'USD', valid_until: D(10),
+    lines: [{ description: 'Ocean freight', charge_unit: 'shipment', quantity: '1', cost_rate: '2400', margin_type: 'percent', margin_value: '10', vendor_request_id: rq.id }] })).id;
+  if ((await one('select status from quotations where id = $1', [id])).status !== 'approved') await qt.quotationAction(admin, id, { action: 'approve' });
+  const d: any = await emailDraft(cora, { kind: 'quotation', id });
+  // Outlook / the browser add Windows line breaks, spaces at line ends and blank lines — the table stays
+  const messy = d.body.replace(/\n/g, '  \r\n').replace('Charges:', '\r\nCharges:');
+  assert.match(toHtml(messy, d.blocks), /<table/);
+  const res = await emailEml(cora, { kind: 'quotation', id, to: ['buy@desert.ae'], cc: [], subject: d.subject, body: d.body });
+  assert.equal(res.headers.get('content-type'), 'message/rfc822');
+  assert.match(res.headers.get('content-disposition') ?? '', /attachment; filename=".+\.eml"/);
+  const raw = await res.text();
+  assert.match(raw, /^To: buy@desert\.ae\r\n/);
+  assert.match(raw, /\r\nX-Unsent: 1\r\n/, 'opens as a draft, ready to send');
+  const htmlPart = raw.split('Content-Type: text/html; charset=utf-8')[1].split('\r\n\r\n')[1].split('\r\n--')[0];
+  const html = Buffer.from(htmlPart.replace(/\r\n/g, ''), 'base64').toString();
+  assert.match(html, /<table/); assert.match(html, />Accept</); assert.match(html, />Negotiate</);
+  assert.match(raw, /Content-Type: application\/pdf; name="[^"]+\.pdf"/, 'the PDF is attached');
+  // the plain-text part is there too, for email programs that show text only
+  assert.match(raw, /Content-Type: text\/plain; charset=utf-8/);
+});

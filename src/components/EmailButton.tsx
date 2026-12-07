@@ -48,8 +48,26 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
     if (!next.length) return;
     try { await api(`/api/quotations/${id}`, { body: { action: 'pick_options', options: next } }); load(d.update, next); } catch (e: any) { setErr(e.message); } };
   const log = () => api('/api/email-draft', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body } }).then(() => onLogged?.()).catch(() => {});
-  const open = () => { window.location.href = mailto; log(); };
   const canSend = !!(outlook?.configured && outlook?.pilot && outlook?.connected);
+  // 7 Dec: a quotation (charges table, Accept / Reject / Negotiate buttons) or an email with files cannot go through a mailto link
+  // (plain text only) — it comes down as an email file that opens in Outlook ready to send, formatted and with the files attached
+  const rich = !!(d?.blocks || d?.attach || d?.files?.length);
+  const [made, setMade] = useState('');
+  const open = async () => {
+    if (!rich) { window.location.href = mailto; log(); return; }
+    setErr(''); setMade('');
+    try {
+      const res = await fetch('/api/email-send', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eml: true, kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
+          attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)) }) });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error?.message ?? 'The email could not be made'); }
+      const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
+      a.href = url; a.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'Email.eml';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setMade(a.download); log();
+    } catch (e: any) { setErr(e.message); }
+  };
+  const ticks = canSend || rich;
   const send = async () => {
     setSending(true); setErr('');
     try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
@@ -90,21 +108,22 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
         <label className="f"><span>Message (you can change it here or in your email program)</span>
           <textarea rows={14} value={d.body} onChange={(e) => setD({ ...d, body: e.target.value })} style={{ fontFamily: 'inherit' }} /></label>
         {d.attach && <div className="attach-row">
-          {canSend ? <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {ticks ? <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input type="checkbox" style={{ width: 'auto' }} checked={attachPdf} onChange={(e) => setAttachPdf(e.target.checked)} />
             📎 Attach <b>{d.attach.name}</b>{d.attach.href ? '' : ' (made by RFS CRM)'}{d.blocks && ' · the charges go as a table'}</label>
             : <span className="small">📎 For "Open in my email": <a href={d.attach.href ?? `/api/quotations/${id}?format=pdf${optQ}`}>download {d.attach.name}</a> and attach it.</span>}
-          {canSend && <a className="small" href={d.attach.href ? `${d.attach.href}?view=1` : `/api/quotations/${id}?format=pdf&view=1${optQ}`} target="_blank" rel="noreferrer">See the file</a>}
+          {ticks && <a className="small" href={d.attach.href ? `${d.attach.href}?view=1` : `/api/quotations/${id}?format=pdf&view=1${optQ}`} target="_blank" rel="noreferrer">See the file</a>}
         </div>}
         {d.files?.length > 0 && <div className="attach-row" style={{ display: 'block' }}>
-          <div className="small"><b>📎 The customer's documents</b> {canSend ? '— untick what the vendor does not need:' : '— for "Open in my email", download and attach them:'}</div>
-          {d.files.map((f: any) => canSend
+          <div className="small"><b>📎 The customer's documents</b> {ticks ? '— untick what the vendor does not need:' : '— for "Open in my email", download and attach them:'}</div>
+          {d.files.map((f: any) => ticks
             ? <label key={f.id} className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" style={{ width: 'auto' }} checked={!off.includes(f.id)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== f.id) : [...off, f.id])} />
               {f.name} <a className="muted" href={`/api/jf-files/${f.id}?view=1`} target="_blank" rel="noreferrer">see</a></label>
             : <div key={f.id} className="small"><a href={`/api/jf-files/${f.id}`}>{f.name}</a></div>)}
         </div>}
-        {mailto.length > 1900 && <p className="muted small">This email is long. If your email program shows it cut short, use "Copy text" and paste it instead.</p>}
+        {made && <div className="msg ok small"><b>{made}</b> has downloaded. Open it and it opens in Outlook, formatted and with the files attached — check it and press Send.</div>}
+        {!rich && mailto.length > 1900 && <p className="muted small">This email is long. If your email program shows it cut short, use "Copy text" and paste it instead.</p>}
         {copied && <div className="msg ok small">Copied. Paste it into a new email.</div>}
       </>}
       <div className="actions"><button className="btn" onClick={() => setD(null)}>Close</button>
