@@ -11,6 +11,7 @@ import { DIRECTIONS, MODES, INCOTERMS, label, noPorts } from '@/lib/jobfileRules
 import { INCOTERM_INFO, incotermNeeds, incotermRequired } from '@/lib/incotermRules';
 import { CURRENCIES } from '@/lib/currency';
 import { PACKAGE_TYPES, DIM_UNITS, blankLine, cargoTotals, dimsRequired, lineCbm, typedLines } from '@/lib/cargoRules';
+import { checkCargo, type CargoLimit } from '@/lib/dimRules';
 
 const NEW_COMPANY = '__new_company', NEW_WALKIN = '__new_walkin';
 const Err = ({ m }: { m?: string }) => (m ? <small className="ferr">{m}</small> : null);
@@ -201,13 +202,17 @@ function CargoPanel({ f, setF, fe }: { f: any; setF: (v: any) => void; fe: Recor
   const fmt = (v: number, d = 2) => v.toLocaleString('en-US', { maximumFractionDigits: d });
   const need = dimsRequired(f.mode);
   const old = !lines.length && (f.packages || f.gross_weight_kg || f.volume_cbm);
+  // 7 Dec (point 3): sizes that look wrong or do not fit are flagged as you type — only a warning, nothing is changed
+  const [limits, setLimits] = useState<CargoLimit[]>([]);
+  useEffect(() => { api('/api/settings/cargo-limits').then((r) => setLimits(r.limits)).catch(() => {}); }, []);
+  const warns = limits.length ? checkCargo(typedLines(lines), f.mode, limits) : [];
   return <div className="panel"><h2>Cargo</h2>
     <p className="muted small" style={{ marginTop: 0 }}>
       {need ? 'Add one line for each package type and size. ' : 'Full container: dimensions are optional. '}
       Total packages, weight and CBM add up by themselves{f.mode === 'air' ? ', and so does the chargeable weight' : ''}.</p>
     {lines.length > 0 && <div className="cargo-lines">
       <div className="cargo-row cargo-headrow"><span>Package type</span><span>No. of pkgs</span><span>Length</span><span>Width</span><span>Height</span><span>Unit</span><span>Weight (kg)</span><span>CBM</span><span /></div>
-      {lines.map((l, i) => <div key={i} className="cargo-row">
+      {lines.map((l, i) => <div key={i} className={`cargo-row${warns.some((w) => w.line === i) ? ' row-warn' : ''}`}>
         <span className="cargo-type">
           <select aria-label="Package type" value={l.package_type} onChange={(e) => setLine(i, 'package_type', e.target.value)}>{PACKAGE_TYPES.map((p) => <option key={p}>{p}</option>)}</select>
           {l.package_type === 'Other' && <input aria-label="Other package type" placeholder="Type it" value={l.package_other ?? ''} onChange={(e) => setLine(i, 'package_other', e.target.value)} />}
@@ -222,6 +227,9 @@ function CargoPanel({ f, setF, fe }: { f: any; setF: (v: any) => void; fe: Recor
         <button type="button" className="icon-btn" title="Remove this line" aria-label="Remove this line" disabled={need && lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</button>
       </div>)}
     </div>}
+    {warns.length > 0 && <div className="msg warn small" style={{ marginTop: 8 }}><b>Check these sizes</b> — you can still save; correct them only if they are wrong:
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{warns.map((w, i) => <li key={i}>Line {w.line + 1}: {w.text}</li>)}</ul></div>}
+    {f.cargo_original_text && <p className="muted small" style={{ marginTop: 6 }}>Customer's original sizes: {f.cargo_original_text}</p>}
     {fe.cargo_lines && <small className="ferr" style={{ display: 'block', marginTop: 6 }}>{fe.cargo_lines}</small>}
     <button type="button" className="btn small" style={{ marginTop: 10 }} onClick={() => setLines([...lines, blankLine(lines[lines.length - 1])])}>+ Add {lines.length ? 'another size' : 'dimensions'}</button>
     {lines.length > 0 ? <div className="cargo-totals">

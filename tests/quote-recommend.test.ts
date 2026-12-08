@@ -84,7 +84,7 @@ test('mismatches: email the vendor (to its people) → asked; solved internally 
   const box: any = await recommendBox(coord, fileId);
   const iv = box.issues.find((i: any) => i.target === 'vendor'), ic = box.issues.find((i: any) => i.target === 'customer');
   const d: any = await emailDraft(coord, { kind: 'clarify_vendor', id: iv.id });
-  assert.deepEqual(d.recipients.map((x: any) => x.email), ['a@agenta.com']);
+  assert.deepEqual(d.recipients.filter((x: any) => x.side !== 'ours').map((x: any) => x.email), ['a@agenta.com']);   // 7 Dec: the owner is in CC too
   assert.match(d.body, /Please quote the pickup from No 8 Industrial Rd/);
   await emailPrepared(coord, { kind: 'clarify_vendor', id: iv.id, to: ['a@agenta.com'], subject: d.subject, body: d.body });
   assert.equal((await one('select status from scope_issues where id = $1', [iv.id])).status, 'asked_vendor');

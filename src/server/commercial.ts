@@ -67,6 +67,7 @@ export async function setStage(db: Db, actor: Actor | null, fileId: string, to: 
   // the handling group hears about the step forward (a quotation sent back for work is told by the quotation itself)
   const { STAGE_EVENTS, notifyGroup } = await import('./notify');
   if (STAGE_EVENTS[to] && (ending || ti > ci)) await notifyGroup(db, actor, fileId, STAGE_EVENTS[to], opts.note ?? null);
+  else if (ti > ci) await notifyGroup(db, actor, fileId, 'stage_changed', `${stageName(cur)} → ${stageName(to)}`);   // 7 Dec (point 12)
   // migration 026: the confirmed job goes to its Customer Service handler
   if (to === 'customer_confirmed') await (await import('./handlers')).assignCsOnConfirm(db, actor, fileId);
 }

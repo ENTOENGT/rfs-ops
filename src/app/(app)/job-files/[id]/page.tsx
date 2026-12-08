@@ -83,7 +83,8 @@ export default function JobFile({ params }: { params: { id: string } }) {
     fit(); window.addEventListener('resize', fit); document.addEventListener('mousedown', close);
     return () => { window.removeEventListener('resize', fit); document.removeEventListener('mousedown', close); };
   }, []);
-  useEffect(() => { const h = window.location.hash.slice(1); if (h) setTabSel(h); }, []);
+  useEffect(() => { const go = () => { const h = window.location.hash.slice(1); if (h) setTabSel(h); }; go();
+    window.addEventListener('hashchange', go); return () => window.removeEventListener('hashchange', go); }, []);   // 7 Dec: a notification opens its tab
   // 26 Nov: the automatic "Enquiry received" email after saving from an email — a short note, once
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get('ack');
@@ -243,9 +244,13 @@ export default function JobFile({ params }: { params: { id: string } }) {
               {d.quotation && kv('Quotation', <Link href={`/quotations/${d.quotation.id}`}>{d.quotation.quote_no}</Link>)}
             </dl>
               {d.cargo_lines?.length > 0 && <table className="t cargo-view"><thead><tr><th>Packages</th><th>Size (L × W × H)</th><th className="num">Weight</th><th className="num">CBM</th></tr></thead>
-                <tbody>{d.cargo_lines.map((l: any) => <tr key={l.id}><td>{l.pieces} {(l.package_type === 'Other' ? l.package_other : l.package_type).toLowerCase()}</td>
+                <tbody>{d.cargo_lines.map((l: any, i: number) => <tr key={l.id} className={d.dim_warnings?.some((w: any) => w.line === i) ? 'row-warn' : undefined}><td>{l.pieces} {(l.package_type === 'Other' ? l.package_other : l.package_type).toLowerCase()}</td>
                   <td>{Number(l.length)} × {Number(l.width)} × {Number(l.height)} {DIM_UNITS.find((u) => u[0] === l.dim_unit)?.[1]}</td>
                   <td className="num">{Number(l.weight_kg).toLocaleString()} kg</td><td className="num">{Number(l.cbm).toFixed(3)}</td></tr>)}</tbody></table>}
+              {/* 7 Dec (point 3): sizes that look wrong or do not fit — the CRM never changes them; Edit to correct */}
+              {d.dim_warnings?.length > 0 && <div className="msg warn small" style={{ marginTop: 8 }}><b>Check these sizes</b> (the customer's figures were not changed):
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{d.dim_warnings.map((w: any, i: number) => <li key={i}>Line {w.line + 1}: {w.text}</li>)}</ul></div>}
+              {d.cargo_original_text && <p className="muted small" style={{ marginTop: 6 }}>Customer's original sizes: {d.cargo_original_text}</p>}
             </div>
             <div className="panel"><h2>Containers</h2>
               {d.containers.length === 0 && <p className="muted small">No containers.</p>}

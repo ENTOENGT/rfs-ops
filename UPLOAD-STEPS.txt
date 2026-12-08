@@ -1,13 +1,12 @@
-RFS CRM - update 9 + 10 (7 Dec)
+RFS CRM - update 11 (the 17-point brief of 7 Dec)
 
-This zip has everything from rfs-commit9.zip plus the new fixes. Upload this one (if you already uploaded rfs-commit9.zip, uploading this on top is fine).
+Upload rfs-commit9-10.zip first if you have not yet. Then:
 
-1. Upload these files to GitHub in ONE commit (same folders as in this zip).
-2. No SQL to run in Supabase.
-3. Wait for Netlify to finish the deploy.
-
-What changes:
-- A vendor option you did not tick can be added later ("Add as option" in the AI box on the enquiry).
-- Port of loading / origin come from the vendor's email, not asked from the customer.
-- Direct / Via: shown on the quotation page (tag on each option), the print copy and the PDF. The route drawing at the top of the PDF shows the via port.
-- "Open in my email" now downloads the email as a file. Open it and it opens in Outlook with the charges table, the Accept / Reject / Negotiate buttons and the PDF attached - press Send.
+Step 1. Supabase -> SQL Editor: paste the whole RUN-IN-SUPABASE.sql (in this zip), press Run.
+        It must say "Success". (It adds columns and one new table; nothing is deleted.)
+Step 2. Upload the other files to GitHub in ONE commit (same folders as in this zip).
+Step 3. Wait for Netlify to finish the deploy.
+Step 4. Settings -> Cargo size limits: the starting figures are marked "not verified".
+        Check them against your shipping lines' / airlines' spec sheets and set the date.
+Step 5. Customers and Vendors: add Country and City to the agents and customers you use most,
+        so the country picker and the filters find them.

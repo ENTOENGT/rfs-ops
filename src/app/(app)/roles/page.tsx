@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api } from '@/components/api';
 import { useMe } from '@/components/Shell';
+import { ModalX } from '@/components/ModalX';
 
 const ACTIONS: [string, string][] = [['view', 'View'], ['create', 'Create'], ['edit', 'Edit'], ['delete', 'Delete'], ['approve', 'Approve'], ['manage', 'Manage'], ['export', 'Export']];
 /** "jobfiles.view_department" → "department", "finance.selling.view" → "selling", "quotes.view" → "" (the column says it all). */
@@ -110,8 +111,8 @@ export default function Roles() {
           <tr><td />{shown.map((r: any) => <td key={r.id}>{dirty(r) && <button className="btn small primary" onClick={() => save(r)}>Save</button>}</td>)}</tr>
         </tbody></table></div></div>}
       {shown.length === 0 && <p className="muted">No roles here yet.</p>}
-      {adding && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setAdding(null)}>
-        <div className="modal" role="dialog" aria-label="Add role">
+      {adding && <div className="modal-bg">
+        <div className="modal" role="dialog" aria-label="Add role"><ModalX onClose={() => setAdding(null)} />
           <h2>Add role{!all && ` for ${data.department.name}`}</h2>
           <div className="grid g2">
             <label className="f span2"><span>Role name</span><input autoFocus value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="e.g. Senior Clerk" /></label>

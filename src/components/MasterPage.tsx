@@ -6,8 +6,10 @@ import SendAppLink from './SendAppLink';
 import { useEffect, useState } from 'react';
 import { api, fmtDate } from './api';
 import { useMe } from './Shell';
-import { MASTERS, MasterField } from '@/lib/masters';
+import { MASTERS, MasterField, CUSTOMER_TYPES, VENDOR_TYPES } from '@/lib/masters';
+import { CountryPicker } from './PortPicker';
 import { canDo } from '@/lib/permissions';
+import { ModalX } from '@/components/ModalX';
 
 const STATUS_LABEL: Record<string, string> = {
   available: 'Available', on_leave: 'On leave', off_duty: 'Off duty', inactive: 'Inactive', maintenance: 'In maintenance', assigned: 'Assigned',
@@ -51,6 +53,7 @@ function Form({ entity, row, onDone, onClose }: { entity: string; row: any; onDo
       case 'ref': return <select value={v} onChange={on}><option value="">{x.required ? 'Choose…' : 'None'}</option>
         {(refs[x.ref!] ?? []).map((o: any) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>;
       case 'date': return <input type="date" value={v} onChange={on} />;
+      case 'country': return <CountryPicker value={v || null} onChange={(c) => setF({ ...f, [x.key]: c ?? '' })} />;
       case 'number': case 'int': return <input type="number" step={x.type === 'int' ? 1 : 'any'} value={v} onChange={on} />;
       case 'email': return <input type="email" value={v} onChange={on} />;
       case 'phone': return <input type="tel" value={v} onChange={on} placeholder="+971 50 123 4567" />;
@@ -58,8 +61,8 @@ function Form({ entity, row, onDone, onClose }: { entity: string; row: any; onDo
     }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={row?.id ? `Edit ${d.singular}` : `Add ${d.singular}`}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label={row?.id ? `Edit ${d.singular}` : `Add ${d.singular}`}><ModalX onClose={() => onClose()} />
         <h2>{row?.id ? `Edit ${d.singular}` : `Add ${d.singular}`}</h2>
         {err && <div className="msg err">{err}</div>}
         <div className="grid g2">
@@ -100,8 +103,17 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
   const hasCoverage = entity === 'vendors';
   const [coverageFor, setCoverageFor] = useState<string | null>(null);
   const [teamsFor, setTeamsFor] = useState<string | null>(null);   // migration 038
-  const load = () => api(`/api/masters/${entity}?q=${encodeURIComponent(q)}&page_size=500`).then(setData).catch((e) => setMsg({ t: 'err', m: e.message }));
-  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q, entity]);
+  // 7 Dec (point 14): filters on Customers and Vendors (any together, with the search), and pages of 50
+  const filtered = entity === 'customers' || entity === 'vendors';
+  const [flt, setFlt] = useState<Record<string, string>>({});
+  const [page, setPage] = useState(1);
+  const setF1 = (k: string, v: string) => { setFlt({ ...flt, [k]: v }); setPage(1); };
+  const size = filtered ? 50 : 500;
+  const load = () => api(`/api/masters/${entity}?${new URLSearchParams({ q, page_size: String(size), page: String(page), ...Object.fromEntries(Object.entries(flt).filter(([, v]) => v)) })}`)
+    .then(setData).catch((e) => setMsg({ t: 'err', m: e.message }));
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q, entity, page, JSON.stringify(flt)]);
+  useEffect(() => { setPage(1); }, [q]);
+  const pages = data ? Math.max(1, Math.ceil(data.total / size)) : 1;
   const remove = async (r: any) => {
     if (!confirm(`Remove ${r[d.fields[0].key]}? It stays on past jobs.`)) return;
     try { await api(`/api/masters/${entity}/${r.id}`, { method: 'DELETE' }); setMsg({ t: 'ok', m: 'Removed' }); load(); reloadLookups(); }
@@ -115,6 +127,7 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
     if (x.key === 'status') return <span className={v === 'available' ? '' : 'flag'}>{STATUS_LABEL[v] ?? v}</span>;
     if (x.type === 'date') return <>{fmtDate(v)} {x.expiry && expiryFlag(v, Number(lk.expiry_warning_days ?? 30))}</>;
     if (x.type === 'number' && v != null) return Number(v).toLocaleString('en-US');
+    if (x.type === 'select') return x.options?.find((o) => o.value === v)?.label ?? v ?? '—';
     return v ?? '—';
   };
   const Head = embedded ? 'h2' : 'h1';
@@ -127,6 +140,21 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
         {canAdd && <button className="btn primary" onClick={() => setEdit({})}>Add {d.singular}</button>}
       </div>
       <p className="muted small" style={{ marginTop: -6 }}>{d.blurb}</p>
+      {filtered && <div className="filter-bar">
+        <CountryPicker value={flt.country || null} onChange={(c) => setF1('country', c ?? '')} placeholder="Country" />
+        <select aria-label="Region" value={flt.region ?? ''} onChange={(e) => setF1('region', e.target.value)}><option value="">Region</option>
+          {(data?.regions ?? []).map((r: any) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+        <input aria-label="City" placeholder="City" value={flt.city ?? ''} onChange={(e) => setF1('city', e.target.value)} />
+        <select aria-label="Type" value={flt.type ?? ''} onChange={(e) => setF1('type', e.target.value)}><option value="">{entity === 'customers' ? 'Customer type' : 'Vendor type'}</option>
+          {(entity === 'customers' ? CUSTOMER_TYPES : VENDOR_TYPES).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+        {entity === 'customers' && <select aria-label="Salesman" value={flt.salesman ?? ''} onChange={(e) => setF1('salesman', e.target.value)}><option value="">Salesman</option>
+          {(lk.salesmen ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}
+        {entity === 'vendors' && <select aria-label="Mode" value={flt.mode ?? ''} onChange={(e) => setF1('mode', e.target.value)}><option value="">Mode covered</option>
+          {[['air', 'Air'], ['sea_fcl', 'FCL'], ['sea_lcl', 'LCL'], ['road', 'Road']].map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>}
+        {entity === 'vendors' && <label className="check small"><input type="checkbox" checked={flt.preferred === '1'} onChange={(e) => setF1('preferred', e.target.checked ? '1' : '')} /> Preferred agents</label>}
+        <select aria-label="Active" value={flt.active ?? ''} onChange={(e) => setF1('active', e.target.value)}><option value="">Active and inactive</option><option value="1">Active only</option><option value="0">Inactive only</option></select>
+        {(Object.values(flt).some(Boolean) || q) && <button type="button" className="linkish small" onClick={() => { setFlt({}); setQ(''); setPage(1); }}>Clear filters</button>}
+      </div>}
       {msg && <div className={`msg ${msg.t}`}>{msg.m}</div>}
       <div className="panel flush"><div className="table-wrap"><table className="t">
         <thead><tr>{cols.map((x) => <th key={x.key}>{x.label}</th>)}{canSendApp && <th>Phone app</th>}{(canEdit || canSendApp || hasContacts || hasCoverage) && <th />}</tr></thead>
@@ -144,11 +172,15 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
                 {canRemove && <button className="btn small danger" onClick={() => remove(r)}>Remove</button>}</td>}
             </tr>))}
           {data && data.rows.length === 0 && <tr><td colSpan={cols.length + 1} className="muted" style={{ padding: 24, textAlign: 'center' }}>
-            {q ? 'Nothing matches that search.' : `No ${d.title.toLowerCase()} yet.`}{canAdd && !q && <> <a href="#" onClick={(e) => { e.preventDefault(); setEdit({}); }}>Add the first {d.singular}</a>.</>}
+            {q || Object.values(flt).some(Boolean) ? 'Nothing matches that search or these filters.' : `No ${d.title.toLowerCase()} yet.`}{canAdd && !q && <> <a href="#" onClick={(e) => { e.preventDefault(); setEdit({}); }}>Add the first {d.singular}</a>.</>}
           </td></tr>}
         </tbody>
       </table></div>
-        <div className="pager"><span>{data ? `${data.total} ${data.total === 1 ? d.singular : d.title.toLowerCase()}` : 'Loading…'}</span></div>
+        <div className="pager"><span>{data ? `${data.total} ${data.total === 1 ? d.singular : d.title.toLowerCase()}` : 'Loading…'}</span>
+          {filtered && pages > 1 && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', marginLeft: 'auto' }}>
+            <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span className="small">Page {page} of {pages}</span>
+            <button className="btn small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button></span>}</div>
       </div>
       {contactsFor && <CustomerContacts customerId={contactsFor} onClose={() => setContactsFor(null)} />}
       {coverageFor && <AgentCoverage vendorId={coverageFor} onClose={() => setCoverageFor(null)} />}

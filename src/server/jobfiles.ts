@@ -226,6 +226,8 @@ function parseCargo(v: unknown): CargoLine[] | undefined {
 const cargoSummary = (lines: any[]) => lines.length
   ? lines.map((l) => `${l.pieces} ${l.package_type === 'Other' ? l.package_other : l.package_type} ${Number(l.length)}×${Number(l.width)}×${Number(l.height)} ${l.dim_unit}, ${Number(l.weight_kg)} kg`).join('; ')
   : null;
+const origLine = (l: any) => ({ package_type: l.package_type, package_other: l.package_other ?? null, pieces: Number(l.pieces), length: Number(l.length),
+  width: Number(l.width), height: Number(l.height), dim_unit: l.dim_unit, weight_kg: Number(l.weight_kg) });
 /** Replace the shipment's cargo lines (old ones are kept, marked removed) and write the totals onto the shipment. */
 async function saveCargo(db: Db, actor: Actor, fileId: string, lines: CargoLine[], mode: string) {
   await db.query('update job_file_cargo_lines set removed_at = now(), removed_by = $2 where job_file_id = $1 and removed_at is null', [fileId, actor.id]);
@@ -239,6 +241,14 @@ async function writeTotals(db: Db, fileId: string, lines: Partial<CargoLine>[], 
   const t = cargoTotals(lines, mode);
   await db.query(`update job_files set packages = $2, gross_weight_kg = $3, volume_cbm = $4, chargeable_weight_kg = coalesce($5, chargeable_weight_kg), package_type = $6 where id = $1`,
     [fileId, t.packages, t.weight, t.cbm, t.chargeable_kg, t.package_type]);
+}
+/** 7 Dec (point 3): size warnings for the cargo lines, and the customer's first sizes when they were corrected since. */
+async function dimInfo(f: any, lines: any[]) {
+  const carrier = f.mode === 'air' ? (await one(`select carrier from vendor_requests where job_file_id = $1 and carrier is not null and status <> 'cancelled' order by updated_at desc limit 1`, [f.id]))?.carrier : null;
+  const dim_warnings = await (await import('./cargolimits')).cargoWarnings(lines, f.mode, carrier);
+  const orig: any[] | null = Array.isArray(f.cargo_original) ? f.cargo_original : null;
+  const changed = orig && cargoSummary(orig) !== cargoSummary(lines);
+  return { dim_warnings, cargo_original: changed ? orig : null, cargo_original_text: changed ? cargoSummary(orig!) : null };
 }
 const liveCargo = (id: string, db?: Db) => q(`select id, line_no, package_type, package_other, pieces, length, width, height, dim_unit, weight_kg, cbm
   from job_file_cargo_lines where job_file_id = $1 and removed_at is null order by line_no`, [id], db);
@@ -319,7 +329,11 @@ export async function createJobFile(actor: Actor, b: any, c?: PoolClient, from?:
     const plan = milestonePlan(f.direction, f.mode, { clearance: f.needs_clearance, transport: f.needs_transport, warehouse: f.needs_warehouse });
     for (const [i, [code, name]] of plan.entries())
       await db.query('insert into job_file_milestones (job_file_id, code, name, sort_order) values ($1,$2,$3,$4)', [f.id, code, name, (i + 1) * 10]);
-    if (cargo.length) await saveCargo(db, actor, f.id, cargo, f.mode);
+    if (cargo.length) {
+      await saveCargo(db, actor, f.id, cargo, f.mode);
+      // 7 Dec (point 3): the sizes as first received, kept apart from later corrections
+      await db.query('update job_files set cargo_original = $2 where id = $1', [f.id, JSON.stringify(cargo.map(origLine))]);
+    }
     if (b.enquiry_details) {   // migration 028: answers to your own enquiry checklist
       const d = await (await import('./checklists')).cleanDetails(db, b.enquiry_details, vals.division as string ?? null, f.mode);
       if (Object.keys(d).length) await db.query('update job_files set enquiry_details = $2 where id = $1', [f.id, JSON.stringify(d)]);
@@ -493,7 +507,8 @@ export async function getJobFile(actor: Actor, id: string) {
   const { markLowest } = await import('./vendorreqs');
   const vendorRequests = seeVendors ? markLowest(await q(`select r.id, r.request_no, r.service, r.status, r.description, r.quoted_cost, r.currency, r.rate_valid_until,
       r.vendor_reference, r.rate_group, r.vendor_id, r.rate_source, r.transit_days, r.free_days, r.routing, r.carrier, r.etd rate_etd, r.rate_version,
-      r.assigned_to, r.received_at, r.route_id, v.name vendor_name, le.status email_status, le.sent_at email_at, le.to_addrs email_to
+      r.assigned_to, r.received_at, r.route_id, v.name vendor_name, le.status email_status, le.sent_at email_at, le.to_addrs email_to,
+      r.chase_from, r.reminders_sent, r.reminder_due_told, r.reminders_off, exists (select 1 from email_messages e where e.vendor_request_id = r.id and e.direction = 'in') replied
       from vendor_requests r join vendors v on v.id = r.vendor_id
       left join lateral (select status, coalesce(sent_at, created_at) sent_at, to_addrs from email_messages where vendor_request_id = r.id and direction = 'out'
         order by coalesce(sent_at, created_at) desc limit 1) le on true
@@ -534,7 +549,7 @@ export async function getJobFile(actor: Actor, id: string) {
     // point 17: the vendor's invoice against the agreed rate (people who see cost only)
     vendor_invoices: actor.fin.buyingView ? await (await import('./prealertai')).invoiceChecks(id) : [],
     ...shape({ ...f, ...extra }), search_text: undefined, quotation_id: quotation ? f.quotation_id : undefined, quotation,
-    prealert, booking, lcl, old_cases: oldCases, cargo_lines: cargoLines, routes, legs, bl_drafts: blDrafts, email_subject: (await import('./emails')).threadSubject({ ...f, ...extra }), containers, milestones, events, ...work, checklist: docList, documents, docs_required_to_close: docsRequired,
+    prealert, booking, lcl, old_cases: oldCases, cargo_lines: cargoLines, ...(await dimInfo(f, cargoLines ?? [])), routes, legs, bl_drafts: blDrafts, email_subject: (await import('./emails')).threadSubject({ ...f, ...extra }), containers, milestones, events, ...work, checklist: docList, documents, docs_required_to_close: docsRequired,
     quotations: quotations?.map((x) => ({ ...x, status_name: qStatusName(x.status), status_color: qStatusColor(x.status) })) ?? null, vendor_requests: vendorRequests,
     closure: { can_close: blockers.length === 0, blockers,
       warnings: milestones.filter((m) => !m.actual_at).map((m) => `Milestone "${m.name}" has no actual date`) },
@@ -620,6 +635,8 @@ export async function updateJobFile(actor: Actor, id: string, b: any) {
       const i = changes.findIndex(([x]) => x === k); if (i >= 0) changes.splice(i, 1);
     }
     if (cargoChanged) {
+      // 7 Dec (point 3): the first sizes are kept when someone corrects them (enquiries made before this keep their first saved lines)
+      if (oldCargo.length) await c.query('update job_files set cargo_original = $2 where id = $1 and cargo_original is null', [id, JSON.stringify(oldCargo.map(origLine))]);
       await saveCargo(c, actor, id, cargo!, next.mode);
       await event(c, actor, id, { kind: 'edit', title: 'Cargo dimensions changed', field: 'Cargo', old_value: cargoSummary(oldCargo), new_value: cargoSummary(cargo!) });
     } else if (lines.length && changes.some(([k]) => k === 'mode')) await writeTotals(c, id, lines, next.mode);
@@ -753,6 +770,7 @@ export async function saveMilestone(actor: Actor, id: string, b: any) {
     const d = actual ? new Date(actual).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }) : null;
     if (m.code === 'departed') await c.query('update job_files set atd = $2 where id = $1', [id, d]);
     if (m.code === 'arrived') await c.query('update job_files set ata = $2 where id = $1', [id, d]);
+    await (await import('./notify')).notifyGroup(c, actor, id, 'milestone', `${m.name} ${what}`);   // 7 Dec (point 12)
   });
   return getJobFile(actor, id);
 }

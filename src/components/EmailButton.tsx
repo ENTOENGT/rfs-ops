@@ -1,6 +1,10 @@
 'use client';
 import { useState } from 'react';
 import { api } from '@/components/api';
+import { uploadToShipment } from './upload';
+import { ModalX } from '@/components/ModalX';
+
+const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 /**
  * "Email" button: the system writes the email and you check it. Then either
@@ -8,7 +12,7 @@ import { api } from '@/components/api';
  *  - "Open in my email": your own email program opens with it ready to send; noted as prepared.
  */
 export function EmailButton({ kind, id, label = 'Email', className = 'btn', update, onLogged }: {
-  kind: 'vendor_request' | 'quotation' | 'job_file' | 'case' | 'enquiry_missing' | 'vendor_missing' | 'clarify_customer' | 'clarify_vendor'; id: string; label?: string; className?: string; update?: string; onLogged?: () => void;
+  kind: 'vendor_request' | 'quotation' | 'job_file' | 'case' | 'enquiry_missing' | 'vendor_missing' | 'clarify_customer' | 'clarify_vendor' | 'reply'; id: string; label?: string; className?: string; update?: string; onLogged?: (r?: { status: 'sent' | 'prepared'; to: string[] }) => void;
 }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState('');
@@ -20,6 +24,23 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const [sentTo, setSentTo] = useState<string[] | null>(null);
   const [attachPdf, setAttachPdf] = useState(true);              // 23 Nov: the quotation PDF goes with it
   const [off, setOff] = useState<string[]>([]);                   // point 8: customer documents the person unticked
+  // 7 Dec (point 8): files added by hand here — saved on the enquiry, sent with this email (untick to leave one out)
+  const [added, setAdded] = useState<{ id: string; name: string; size: number }[]>([]);
+  const [adding, setAdding] = useState('');
+  const addFiles = async (list: FileList | null) => {
+    if (!list?.length || !d?.upload_file_id) return;
+    setErr('');
+    const have = [...(d.files ?? []), ...added];
+    const next = [...added];
+    for (const file of Array.from(list)) {
+      if (have.some((x: any) => x.name === file.name && (!x.size || x.size === file.size)) || next.some((x) => x.name === file.name)) { setErr(`${file.name} is already attached.`); continue; }
+      setAdding(file.name);
+      try { next.push({ id: await uploadToShipment(d.upload_file_id, file, 'email_attachment', 'Added in the email box'), name: file.name, size: file.size }); }
+      catch (e: any) { setErr(`${file.name} was not added: ${e.message}`); }
+    }
+    setAdding(''); setAdded(next);
+  };
+  const extraIds = () => added.map((x) => x.id).filter((x) => !off.includes(x));
   const load = async (u?: string, opts?: string[]) => {
     setErr(''); setCopied(false); setSentTo(null);
     if (!outlook) api('/api/outlook').then(setOutlook).catch(() => setOutlook({}));
@@ -47,11 +68,11 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const pickOpt = async (oid: string, on: boolean) => { const next = on ? [...(d.picked ?? []), oid] : (d.picked ?? []).filter((x: string) => x !== oid);
     if (!next.length) return;
     try { await api(`/api/quotations/${id}`, { body: { action: 'pick_options', options: next } }); load(d.update, next); } catch (e: any) { setErr(e.message); } };
-  const log = () => api('/api/email-draft', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body } }).then(() => onLogged?.()).catch(() => {});
+  const log = () => api('/api/email-draft', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body } }).then(() => onLogged?.({ status: 'prepared', to })).catch(() => {});
   const canSend = !!(outlook?.configured && outlook?.pilot && outlook?.connected);
   // 7 Dec: a quotation (charges table, Accept / Reject / Negotiate buttons) or an email with files cannot go through a mailto link
   // (plain text only) — it comes down as an email file that opens in Outlook ready to send, formatted and with the files attached
-  const rich = !!(d?.blocks || d?.attach || d?.files?.length);
+  const rich = !!(d?.blocks || d?.attach || d?.files?.length || added.length);
   const [made, setMade] = useState('');
   const open = async () => {
     if (!rich) { window.location.href = mailto; log(); return; }
@@ -59,7 +80,7 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
     try {
       const res = await fetch('/api/email-send', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eml: true, kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
-          attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)) }) });
+          attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)), extra_ids: extraIds() }) });
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error?.message ?? 'The email could not be made'); }
       const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
       a.href = url; a.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'Email.eml';
@@ -71,7 +92,7 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const send = async () => {
     setSending(true); setErr('');
     try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
-      attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)) } }); setSentTo(r.to); onLogged?.(); }
+      attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)), extra_ids: extraIds() } }); setSentTo(r.to); onLogged?.({ status: 'sent', to: r.to }); }
     catch (e: any) { setErr(e.message); }
     setSending(false);
   };
@@ -80,7 +101,7 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   };
   return <>
     <button className={className} type="button" onClick={() => load()}>✉ {label}</button>
-    {d && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setD(null)}><div className="modal wide" role="dialog" aria-label="Email">
+    {d && <div className="modal-bg"><div className="modal wide" role="dialog" aria-label="Email"><ModalX onClose={() => setD(null)} />
       <h2>Email</h2>
       {err && <div className="msg err">{err}</div>}
       {sentTo && <div className="msg ok">Sent from your Outlook ({outlook?.ms_email}) to {sentTo.join(', ')}{d.attach && attachPdf ? `, with ${d.attach.name}` : ''}. It is in your Sent Items too.</div>}
@@ -119,10 +140,20 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
           {d.files.map((f: any) => ticks
             ? <label key={f.id} className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" style={{ width: 'auto' }} checked={!off.includes(f.id)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== f.id) : [...off, f.id])} />
-              {f.name} <a className="muted" href={`/api/jf-files/${f.id}?view=1`} target="_blank" rel="noreferrer">see</a></label>
+              {f.name}{f.size ? <span className="muted"> · {size(f.size)}</span> : null} <a className="muted" href={`/api/jf-files/${f.id}?view=1`} target="_blank" rel="noreferrer">see</a></label>
             : <div key={f.id} className="small"><a href={`/api/jf-files/${f.id}`}>{f.name}</a></div>)}
         </div>}
         {made && <div className="msg ok small"><b>{made}</b> has downloaded. Open it and it opens in Outlook, formatted and with the files attached — check it and press Send.</div>}
+        {d.file_notes?.length > 0 && <div className="msg warn small">{d.file_notes.map((t: string, i: number) => <div key={i}>⚠ {t}</div>)}</div>}
+        {d.upload_file_id && <div className="attach-row" style={{ display: 'block' }}>
+          {added.map((f) => <label key={f.id} className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={!off.includes(f.id)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== f.id) : [...off, f.id])} />
+            📎 {f.name} <span className="muted">· {size(f.size)} · added by you</span></label>)}
+          <label className="btn small" style={{ marginTop: 4 }}>{adding ? `Adding ${adding}…` : '📎 Add files'}
+            <input type="file" multiple hidden disabled={!!adding} accept=".pdf,.jpg,.jpeg,.png,.xlsx,.xls,.docx,.doc,.eml,.msg"
+              onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} /></label>
+          <span className="muted small"> PDF, pictures, Excel, Word or saved emails, up to 10 MB each. They are kept on the enquiry too.</span>
+        </div>}
         {!rich && mailto.length > 1900 && <p className="muted small">This email is long. If your email program shows it cut short, use "Copy text" and paste it instead.</p>}
         {copied && <div className="msg ok small">Copied. Paste it into a new email.</div>}
       </>}

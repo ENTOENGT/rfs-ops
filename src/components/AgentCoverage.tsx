@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { CountryPicker, PortPicker } from './PortPicker';
+import { ModalX } from '@/components/ModalX';
 
 const MODES: [string, string][] = [['sea_fcl', 'Sea FCL'], ['sea_lcl', 'Sea LCL'], ['air', 'Air'], ['road', 'Road'], ['courier', 'Courier']];
 const SIDES: [string, string][] = [['both', 'Origin and destination'], ['origin', 'Origin only (pickup / loading there)'], ['destination', 'Destination only (delivery there)']];
@@ -21,8 +22,8 @@ export default function AgentCoverage({ vendorId, onClose }: { vendorId: string;
   };
   const where = (r: any) => r.scope === 'port' ? `${r.port_name} (${r.port_code}), ${r.port_country ?? ''}` : r.scope === 'country' ? `${r.country_name} — all ports` : `${r.region_name} (region)`;
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Agent coverage" style={{ maxWidth: 820 }}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Agent coverage" style={{ maxWidth: 820 }}><ModalX onClose={() => onClose()} />
         <h2>Where {d?.vendor.name ?? '…'} works</h2>
         <p className="muted small" style={{ marginTop: -6 }}>When someone asks for a rate, this agent is ticked for enquiries whose origin or destination is here.</p>
         {err && <div className="msg err">{err}</div>}

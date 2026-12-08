@@ -51,9 +51,13 @@ export async function partyReplies(n: number) {
 }
 
 const TOOL = { name: 'parties', description: 'The parties the customer gives for the booking.', input_schema: { type: 'object', properties: {
-  shipper: { type: 'string', description: 'Shipper / supplier: company, full address, contact person and phone, as the customer wrote it. Empty if not given.' },
+  shipper: { type: 'string', description: 'Shipper / supplier: the company that ships the goods — company, full address and its own contact, as the customer wrote it FOR THE SHIPPER. Empty if not given. A contact person / phone the customer gives just to coordinate (e.g. "contact Mr Ali 050…") is NOT the shipper: put it in contacts.' },
   consignee: { type: 'string', description: 'Consignee: company, address, contact, phone. Empty if not given.' },
   notify_party: { type: 'string', description: 'Notify party. "Same as consignee" when they say so. Empty if not given.' },
+  // 7 Dec (point 2): people to contact go in their own fields, never in the shipper / consignee
+  contacts: { type: 'array', description: 'Contact people the customer gives that are not a party by themselves, each with its role.', items: { type: 'object', properties: {
+    role: { type: 'string', enum: ['pickup', 'delivery', 'customer', 'unclear'], description: 'pickup = the person at the collection place; delivery = the person receiving; customer = their own contact for this shipment; unclear when they do not say' },
+    name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } } } },
 } } };
 
 export async function readParties(actor: Actor, emailId: string) {
@@ -72,9 +76,19 @@ Copy only what THEY wrote for each party (company, address, contact, phone). Nev
     `From: ${e.from_name ?? ''} <${e.from_addr ?? ''}>\nSubject: ${e.subject ?? ''}\n\n${text}`, TOOL as any, 800);
   const got: Record<string, string> = {};
   for (const w of want) { const v = String(input?.[w.key] ?? '').trim().slice(0, 600); if (v.length >= 5 || (w.key === 'notify_party' && /same/i.test(v))) got[w.key] = v; }
-  if (!Object.keys(got).length) return { read: true, saved: [] };
   const db = pool();
   const { jfEvent } = await import('./commercial');
+  // contacts: pickup / delivery go into those contact boxes (when empty); their own contact and unclear ones are noted for the person
+  const people = (Array.isArray(input?.contacts) ? input.contacts : []).slice(0, 6).map((x: any) => ({ role: String(x?.role ?? 'unclear'),
+    text: [x?.name, x?.phone, x?.email].map((v: unknown) => String(v ?? '').trim()).filter(Boolean).join(' · ').slice(0, 160) })).filter((x: any) => x.text);
+  const placed: string[] = [];
+  for (const pc of people) {
+    const col = pc.role === 'pickup' ? 'pickup_contact' : pc.role === 'delivery' ? 'delivery_contact' : null;
+    if (col && (await q(`update job_files set ${col} = $2, updated_at = now() where id = $1 and coalesce(trim(${col}), '') = '' returning id`, [f.id, pc.text])).length) {
+      await jfEvent(db, null, f.id, { kind: 'edit', title: 'Read by AI from the customer\'s email', field: col.replace('_', ' '), new_value: pc.text }); placed.push(col.replace('_', ' '));
+    } else await jfEvent(db, null, f.id, { kind: 'note', title: pc.role === 'customer' ? 'Customer contact for this shipment (from their email)' : 'Contact person in the customer\'s email — confirm their role', new_value: pc.text });
+  }
+  if (!Object.keys(got).length) return { read: true, saved: placed };
   for (const [k, v] of Object.entries(got)) {
     // never over a detail someone already typed (the file may have changed while the AI read)
     const r = await q(`update job_files set ${k} = $2, updated_at = now() where id = $1 and coalesce(trim(${k}), '') = '' returning id`, [f.id, v]);

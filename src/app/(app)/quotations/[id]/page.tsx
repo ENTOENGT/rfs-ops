@@ -14,6 +14,7 @@ import { EmailButton } from '@/components/EmailButton';
 import { MODES } from '@/lib/jobfileRules';
 import { uploadToShipment } from '@/components/CommercialPanels';
 import { RESPONSES } from '@/lib/commercialRules';
+import { ModalX } from '@/components/ModalX';
 
 /** The customer confirmed (file-linked quotation): their email / document, or how and when they confirmed. */
 function ConfirmModal({ d, onClose, act }: { d: any; onClose: () => void; act: (b: any, done: string) => Promise<void> }) {
@@ -49,8 +50,8 @@ function ConfirmModal({ d, onClose, act }: { d: any; onClose: () => void; act: (
       await act({ action: 'accept', document_id, evidence_note: note || undefined, route_id: route || undefined }, 'Customer confirmation saved.');
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
-  return <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-    <div className="modal" role="dialog" aria-label="Customer confirmed">
+  return <div className="modal-bg">
+    <div className="modal" role="dialog" aria-label="Customer confirmed"><ModalX onClose={() => onClose()} />
       <h2>Customer confirmed {d.quote_no}{d.version_no > 1 ? ` v${d.version_no}` : ''}</h2>
       <p className="small">This version is kept as the approved one, the system gives the shipment its Shipping Ref, and the next step is the booking.
         Any other open quotation on {d.enquiry_ref ?? d.job_no} is cancelled.</p>
@@ -152,8 +153,8 @@ export default function Quotation({ params }: { params: { id: string } }) {
       {d.rate_warnings?.length > 0 && <div className="msg warn"><b>Another vendor gave a lower price for the same request.</b>
         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{d.rate_warnings.map((w: string) => <li key={w}>{w}</li>)}</ul></div>}
 
-      {accept && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setAccept(null)}>
-        <div className="modal" role="dialog" aria-label="Customer accepted">
+      {accept && <div className="modal-bg">
+        <div className="modal" role="dialog" aria-label="Customer accepted"><ModalX onClose={() => setAccept(null)} />
           <h2>Customer accepted {d.quote_no}</h2>
           <p className="small">A Job File is created from this quotation. Type the Job No. as your company uses it.</p>
           <div className="grid g2">

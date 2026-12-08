@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import { WhTabs, qtyFmt, useWhConfig } from '@/components/WarehouseShared';
+import { ModalX } from '@/components/ModalX';
 
 const TYPES: [string, string][] = [['storage', 'Storage'], ['receiving', 'Receiving'], ['dispatch', 'Dispatch'], ['quarantine', 'Quarantine'], ['damaged', 'Damaged']];
 const UOMS = ['piece', 'carton', 'pallet', 'kg', 'litre', 'set'];
@@ -78,7 +79,7 @@ export default function Setup() {
           </div>
         </div>
       </div>
-      {sku && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setSku(null)}><div className="modal" role="dialog" aria-label="SKU">
+      {sku && <div className="modal-bg"><div className="modal" role="dialog" aria-label="SKU"><ModalX onClose={() => setSku(null)} />
         <h2>{sku.id ? `Edit ${sku.sku_code}` : 'Add SKU'}</h2>
         <div className="grid g2">
           <label className="f span2"><span>Customer (owner)</span><select value={sku.customer_id ?? ''} onChange={(e) => setSku({ ...sku, customer_id: e.target.value })}><option value="">Choose customer</option>

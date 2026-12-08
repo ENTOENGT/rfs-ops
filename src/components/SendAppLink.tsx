@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { ModalX } from '@/components/ModalX';
 
 /** UAE numbers written locally (050…, 50…) → international digits for WhatsApp (97150…). */
 export function waNumber(mobile?: string | null) {
@@ -30,8 +31,8 @@ export default function SendAppLink({ driverId, userId, name, onClose }: { drive
     catch { const t = document.getElementById('app-link-text') as HTMLTextAreaElement | null; t?.select(); document.execCommand?.('copy'); setCopied(true); }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose(!!r)}>
-      <div className="modal" role="dialog" aria-label="Send app link">
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Send app link"><ModalX onClose={() => onClose(!!r)} />
         <h2>Send the phone app to {name}</h2>
         {!r && !err && <p className="muted">Making the link…</p>}
         {err && <div className="msg err">{err}</div>}

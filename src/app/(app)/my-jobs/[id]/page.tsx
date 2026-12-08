@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime } from '@/components/api';
 import { FileLink, docUrl, uploadOne } from '@/components/JobFiles';
 import { nextStep } from '@/components/DriverApp';
+import { ModalX } from '@/components/ModalX';
 
 // The words a driver sees for each step. The server only offers steps a driver may take.
 const STEP: Record<string, { label: string; ask: string }> = {
@@ -124,8 +125,8 @@ export default function MyJob({ params }: { params: { id: string } }) {
           onClick={() => run(async () => { const r = await api(`/api/jobs/${j.id}/notes`, { body: { body: note } }); setNote(''); return r; })}>Send message</button>
       </div>
 
-      {ask && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setAsk(null)}>
-        <div className="modal" role="dialog" aria-label={STEP[ask].label}>
+      {ask && <div className="modal-bg">
+        <div className="modal" role="dialog" aria-label={STEP[ask].label}><ModalX onClose={() => setAsk(null)} />
           <h2>{STEP[ask].label}</h2>
           <p>{STEP[ask].ask}</p>
           <div className="actions"><button className="btn app-big" onClick={() => setAsk(null)}>No</button>

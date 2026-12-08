@@ -11,6 +11,8 @@
  *     main contact, in To, and the Salesman as main owner), the enquiry is opened, and the email — in every inbox it came
  *     to — is filed on it. All in one go: nothing half-made.
  */
+import { fromSignature } from '../lib/addressRules';
+import { portChoices } from '../lib/portChoices';
 import { Actor } from './auth';
 import { ApiError, audit, bad, forbidden, notFound, one, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
@@ -29,7 +31,7 @@ import { PACKAGE_TYPES, cargoTotals, lineProblem, packagesFrom } from '../lib/ca
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const PUBLIC = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'live.com', 'icloud.com', 'aol.com', 'msn.com', 'yandex.com', 'proton.me', 'protonmail.com']);
 /** Raised when the reading gets better (attachments, cargo lines, HS codes…): drafts kept from before are read again once. */
-const DRAFT_VERSION = 4;                    // 4 = batch 1 operations rules (services, ready, general cargo, remarks, flags)
+const DRAFT_VERSION = 5;                    // 4 = batch 1 operations rules; 5 = 7 Dec: no address from the signature, site contacts, airport / port choices
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' });
 
 // ---------------------------------------------------------------- 1. the quick look
@@ -83,7 +85,12 @@ export async function screenInbox(actor: Actor, max = 6) {
   let screened = 0, found = 0;
   for (const { m, res } of looks) {
     if (!res) continue;
-    if (res.kind === 'new_enquiry') found++;
+    if (res.kind === 'new_enquiry') {
+      found++;
+      // 7 Dec (point 12): the inbox owner is told about a new enquiry email at once (it opens "My Outlook" to create the enquiry)
+      await q(`insert into notifications (user_id, type, event, title, actor_name) values ($1, 'inbox', 'customer_email', $2, $3)`,
+        [actor.id, `New enquiry email from ${m.from_name || m.from_addr || 'a customer'}: "${String(m.subject ?? '').slice(0, 100)}" — create the enquiry`, m.from_name || m.from_addr || 'Customer']).catch(() => {});
+    }
     if (m.status === 'screen' && res.kind !== 'new_enquiry')
       // an unknown sender and not an enquiry: not kept
       await q(`update outlook_inbox set status = 'ignored', ai_kind = $2, ai_summary = null, ai_checked_at = now(), subject = null, body_excerpt = null,
@@ -103,7 +110,14 @@ const EXTRACT = {
   description: 'Fill a new freight enquiry from the customer\'s email.',
   input_schema: { type: 'object', properties: {
     company_name: { type: 'string', description: 'The customer company (from the signature or the email). Empty if not shown.' },
-    contact_person: { type: 'string' }, contact_phone: { type: 'string', description: 'Phone from the signature, as written.' },
+    contact_person: { type: 'string', description: 'The person who WROTE the email (the customer\'s own contact), from the signature.' },
+    contact_phone: { type: 'string', description: 'That person\'s phone, from the signature, as written.' },
+    contact_email: { type: 'string', description: 'That person\'s email if the signature shows another one than the sender address.' },
+    pickup_contact: { type: 'object', description: 'ONLY when the customer names a person to contact at the pickup place (e.g. "contact Mr Li at the factory, +86…"). Never the shipper company, never the sender.',
+      properties: { name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } } },
+    delivery_contact: { type: 'object', description: 'ONLY when the customer names a person to contact at the delivery place (e.g. "receiver Ali 050…"). Never the sender of the email unless they say to call them for the delivery.',
+      properties: { name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } } },
+    address_unclear: { type: 'string', description: 'When addresses are given but it is not clear which one is pickup and which is delivery, or door delivery is asked but no delivery address is given: one short line saying so. Empty otherwise.' },
     mode: { type: 'string', enum: ['sea_fcl', 'sea_lcl', 'air', 'road', 'courier', 'other', 'unknown'] },
     incoterm: { type: 'string', description: '3-letter Incoterm ONLY if the customer states it (EXW, FOB, CIF, DAP, DDP…), else empty. Never fill it from your own guess.' },
     incoterm_likely: { type: 'object', description: 'Only when no Incoterm is stated: the term that best fits who does what — who collects at origin, who clears export, who pays the freight, who clears import and who delivers to the door. Two addresses alone do NOT make it EXW: decide from the services they ask us for. Leave term empty when the email does not tell enough.',
@@ -116,7 +130,8 @@ const EXTRACT = {
     origin_port_code: { type: 'string', description: 'The UN/LOCODE of that port or airport if you know it (e.g. INNSA for Nhava Sheva, AEJEA for Jebel Ali). Empty if unsure.' },
     destination_country: { type: 'string' }, destination_port: { type: 'string', description: 'Port or airport of discharge if named.' },
     destination_port_code: { type: 'string', description: 'The UN/LOCODE of that port or airport if you know it. Empty if unsure.' },
-    pickup_address: { type: 'string', description: 'Full pickup / collection address if given.' }, delivery_address: { type: 'string' },
+    pickup_address: { type: 'string', description: 'Full pickup / collection address the customer gives for THIS shipment (where the cargo is collected). Never the address in the email signature / letterhead (that is their office), unless they say to collect from there.' },
+    delivery_address: { type: 'string', description: 'Full delivery address the customer gives for THIS shipment (where the cargo must be delivered), from the email text or attachments. NEVER the address in the email signature / letterhead / footer — that is the sender\'s office, not the delivery place — unless they clearly say to deliver there. Empty when not given.' },
     cargo_description: { type: 'string', description: 'What the goods are.' },
     containers: { type: 'string', description: 'Containers asked for, e.g. "2x40HC".' }, packages: { type: 'string', description: 'Packages and sizes as written, e.g. "5 pallets 120x80x150 cm".' },
     cargo_lines: { type: 'array', description: 'The packing list: one line per package size (only lines with real numbers).', items: { type: 'object', properties: {
@@ -214,7 +229,9 @@ export async function draftEnquiry(actor: Actor, id: string) {
     `You read a customer's email to Reliance Freight Systems, a freight forwarder in Dubai, UAE, and fill a new enquiry.
 Use only what the email says; leave a field empty when it is not there. Never guess prices. Dates as YYYY-MM-DD (today is ${today()}; with no year use the next such date).
 Read it like an experienced forwarding executive: "general cargo" means non-DG; "ready for collection" means ready now; read every remark and instruction, even outside the usual details.
-"Dubai", "Jebel Ali", "Sharjah", "Abu Dhabi" and "UAE" are in the United Arab Emirates.`,
+"Dubai", "Jebel Ali", "Sharjah", "Abu Dhabi" and "UAE" are in the United Arab Emirates.
+The sender's signature (name, title, company, office address, phone under "Regards") tells who the customer is — it is NOT the pickup or delivery address, and the people in it are not the shipper or consignee.
+For a port or airport, write exactly what the customer wrote (e.g. "Dubai"): never choose between a city's airports or ports yourself.`,
     att.blocks.length ? [...att.blocks, { type: 'text', text: emailText }] : emailText,
     EXTRACT, 1200, 9000);
 
@@ -235,6 +252,17 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
     salesman = (await one(`select u.id from users u join roles r on r.id = u.role_id where r.code = 'sales' and u.is_active and u.deleted_at is null
       and lower(u.email) = any($1) order by (u.id = $2) desc limit 1`, [people, actor.id]))?.id ?? null;
   }
+  const flags: string[] = (Array.isArray(x.conflicts) ? x.conflicts : []).map((v: any) => String(v).slice(0, 300)).filter(Boolean).slice(0, 6);
+  // 7 Dec (point 1): an address the AI took from the signature (the sender's office) is not the pickup / delivery address
+  for (const k of ['pickup_address', 'delivery_address'] as const) {
+    if (x[k] && fromSignature(x[k], text)) {
+      flags.push(`The ${k === 'pickup_address' ? 'pickup' : 'delivery'} address the AI found ("${String(x[k]).slice(0, 80)}") is the sender's own address in the email signature, so it was not used. Confirm the ${k === 'pickup_address' ? 'pickup' : 'delivery'} address with the customer.`);
+      x[k] = '';
+    }
+  }
+  if (String(x.address_unclear ?? '').trim()) flags.push(`Addresses: ${String(x.address_unclear).slice(0, 200)} — confirm with the customer.`);
+  // 7 Dec (point 2): a person named for the pickup / delivery place goes in that place's contact, never in the shipper
+  const contactOf = (o: any) => [o?.name, o?.phone, o?.email].map((v) => String(v ?? '').trim()).filter(Boolean).join(' · ').slice(0, 160) || null;
   // places, mode, Incoterm
   const mode = ['sea_fcl', 'sea_lcl', 'air', 'road', 'courier', 'other'].includes(x.mode) ? x.mode : null;
   const air = mode === 'air';
@@ -247,8 +275,22 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
     if (p) portSuggest.push(`${side} suggested by AI: ${p.name}${sg.reason ? ` (${String(sg.reason).slice(0, 120)})` : ''} — check it before asking for rates.`);
     return p;
   };
-  const pol = await portOf(x.origin_port, oc, air, x.origin_port_code) ?? (x.origin_port ? null : await suggested(x.suggested_pol, oc, 'POL'));
-  const pod = await portOf(x.destination_port, dc, air, x.destination_port_code) ?? (x.destination_port ? null : await suggested(x.suggested_pod, dc, 'POD'));
+  // 7 Dec (point 16): "Dubai" alone is two airports (DXB, DWC) and two seaports — the person chooses, the AI never picks one
+  const choices: Record<string, { label: string; options: any[] }> = {};
+  const place = async (side: 'pol' | 'pod', said: unknown, addr: unknown, cc: string | null, code: unknown, sg: any) => {
+    const pc = portChoices(said || addr, mode);
+    // an airport by its proper name (the UN list says "Dubai World Central Apt"); a seaport as the UN list names it
+    if (pc?.named) return (pc.named.iata ? null : await portOf(pc.named.code, null, air, pc.named.code)) ?? { code: pc.named.code, name: pc.named.name, country_code: pc.named.code.slice(0, 2) };
+    if (pc?.choices) {
+      const label = side === 'pol' ? (air ? 'Airport of departure' : 'Port of loading') : (air ? 'Airport of arrival' : 'Port of discharge');
+      choices[side] = { label, options: pc.choices.map((o) => ({ code: o.code, name: o.name, iata: o.iata ?? null })) };
+      flags.push(`${label}: the email says "${String(said || addr).slice(0, 60)}" — that place has ${pc.choices.length} ${air ? 'airports' : 'seaports'} (${pc.choices.map((o) => o.iata ? `${o.name} ${o.iata}` : o.name).join(', ')}). Choose the right one.`);
+      return null;
+    }
+    return await portOf(said, cc, air, code) ?? (said ? null : await suggested(sg, cc, side.toUpperCase()));
+  };
+  const pol = await place('pol', x.origin_port, x.pickup_address, oc, x.origin_port_code, x.suggested_pol);
+  const pod = await place('pod', x.destination_port, x.delivery_address, dc, x.destination_port_code, x.suggested_pod);
   // a port name we do not know is kept as written, unless it is really an address
   const notAddress = (v: unknown, addr: unknown) => { const t = String(v ?? '').trim();
     return t && t.length <= 40 && !/\d{2,}|,.*,/.test(t) && t.toLowerCase() !== String(addr ?? '').trim().toLowerCase() ? t : null; };
@@ -262,7 +304,6 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
   const details: Record<string, string> = {};
   // 21 Nov, batch 1 — the operations rules (src/lib/opsRules.ts) settle what the email leaves to judgement
   const said = `${ownWords(text)}\n${att.text}`;                     // a forwarded / replied email: not the quoted part
-  const flags: string[] = (Array.isArray(x.conflicts) ? x.conflicts : []).map((v: any) => String(v).slice(0, 300)).filter(Boolean).slice(0, 6);
   // cargo ready: the date they give, else today when they say it is ready now
   const dateGiven = /^\d{4}-\d{2}-\d{2}$/.test(String(x.cargo_ready_date ?? '')) ? x.cargo_ready_date : null;
   const readyNow = !!x.cargo_ready_now || saysReady(said);
@@ -287,6 +328,9 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
     return { package_type: type ?? (t ? 'Other' : 'Cartons'), package_other: type ? '' : String(l?.package_type ?? '').slice(0, 40), pieces, length: Number(l?.length) || '',
       width: Number(l?.width) || '', height: Number(l?.height) || '', dim_unit: ['cm', 'in', 'm'].includes(l?.dim_unit) ? l.dim_unit : 'cm', weight_kg: Math.round(weight * 100) / 100 };
   }).filter((l: any) => !lineProblem(l)).slice(0, 20);
+  // 7 Dec (point 3): sizes that look wrong or do not fit are flagged for a person to check — never changed here
+  for (const w of await (await import('./cargolimits')).cargoWarnings(lines, mode))
+    flags.push(`Cargo line ${w.line + 1}: ${w.text}. The customer's sizes were kept as written — check them with the customer.`);
   // every HS code, once
   const hsCodes = [...new Set((Array.isArray(x.hs_codes) ? x.hs_codes : []).map((h: any) => String(h).replace(/[^0-9]/g, '')).filter((h: string) => h.length >= 4 && h.length <= 12))];
   const hs = checks.find((c: any) => /hs\s*code/i.test(c.label)); if (hs && hsCodes.length) details[hs.id] = hsCodes.join(', ');
@@ -311,11 +355,13 @@ Read it like an experienced forwarding executive: "general cargo" means non-DG; 
     ai_notes: { services: svc.reasons, job_type: svc.job_type, flags: [...svc.flags, ...flags, ...portSuggest,
       ...(!incoterm && likely && INCOTERMS.includes(likely) ? [`Incoterm not stated — it looks like ${likely}${x.incoterm_likely?.reason ? ` (${String(x.incoterm_likely.reason).slice(0, 160)})` : ''}. Confirm it with the customer before quoting.`]
         : !incoterm ? ['Incoterm not stated and not clear from the email — ask the customer.'] : [])], remarks: impacts,
-      incoterm_likely: !incoterm && likely && INCOTERMS.includes(likely) ? likely : null },
+      incoterm_likely: !incoterm && likely && INCOTERMS.includes(likely) ? likely : null, port_choices: Object.keys(choices).length ? choices : undefined },
     origin_country: oc, destination_country: dc,
-    port_of_loading: pol?.name ?? notAddress(x.origin_port, x.pickup_address), pol_code: pol?.code ?? null,
-    port_of_discharge: pod?.name ?? notAddress(x.destination_port, x.delivery_address), pod_code: pod?.code ?? null,
+    // a city with several airports / ports stays empty until the person chooses (7 Dec)
+    port_of_loading: pol?.name ?? (choices.pol ? null : notAddress(x.origin_port, x.pickup_address)), pol_code: pol?.code ?? null,
+    port_of_discharge: pod?.name ?? (choices.pod ? null : notAddress(x.destination_port, x.delivery_address)), pod_code: pod?.code ?? null,
     pickup_address: String(x.pickup_address ?? '').trim() || null, delivery_address: String(x.delivery_address ?? '').trim() || null,
+    pickup_contact: contactOf(x.pickup_contact), delivery_contact: contactOf(x.delivery_contact),
     cargo_description: cargo, gross_weight_kg: Number(x.gross_weight_kg) > 0 ? Number(x.gross_weight_kg) : lines.length ? cargoTotals(lines).weight : null,
     cargo_lines: lines.length ? lines : undefined, hs_codes: hsCodes,
     packages: lines.length ? undefined : packagesFrom(cargo) ?? undefined,   // 27 Nov: "40 pallets (20 per container)" with no sizes
@@ -418,7 +464,10 @@ export async function sendAck(actor: Actor, fileId: string) {
   const text = `Dear ${name},\n\nThank you for your enquiry.\n\nWe have received your request and are currently coordinating with our agents and carriers to obtain the best possible rates.\n\nWe will share our quotation with you at the earliest.\n\nThank you for considering us.\n\nBest Regards,\n${actor.full_name}`;
   try {
     const { sendMail } = await import('./outlook');
-    const sent = await sendMail(actor.id, { to: [src.from_addr], subject, body: text, replyTo: src.message_id });   // 27 Nov: in the customer's own thread
+    // 7 Dec (point 4): the enquiry's owners (Salesman, Coordinator) in CC — not the sender, not the customer, each once
+    const { ownersCc } = await import('./emails');
+    const cc = (await ownersCc(fileId, actor.id)).map((r) => r.email).filter((e) => e !== String(src.from_addr).toLowerCase());
+    const sent = await sendMail(actor.id, { to: [src.from_addr], cc, subject, body: text, replyTo: src.message_id });   // 27 Nov: in the customer's own thread
     await tx(async (c) => {
       const won = await c.query('update job_files set ack_sent_at = now(), ack_error = null where id = $1 and ack_sent_at is null', [fileId]);
       if (!won.rowCount) return;                                          // sent at the same moment by a second click: kept once

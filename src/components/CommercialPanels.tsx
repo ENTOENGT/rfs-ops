@@ -17,15 +17,8 @@ import { NewVendorRequest } from './NewVendorRequest';
 import { STAGES, PRE_CONFIRM, PREALERT_CHECKS, divisionName, rateSourceName, stageName, progressOf } from '@/lib/commercialRules';
 import { routeLabel, BL_BEFORE_HANDOVER } from '@/lib/routingRules';
 
-/** Upload a file to this shipment's documents; returns the new document's id. */
-export async function uploadToShipment(fileId: string, file: File, docType: string, description?: string): Promise<string> {
-  const mime = file.type || (file.name.toLowerCase().endsWith('.msg') ? 'application/vnd.ms-outlook' : file.name.toLowerCase().endsWith('.eml') ? 'message/rfc822' : '');
-  const r = await api(`/api/job-files/${fileId}`, { body: { action: 'upload-url', file_name: file.name, mime_type: mime, size: file.size, doc_type: docType, description } });
-  const put = await fetch(r.upload.url, { method: 'PUT', headers: r.upload.headers, body: file });
-  if (!put.ok) throw new Error(put.status === 400 || put.status === 415 ? 'The file store refused this type of file. Ask the admin to allow it (database update 021).' : 'The upload did not finish. Please try again.');
-  const done = await api(`/api/job-files/${fileId}`, { body: { action: 'upload-confirm', ticket: r.ticket } });
-  return done.uploaded_document_id;
-}
+import { uploadToShipment } from './upload';
+export { uploadToShipment };
 
 /** The 13 stages grouped into 5 steps for the progress line (UI redesign); the exact stage shows under the current step. */
 const PART: Record<string, string> = { cs: 'Customer Service', ops: 'Operations', docs: 'Documentation' };
@@ -163,6 +156,7 @@ const rateStatus = (s: string) => s === 'requested' ? 'Waiting for rate' : s ===
 export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
   const { me } = useMe();
   const [ask, setAsk] = useState<null | { sameAs?: { id: string; asked: string[] }; routeId?: string }>(null);
+  const [justSent, setJustSent] = useState<Record<string, any>>({});   // 7 Dec (point 15): shown at once, before the reload
   const cost = me.financial_access.buyingView;
   if (d.quotations === null && d.vendor_requests === null) return null;
   const rates = (d.vendor_requests ?? []).filter((r: any) => r.service === 'rate');
@@ -210,8 +204,11 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
               <td>{r.transit_days !== null && r.transit_days !== undefined ? `${r.transit_days} d` : '—'}</td><td>{r.free_days ?? '—'}</td>
               <td>{fmtDate(r.rate_etd)}</td><td className="small">{r.routing ?? '—'}</td><td>{fmtDate(r.rate_valid_until)}</td>
               <td className="small">{rateStatus(r.status)}</td>
-              <td className="small"><VendorEmailStatus r={r} /></td>
-              {d.can.ask_vendor && <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{r.status !== 'cancelled' && <EmailButton kind="vendor_request" id={r.id} className="btn small" label="Email" />}
+              <td className="small"><VendorEmailStatus r={{ ...r, ...(justSent[r.id] ?? {}) }} />
+                {d.can.ask_vendor && <ChaseCell r={r} onDone={(x) => { if (x?.status === 'sent') setJustSent({ ...justSent, [r.id]: { email_status: 'sent', email_at: new Date().toISOString(), email_to: x.to.join(', ') } }); reload(); }} />}</td>
+              {/* 7 Dec (point 15): the green tick the moment Outlook says it is sent (the page reloads behind it) */}
+              {d.can.ask_vendor && <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{r.status !== 'cancelled' && <EmailButton kind="vendor_request" id={r.id} className="btn small" label="Email"
+                onLogged={(x) => { if (x) setJustSent({ ...justSent, [r.id]: { email_status: x.status, email_at: new Date().toISOString(), email_to: x.to.join(', ') } }); reload(); }} />}
                 {cost && canAsk && r.status === 'quoted' && (routes.length <= 1 || rates.some((x: any) => x.id !== r.id && x.route_id === r.route_id && x.status !== 'cancelled')) &&
                   <button className="btn small" style={{ marginLeft: 4 }} title="Offer this rate to the customer as its own option, with its own total" onClick={() => ownOption(r)}>Own option</button>}</td>}</tr>)}</tbody></table></div>
         </div>)}</div>)}
@@ -466,6 +463,23 @@ export function LclPanel({ d }: { d: any }) {
           <dt>Departure / arrival</dt><dd>{fmtDate(l.atd ?? l.etd)} → {fmtDate(l.ata ?? l.eta)}</dd></dl>}
     </div>
   );
+}
+
+/**
+ * 7 Dec (point 11): the follow-up of an agent who has not answered — "Send reminder" when one is due (2 working hours, then 3),
+ * two at most, and "Stop reminders". Nothing is sent by itself.
+ */
+function ChaseCell({ r, onDone }: { r: any; onDone: (x?: { status: 'sent' | 'prepared'; to: string[] }) => void }) {
+  if (r.service !== 'rate' || !r.chase_from || r.status !== 'requested' || r.replied) return null;
+  if (r.reminders_off) return <div className="muted">Reminders stopped</div>;
+  if (r.reminders_sent >= 2) return <div className="muted">2 reminders sent — no more</div>;
+  const due = r.reminder_due_told > r.reminders_sent;
+  const stop = async () => { if (!confirm('Stop the reminders for this request?')) return; try { await api(`/api/vendor-requests/${r.id}`, { body: { what: 'stop_reminders' } }); onDone(); } catch (e: any) { alert(e.message); } };
+  return <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+    {due ? <><span className="flag">No reply — reminder {r.reminders_sent + 1} of 2 due</span>
+      <EmailButton kind="vendor_request" id={r.id} update="agent_reminder" className="btn small primary" label={`Send reminder ${r.reminders_sent + 1}`} onLogged={onDone} /></>
+      : <span className="muted">{r.reminders_sent ? `Reminder ${r.reminders_sent} sent — waiting` : 'Waiting for a reply'}</span>}
+    <button type="button" className="linkish" onClick={stop}>Stop reminders</button></div>;
 }
 
 /** 26 Nov: has the vendor been emailed? The last email to them: Sent (when, to whom), Failed, Opened in email program, or Not sent. */

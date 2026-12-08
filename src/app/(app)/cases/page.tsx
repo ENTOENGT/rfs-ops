@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 import { useMe } from '@/components/Shell';
+import { ModalX } from '@/components/ModalX';
 
 const KINDS: [string, string][] = [['enquiry', 'Enquiry'], ['complaint', 'Complaint'], ['delay', 'Delay'], ['damage', 'Damage / loss'], ['documents', 'Documents'], ['other', 'Other']];
 const CHANNELS: [string, string][] = [['phone', 'Phone'], ['email', 'Email'], ['whatsapp', 'WhatsApp'], ['walk_in', 'Walk-in'], ['portal', 'Portal'], ['other', 'Other']];
@@ -44,7 +45,7 @@ export default function Cases() {
           <td>{['resolved', 'closed'].includes(k.status) ? '—' : fmtDateTime(k.due_at)}{k.overdue && <div className="flag">Overdue</div>}</td>
           <td><span className="badge" style={{ background: k.status_color }}>{k.status_name}</span></td></tr>)}
           {d && d.rows.length === 0 && <tr><td colSpan={7} className="muted" style={{ padding: 24, textAlign: 'center' }}>No cases here.</td></tr>}</tbody></table></div></div>
-      {nw && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setNw(null)}><div className="modal" role="dialog" aria-label="New case" style={{ maxWidth: 720 }}>
+      {nw && <div className="modal-bg"><div className="modal" role="dialog" aria-label="New case" style={{ maxWidth: 720 }}><ModalX onClose={() => setNw(null)} />
         <h2>New customer service case</h2>
         {err && <div className="msg err">{err}</div>}
         <div className="grid g2">

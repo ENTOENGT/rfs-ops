@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, fmtDate, fmtDateTime } from './api';
+import { ModalX } from '@/components/ModalX';
 
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,.xlsx,.docx';
 const POD_ACCEPT = '.pdf,.jpg,.jpeg,.png';
@@ -59,8 +60,8 @@ export function UploadDialog({ job, podOnly, onDone, onClose }: { job: any; podO
     onDone(last);
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="modal" role="dialog" aria-label={isPod ? 'Upload POD' : 'Upload document'}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label={isPod ? 'Upload POD' : 'Upload document'}><ModalX onClose={() => !busy && onClose()} />
         <h2>{isPod ? `Upload POD — Job No. ${job.job_no ?? job.job_number}` : `Upload document — Job No. ${job.job_no ?? job.job_number}`}</h2>
         {err && <div className="msg err">{err}</div>}
         <div className="grid g2">
@@ -130,8 +131,8 @@ export function PodCard({ job, onChange }: { job: any; onChange: (j: any) => voi
       </div>}
       {dialog === 'upload' && <UploadDialog job={job} podOnly onClose={() => setDialog(null)} onDone={(j) => { setDialog(null); if (j) onChange(j); }} />}
       {dialog === 'reject' && (
-        <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setDialog(null)}>
-          <div className="modal" role="dialog" aria-label="Reject POD">
+        <div className="modal-bg">
+          <div className="modal" role="dialog" aria-label="Reject POD"><ModalX onClose={() => setDialog(null)} />
             <h2>Reject POD — Job No. {job.job_no ?? job.job_number}</h2>
             <p className="muted small" style={{ marginTop: 0 }}>Transport is notified and asked to upload a corrected POD.</p>
             <label className="f"><span>What is wrong? <em>*</em></span><textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. No stamp / signature, wrong job" /></label>
@@ -254,8 +255,8 @@ export function FileViewer({ files, start, base, onClose }: { files: ViewFile[];
     return () => window.removeEventListener('keydown', key);
   }, [files.length, onClose]);
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal viewer" role="dialog" aria-label={`View ${f.file_name}`}>
+    <div className="modal-bg">
+      <div className="modal viewer" role="dialog" aria-label={`View ${f.file_name}`}><ModalX onClose={() => onClose()} />
         <div className="viewer-head">
           <b className="viewer-name" title={f.file_name}>{f.file_name}</b>
           {f.size_bytes ? <span className="muted small">{fmtSize(f.size_bytes)}</span> : null}

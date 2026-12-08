@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { ModalX } from '@/components/ModalX';
 
 const MODES: [string, string][] = [['sea_fcl', 'Sea FCL'], ['sea_lcl', 'Sea LCL'], ['air', 'Air'], ['road', 'Road'], ['courier', 'Courier']];
 const DIRS: [string, string][] = [['import', 'Import'], ['export', 'Export'], ['cross_trade', 'Cross trade']];
@@ -18,8 +19,8 @@ export default function VendorTeams({ vendorId, onClose }: { vendorId: string; o
   };
   const tick = (k: 'modes' | 'directions', v: string) => setF({ ...f, [k]: (f[k] ?? []).includes(v) ? f[k].filter((x: string) => x !== v) : [...(f[k] ?? []), v] });
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Vendor teams" style={{ width: 'min(880px, 96vw)', maxWidth: 'none' }}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Vendor teams" style={{ width: 'min(880px, 96vw)', maxWidth: 'none' }}><ModalX onClose={() => onClose()} />
         <h2>{d?.vendor.name ?? '…'} — teams</h2>
         <p className="muted small" style={{ marginTop: -6 }}>When this vendor has a separate team for a service, the rate request goes to that team
           (e.g. the Sea FCL team for a sea FCL import). With no team for it, it goes to the vendor's own email{d?.vendor.email ? ` (${d.vendor.email})` : ''}.</p>

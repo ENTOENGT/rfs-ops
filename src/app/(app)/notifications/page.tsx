@@ -3,7 +3,10 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 
-const hrefOf = (r: any) => r.case_id ? `/cases/${r.case_id}` : r.job_file_id ? `/job-files/${r.job_file_id}` : r.quotation_id ? `/quotations/${r.quotation_id}`
+// 7 Dec (point 12): an email opens the enquiry's Emails tab, a rate or agent question Rates & quotation
+const fileTab = (e: string | null) => (['customer_email', 'agent_email', 'email_saved', 'customer_info', 'document_saved'].includes(String(e)) ? '#emails'
+  : ['agent_rate_read', 'agent_query', 'rate_received', 'rate_updated', 'quote_target', 'query_raised', 'reminder_due'].includes(String(e)) ? '#rates' : '');
+const hrefOf = (r: any) => r.type === 'inbox' ? '/outlook' : r.case_id ? `/cases/${r.case_id}` : r.job_file_id ? `/job-files/${r.job_file_id}${fileTab(r.event)}` : r.quotation_id ? `/quotations/${r.quotation_id}`
   : r.vendor_request_id ? `/vendor-requests/${r.vendor_request_id}` : r.pro_id ? `/pro/${r.pro_id}` : r.run_id ? `/runs/${r.run_id}` : r.job_id ? `/jobs/${r.job_id}` : null;
 
 /** Every notification you were sent: read / unread, filter by event, open the shipment, and choose which events you also want by email. */

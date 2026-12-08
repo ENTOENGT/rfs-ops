@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import { COND, WhTabs, qtyFmt, useWhConfig } from '@/components/WarehouseShared';
+import { ModalX } from '@/components/ModalX';
 
 /** Stock on hand: every bin / SKU / batch, with move, condition change and count adjustment. */
 export default function Stock() {
@@ -60,7 +61,7 @@ export default function Stock() {
         </tbody></table></div>
         <div className="pager"><span>{d ? `${d.rows.length} stock line${d.rows.length === 1 ? '' : 's'}` : 'Loading…'}</span></div></div>
 
-      {mv && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setMv(null)}><div className="modal" role="dialog" aria-label="Move stock">
+      {mv && <div className="modal-bg"><div className="modal" role="dialog" aria-label="Move stock"><ModalX onClose={() => setMv(null)} />
         <h2>Move {mv.row.sku_code} from {mv.row.location_code}</h2>
         <p className="small muted">{qtyFmt(mv.row.qty_available)} can move{Number(mv.row.qty_reserved) > 0 && ` (${qtyFmt(mv.row.qty_reserved)} is reserved for orders and stays)`}.</p>
         <div className="grid g2">
@@ -77,7 +78,7 @@ export default function Stock() {
             to_condition: mv.to_condition, reason: mv.reason }, 'Stock moved')}>Move</button></div>
       </div></div>}
 
-      {adj && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setAdj(null)}><div className="modal" role="dialog" aria-label="Stock count">
+      {adj && <div className="modal-bg"><div className="modal" role="dialog" aria-label="Stock count"><ModalX onClose={() => setAdj(null)} />
         <h2>Count {adj.row.sku_code} in {adj.row.location_code}</h2>
         <p className="small muted">System: {qtyFmt(adj.row.qty_on_hand)}. Enter what is physically there; the difference is written to the ledger with your name and reason.</p>
         <div className="grid g2">
@@ -88,7 +89,7 @@ export default function Stock() {
           <button className="btn primary" onClick={() => send({ action: 'adjust', balance_id: adj.row.id, counted_qty: adj.counted_qty, reason: adj.reason }, 'Stock adjusted')}>Save count</button></div>
       </div></div>}
 
-      {led && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setLed(null)}><div className="modal" role="dialog" aria-label="Stock history" style={{ maxWidth: 820 }}>
+      {led && <div className="modal-bg"><div className="modal" role="dialog" aria-label="Stock history" style={{ maxWidth: 820 }}><ModalX onClose={() => setLed(null)} />
         <h2>{led.row.sku_code} in {led.row.location_code} — history</h2>
         <div className="table-wrap"><table className="t"><thead><tr><th>When</th><th>Movement</th><th>Batch</th><th className="num">Qty</th><th className="num">Balance</th><th>Ref.</th><th>By</th></tr></thead>
           <tbody>{led.rows.map((t: any) => <tr key={t.id}><td>{fmtDateTime(t.at)}</td><td>{t.kind.replace('_', ' ')}{t.reason && <div className="muted small">{t.reason}</div>}</td>

@@ -9,6 +9,9 @@ export const EMAIL_TEMPLATES: [string, string, EmailContext, string, string][] =
     '{{Greeting}}\n\nThank you for your enquiry. Our reference is {{EnquiryReference}}; please keep it in the subject of your replies.\n\n{{ShipmentDetails}}\n\nYour Coordinator {{CoordinatorName}} is collecting the rates and will send you our quotation shortly.\n\n{{Signature}}'],
   ['agent_rate_request', 'Agent rate request', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nPlease send us your best rate for the shipment below.\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nPlease include: freight and all local charges at origin and destination, free days, transit time, routing and how long the rate is valid.\n{{NeededBy}}\nPlease keep the subject of this email in your reply.\n\n{{Signature}}'],
+  // 7 Dec (point 11): the follow-up when the agent has not answered (two at most, only when due)
+  ['agent_reminder', 'Reminder — rate request not answered', 'vendor', '{{ThreadSubject}}',
+    '{{Greeting}}\n\nThis is a kind reminder of our rate request {{RequestNumber}} (reminder {{ReminderNumber}}). We have not received your rate yet.\n\nCould you please send it, or let us know when we can expect it?\n\n{{ShipmentDetails}}\n\nPlease keep the subject of this email in your reply.\n\n{{Signature}}'],
   ['liner_rate_request', 'Direct shipping line rate request', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nPlease quote your rate for the shipment below.\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nPlease include: ocean freight and surcharges, free days at destination, transit time, routing, sailing schedule and validity.\n{{NeededBy}}\nPlease keep the subject of this email in your reply.\n\n{{Signature}}'],
   ['booking_instruction', 'Booking instruction', 'vendor', '{{ThreadSubject}}',

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { ModalX } from '@/components/ModalX';
 
 /** Which Salesmen own the customer (Part E). The Commercials Manager changes it; everyone else sees it. */
 function Owners({ customerId }: { customerId: string }) {
@@ -44,8 +45,8 @@ export default function CustomerContacts({ customerId, onClose }: { customerId: 
   };
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Customer contacts" style={{ maxWidth: 720 }}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Customer contacts" style={{ maxWidth: 720 }}><ModalX onClose={() => onClose()} />
         <h2>Contacts — {d?.customer.name ?? '…'}</h2>
         {err && <div className="msg err">{err}</div>}
         {d && <div className="table-wrap"><table className="t">

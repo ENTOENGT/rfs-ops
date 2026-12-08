@@ -69,6 +69,13 @@ export default function NewJobFile() {
         {src.mode_unknown && <p className="small flag" style={{ margin: '0 0 6px' }}>The email doesn't say the mode — choose it below.</p>}
         {/* batch 1: what needs a look before quoting, why the services were ticked, remarks that change price / services */}
         {src.notes?.flags?.length > 0 && <div className="ai-flags">{src.notes.flags.map((t: string, i: number) => <p key={i} className="small">⚠ {t}</p>)}</div>}
+        {/* 7 Dec (point 16): a city with several airports / seaports — the person picks; nothing was chosen for them */}
+        {Object.entries(src.notes?.port_choices ?? {}).map(([side, c]: [string, any]) => { const k = side === 'pol' ? 'port_of_loading' : 'port_of_discharge', ck = side === 'pol' ? 'pol_code' : 'pod_code';
+          return <div key={side} className="small" style={{ margin: '6px 0', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <b>{c.label}:</b>{c.options.map((o: any) => <button key={o.code} type="button" className={`btn small${f[ck] === o.code ? ' primary' : ''}`}
+              onClick={() => setF({ ...f, [k]: o.name, [ck]: o.code, [side === 'pol' ? 'origin_country' : 'destination_country']: o.code.slice(0, 2) })}>
+              {o.name}{o.iata ? ` (${o.iata})` : ` (${o.code})`}</button>)}
+            {!f[ck] && <span className="flag">choose one</span>}</div>; })}
         {src.notes?.remarks?.length > 0 && <div className="ai-remarks"><b className="small">Customer remarks that matter:</b>
           {src.notes.remarks.map((t: string, i: number) => <p key={i} className="small">• {t}</p>)}</div>}
         {src.notes?.services?.length > 0 && <details className="small" style={{ margin: '4px 0' }}><summary>Why these services were ticked</summary>

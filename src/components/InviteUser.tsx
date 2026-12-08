@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { ModalX } from '@/components/ModalX';
 
 /**
  * "Send invitation": a one-time link (48 hours) for the person to choose their own password.
@@ -17,8 +18,8 @@ export default function InviteUser({ userId, name, onClose }: { userId: string; 
     catch { (document.getElementById('invite-text') as HTMLTextAreaElement | null)?.select(); }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Invitation">
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Invitation"><ModalX onClose={() => onClose()} />
         <h2>Invitation for {name}</h2>
         {!r && !err && <p className="muted">Making the link…</p>}
         {err && <div className="msg err">{err}</div>}

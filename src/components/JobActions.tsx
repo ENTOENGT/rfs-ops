@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime, fmtMoney } from './api';
 import { useMe } from './Shell';
 import SendAppLink from './SendAppLink';
+import { ModalX } from '@/components/ModalX';
 
 /** ISO instant -> "YYYY-MM-DDTHH:MM" in the company timezone, for datetime-local inputs. */
 export function toLocalInput(iso: string | null | undefined, tz: string) {
@@ -89,8 +90,8 @@ function AssignDialog({ job, onDone, onClose }: { job: any; onDone: (j: any) => 
   const vehicles = av ? [...av.vehicles].sort((a: any, b: any) => Number(b.vehicle_type_id === wantType) - Number(a.vehicle_type_id === wantType)) : [];
 
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Assign driver and vehicle" style={{ width: 'min(860px, 100%)' }}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Assign driver and vehicle" style={{ width: 'min(860px, 100%)' }}><ModalX onClose={() => onClose()} />
         <h2>{job.driver_id || job.vehicle_id ? 'Change assignment' : 'Assign driver and vehicle'} — Job No. {job.job_no ?? job.job_number}</h2>
         <p className="muted small" style={{ marginTop: 0 }}>
           Required {fmtDate(job.required_date)}{job.slot_from ? `, ${job.slot_from.slice(0, 5)}–${(job.slot_to ?? '').slice(0, 5)}` : ''}
@@ -139,8 +140,8 @@ function StatusDialog({ job, to, onDone, onClose }: { job: any; to: any; onDone:
     catch (e: any) { setErr(e.message); }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={to.name}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label={to.name}><ModalX onClose={() => onClose()} />
         <h2>{to.code === 'cancelled' ? `Cancel Job No. ${job.job_no ?? job.job_number}?` : `Mark Job No. ${job.job_no ?? job.job_number} as ${to.name}`}</h2>
         {err && <div className="msg err">{err}</div>}
         {timed && <label className="f"><span>{to.code === 'delivered' ? 'Delivered at' : 'Picked up at'}</span>
@@ -196,8 +197,8 @@ function RentalDialog({ job, onDone, onClose }: { job: any; onDone: (j: any) => 
   };
   const E = ({ k }: { k: string }) => (fe[k] ? <small className="ferr">{fe[k]}</small> : null);
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label="Hire rental truck" style={{ width: 'min(720px, 100%)' }}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Hire rental truck" style={{ width: 'min(720px, 100%)' }}><ModalX onClose={() => onClose()} />
         <h2>Hire rental truck — Job No. {job.job_no ?? job.job_number}</h2>
         <p className="muted small" style={{ marginTop: 0 }}>For when your own vehicles are not available. {manager
           ? 'As Transport Manager, your hire is approved straight away.' : 'The Transport Manager approves it before it is used.'}</p>
@@ -273,12 +274,12 @@ function RentalPanel({ job, onChange }: { job: any; onChange: (j: any) => void }
           {x.reject_reason && <><dt>Reason</dt><dd>{x.reject_reason}</dd></>}
         </dl>
       </div>)}
-      {reject && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setReject(null)}><div className="modal" role="dialog" aria-label="Reject rental">
+      {reject && <div className="modal-bg"><div className="modal" role="dialog" aria-label="Reject rental"><ModalX onClose={() => setReject(null)} />
         <h2>Reject rental truck</h2>
         <label className="f"><span>Reason <em>*</em></span><input value={reject.reason} onChange={(e) => setReject({ ...reject, reason: e.target.value })} placeholder="e.g. Use own truck DXB 12345 instead" /></label>
         <div className="actions"><button className="btn" onClick={() => setReject(null)}>Back</button>
           <button className="btn danger" disabled={busy} onClick={() => act(reject.id, { action: 'reject', reason: reject.reason })}>Reject</button></div></div></div>}
-      {bill && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setBill(null)}><div className="modal" role="dialog" aria-label="Rental bill">
+      {bill && <div className="modal-bg"><div className="modal" role="dialog" aria-label="Rental bill"><ModalX onClose={() => setBill(null)} />
         <h2>Rental bill</h2>
         <div className="grid g2">
           <label className="f"><span>Rental cost ({lk.currency})</span><input type="number" min="0" step="0.01" value={bill.rental_cost} onChange={(e) => setBill({ ...bill, rental_cost: e.target.value })} /></label>

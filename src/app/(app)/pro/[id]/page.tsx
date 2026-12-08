@@ -5,6 +5,7 @@ import { api, fmtDate, fmtDateTime, fmtMoney } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import { FileLink, fmtSize } from '@/components/JobFiles';
 import { DIRECTION, PriorityFlag, proAct, proFileUrl, uploadPro } from '@/components/ProShared';
+import { ModalX } from '@/components/ModalX';
 
 const ACT_COLOR: Record<string, string> = { not_started: '#8A94A6', documents_required: '#C05621', submitted: '#6B46C1', pending_inspection: '#805AD5',
   inspection_in_progress: '#553C9A', pending_approval: '#9F7AEA', payment_pending: '#D69E2E', approved: '#2F855A', rejected: '#9B2C2C',
@@ -13,8 +14,8 @@ const d10 = (v: any) => (v ? String(v).slice(0, 10) : '');
 const local16 = (v: any) => (v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'Asia/Dubai' }).slice(0, 16).replace(' ', 'T') : '');
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  return <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-    <div className="modal" role="dialog" aria-label={title}><h2>{title}</h2>{children}</div></div>;
+  return <div className="modal-bg">
+    <div className="modal" role="dialog" aria-label={title}><ModalX onClose={() => onClose()} /><h2>{title}</h2>{children}</div></div>;
 }
 const KV = ({ rows }: { rows: [string, any][] }) => (
   <dl className="kv">{rows.filter(([, v]) => v !== undefined).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v === null || v === '' ? '—' : v}</dd></Fragment>)}</dl>);

@@ -2,7 +2,7 @@
 // and the screens (table columns, forms). Adding a field here adds it everywhere.
 import type { Perm } from './permissions';
 
-export type FieldType = 'text' | 'longtext' | 'email' | 'phone' | 'date' | 'number' | 'int' | 'select' | 'ref' | 'bool';
+export type FieldType = 'text' | 'longtext' | 'email' | 'phone' | 'date' | 'number' | 'int' | 'select' | 'ref' | 'bool' | 'country';   // country: 2-letter code (7 Dec)
 export interface MasterField {
   key: string; label: string; type: FieldType; required?: boolean; max?: number;
   options?: { value: string; label: string }[];
@@ -28,6 +28,8 @@ export const VENDOR_TYPES = [['shipping_line', 'Shipping line'], ['airline', 'Ai
   ['customs_broker', 'Customs broker'], ['transporter', 'Transporter'], ['warehouse', 'Warehouse'], ['courier', 'Courier'], ['other', 'Other']]
   .map(([value, label]) => ({ value, label }));
 
+export const CUSTOMER_TYPES = [['direct', 'Direct customer'], ['forwarder', 'Freight forwarder'], ['walk_in', 'Walk-in'], ['other', 'Other']].map(([value, label]) => ({ value, label }));
+
 export const MASTERS: Record<string, MasterDef> = {
   vendors: {
     key: 'vendors', table: 'vendors', title: 'Vendors', singular: 'vendor', perm: 'vendors.manage',
@@ -41,6 +43,9 @@ export const MASTERS: Record<string, MasterDef> = {
       { key: 'contact_person', label: 'Contact person', type: 'text', list: true, max: 120, half: true },
       { key: 'contact_number', label: 'Contact number', type: 'phone', list: true, max: 30, half: true },
       { key: 'email', label: 'Email', type: 'email', list: true, max: 120, half: true },
+      // 7 Dec (points 5, 14): where the vendor is based — the agent picker and the filters use it
+      { key: 'country_code', label: 'Country', type: 'country', list: true, half: true },
+      { key: 'city', label: 'City', type: 'text', list: true, max: 80, half: true },
       { key: 'is_active', label: 'Active', type: 'bool', list: true, half: true },
       { key: 'address', label: 'Address', type: 'longtext', max: 500 },
       { key: 'remarks', label: 'Remarks', type: 'longtext', max: 1000 },
@@ -138,6 +143,10 @@ export const MASTERS: Record<string, MasterDef> = {
       { key: 'contact_person', label: 'Contact person', type: 'text', list: true, max: 120, half: true },
       { key: 'contact_number', label: 'Contact number', type: 'phone', list: true, max: 30, half: true },
       { key: 'email', label: 'Email', type: 'email', max: 120, half: true },
+      // 7 Dec (point 14): for the filters on the Customers page
+      { key: 'customer_type', label: 'Customer type', type: 'select', list: true, half: true, options: CUSTOMER_TYPES },
+      { key: 'country_code', label: 'Country', type: 'country', list: true, half: true },
+      { key: 'city', label: 'City', type: 'text', list: true, max: 80, half: true },
       { key: 'is_active', label: 'Active', type: 'bool', list: true, half: true },
       { key: 'address', label: 'Address', type: 'longtext', max: 500 },
       { key: 'service_instructions', label: 'Standing instructions for every shipment', type: 'longtext', max: 2000 },

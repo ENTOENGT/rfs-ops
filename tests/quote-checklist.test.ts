@@ -63,7 +63,8 @@ test('the email asks the agent for exactly what is missing, with the shipment de
   const id = (await vr.createVendorRequest(cora, { vendor_ids: [agent], service: 'rate', job_file_id: sea, description: 'again' })).id;
   await vr.vendorRequestAction(cora, id, { status: 'quoted', currency: 'USD', quoted_cost: '1750' });
   const d = await emailDraft(cora, { kind: 'vendor_missing', id });
-  assert.deepEqual(d.recipients.map((r) => r.email), ['rates@ningbo-agent.cn']);
+  assert.deepEqual(d.recipients.filter((r: any) => r.side !== 'ours').map((r) => r.email), ['rates@ningbo-agent.cn']);
+  assert.ok(d.recipients.some((r: any) => r.side === 'ours' && r.place === 'cc'), '7 Dec (point 6): the enquiry owner in CC');
   assert.match(d.subject, /^\[ENQ-IMP-.*Our ref\. /);
   assert.match(d.body, /^Dear Li,/);
   assert.match(d.body, /- How long the rate is valid/);

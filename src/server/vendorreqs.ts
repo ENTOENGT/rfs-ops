@@ -301,6 +301,10 @@ export async function vendorRequestAction(actor: Actor, id: string, b: any, clie
     const sp: unknown[] = [id];
     const r = await one(`select r.* from vendor_requests r where r.id = $1${vrScope(actor, sp)} for update of r`, sp, c);
     if (!r) throw notFound('Request');
+    if (b.what === 'stop_reminders') {   // 7 Dec (point 11)
+      await c.query(`update vendor_requests set reminders_off = true, reminders_off_by = $2 where id = $1`, [id, actor.full_name]);
+      await evt(c, actor, id, 'Reminders stopped', null); return;
+    }
     if (b.what === 'quote_details') {   // migration 028: answers to the extra questions of the agent quote checklist
       const mode = r.job_file_id ? (await one('select mode from job_files where id = $1', [r.job_file_id], c))?.mode ?? null : null;
       const d = await (await import('./checklists')).cleanQuoteDetails(c, b.quote_details, mode);

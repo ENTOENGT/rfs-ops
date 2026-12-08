@@ -28,7 +28,10 @@ const store = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* no storage */ } },
 };
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
-const notifHref = (r: any, jobHref: (id: string) => string) => r.case_id ? `/cases/${r.case_id}` : r.job_file_id ? `/job-files/${r.job_file_id}` : r.quotation_id ? `/quotations/${r.quotation_id}`
+// 7 Dec (point 12): an email goes to the enquiry's Emails tab, a rate or agent question to Rates & quotation
+const fileTab = (e: string | null) => (['customer_email', 'agent_email', 'email_saved', 'customer_info', 'document_saved'].includes(String(e)) ? '#emails'
+  : ['agent_rate_read', 'agent_query', 'rate_received', 'rate_updated', 'quote_target', 'query_raised', 'reminder_due'].includes(String(e)) ? '#rates' : '');
+const notifHref = (r: any, jobHref: (id: string) => string) => r.type === 'inbox' ? '/outlook' : r.case_id ? `/cases/${r.case_id}` : r.job_file_id ? `/job-files/${r.job_file_id}${fileTab(r.event)}` : r.quotation_id ? `/quotations/${r.quotation_id}`
   : r.vendor_request_id ? `/vendor-requests/${r.vendor_request_id}` : r.pro_id ? `/pro/${r.pro_id}` : r.run_id ? `/runs/${r.run_id}` : r.job_id ? jobHref(r.job_id) : '/notifications';
 
 /** Close a popover when the person clicks elsewhere or presses Escape. */
@@ -60,21 +63,62 @@ function Bell({ jobHref = (id: string) => `/jobs/${id}`, compact }: { jobHref?: 
   const [open, setOpen] = useState(false);
   const ref = useOutside(open, () => setOpen(false));
   const load = () => api('/api/notifications').then(setN).catch(() => {});
-  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, []);
+  // 7 Dec (point 12): opening the list no longer marks everything read — each one is read when opened, or all with one click
+  const read = (ids?: string[]) => api('/api/notifications', { body: ids ? { ids } : {} }).then(load).catch(() => {});
   return (
     <div className="bell" ref={ref}>
       <button className={compact ? 'btn small' : 'icon-btn'} aria-label={`Notifications${n.unread ? `, ${n.unread} unread` : ''}`} aria-expanded={open}
-        onClick={() => { setOpen(!open); if (!open && n.unread) api('/api/notifications', { body: {} }).then(load); }}>
+        onClick={() => { setOpen(!open); if (!open) load(); }}>
         {compact ? 'Notifications' : <Icon name="bell" />}{n.unread > 0 && <span className="dot">{n.unread > 99 ? '99+' : n.unread}</span>}
       </button>
       {open && <div className="dropdown pop-right" role="dialog" aria-label="Notifications">
-        <div className="pop-head"><b>Notifications</b><Link href="/notifications" onClick={() => setOpen(false)}>See all</Link></div>
+        <div className="pop-head"><b>Notifications</b>{n.unread > 0 && <button type="button" className="linkish small" onClick={() => read()}>Mark all read</button>}
+          <Link href="/notifications" onClick={() => setOpen(false)}>See all</Link></div>
         {n.rows.length === 0 && <div className="pop-empty">You're all caught up.</div>}
-        {n.rows.slice(0, 12).map((r) => <Link key={r.id} href={notifHref(r, jobHref)} className={`pop-item${r.read_at ? '' : ' unread'}`} onClick={() => setOpen(false)}>
-          <span>{r.title}</span><small>{fmtDateTime(r.created_at)}</small></Link>)}
+        {n.rows.slice(0, 12).map((r) => <Link key={r.id} href={notifHref(r, jobHref)} className={`pop-item${r.read_at ? '' : ' unread'}`} onClick={() => { setOpen(false); if (!r.read_at) read([r.id]); }}>
+          <span>{r.title}</span><small>{r.actor_name ? `${r.actor_name} · ` : ''}{fmtDateTime(r.created_at)}</small></Link>)}
       </div>}
     </div>
   );
+}
+
+/**
+ * 7 Dec (point 13): Back and Forward in the header (the browser's own buttons work the same), and the last enquiries and pages
+ * opened, to jump between them without going through the dashboard. A popup with something typed in it asks before leaving.
+ */
+function BackForward() {
+  const router = useRouter();
+  const path = usePathname();
+  const [recent, setRecent] = useState<{ href: string; label: string }[]>([]);
+  const [open, setOpen] = useState(false);
+  const ref = useOutside(open, () => setOpen(false));
+  useEffect(() => {
+    // the page's own title once it has loaded (an enquiry shows its reference), kept for this person on this computer
+    const t = setTimeout(() => {
+      const label = (document.querySelector('.page-head h1')?.textContent || document.title || path).trim().slice(0, 60);
+      let list: { href: string; label: string }[] = [];
+      try { list = JSON.parse(store.get('nav.recent') ?? '[]'); } catch { /* none */ }
+      list = [{ href: path, label }, ...list.filter((x) => x.href !== path)].slice(0, 12);
+      store.set('nav.recent', JSON.stringify(list)); setRecent(list);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [path]);
+  const leave = (go: () => void) => {
+    if (document.querySelector('.modal[data-dirty="1"]') && !window.confirm('Leave this page? What you typed in the open window will be lost.')) return;
+    go();
+  };
+  return <div className="nav-hist" ref={ref}>
+    <button type="button" className="icon-btn" aria-label="Back" title="Back" onClick={() => leave(() => router.back())}><Icon name="chevronLeft" /></button>
+    <button type="button" className="icon-btn" aria-label="Forward" title="Forward" onClick={() => leave(() => window.history.forward())}><Icon name="chevronRight" /></button>
+    <button type="button" className="icon-btn hide-sm" aria-label="Recently opened" title="Recently opened" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="chevronDown" /></button>
+    {open && <div className="dropdown" role="dialog" aria-label="Recently opened">
+      <div className="pop-head"><b>Recently opened</b></div>
+      {recent.filter((x) => x.href !== path).length === 0 && <div className="pop-empty">Nothing yet.</div>}
+      {recent.filter((x) => x.href !== path).map((x) => <Link key={x.href} href={x.href} className="pop-item" onClick={(e) => { e.preventDefault(); setOpen(false); leave(() => router.push(x.href)); }}>
+        <span>{x.label}</span><small>{x.href}</small></Link>)}
+    </div>}
+  </div>;
 }
 
 /** Search across shipments, quotations, customers, agents, consolidations, transport jobs and saved emails. */
@@ -337,6 +381,7 @@ function Frame({ me, lk, can, children }: { me: Me; lk: any; can: (p: string) =>
           <button className="icon-btn show-sm" aria-label="Open the menu" onClick={() => { setOpenMod(mod?.key ?? null); setDrawer(true); }}><Icon name="menu" /></button>
           {showSub && !subOpen && <button className="icon-btn hide-sm" aria-label={`Show the ${mod!.label} menu`} title={`Show the ${mod!.label} menu`}
             onClick={() => { setSubOpen(true); store.set('nav.sub', '1'); }}><Icon name="panel" /></button>}
+          <BackForward />
           <nav className="crumbs" aria-label="Breadcrumb">
             {mod && mod.key !== 'dashboard' ? <>
               <Link href={mod.items[0].href}>{mod.label}</Link>

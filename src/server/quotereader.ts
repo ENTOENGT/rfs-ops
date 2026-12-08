@@ -14,7 +14,8 @@
 import type { PoolClient } from 'pg';
 import { fxRate, fxFor } from '../lib/currency';
 import { Actor } from './auth';
-import { ApiError, Db, bad, forbidden, notFound, one, q, tx } from './db';
+import { ApiError, Db, bad, forbidden, notFound, one, pool, q, tx } from './db';
+import { notifyGroup } from './notify';
 import { aiConfig, askWithTool } from './ai';
 import { readAttachments } from './attachments';
 import { emailText } from './agent';
@@ -265,6 +266,9 @@ Leave a field out when the email does not say it — never write "not stated", "
       values ($1, $2, 'quote', $3, $4, $5, $6, $7, $8, $9)
     on conflict (email_id, kind) do nothing returning *`,
     [e.job_file_id, emailId, r.id, hasRate ? 'open' : 'nothing', summary, JSON.stringify(rate ?? {}), JSON.stringify(unclear), model, actor.id]);
+  // 7 Dec (point 12): the team hears what the AI found in the agent's email straight away — a rate to check, or a question
+  if (s) await notifyGroup(pool(), null, e.job_file_id, hasRate ? 'agent_rate_read' : 'agent_query',
+    `${r.vendor_name} (${r.request_no})${hasRate ? ' — check it and press Save rate' : `: ${String(unclear[0]?.note ?? summary).slice(0, 140)}`}`, { vendorRequestId: r.id, by: r.vendor_name }).catch(() => {});
   return { suggestion: s ?? await one(`select * from ai_suggestions where email_id = $1 and kind = 'quote'`, [emailId]) };
 }
 

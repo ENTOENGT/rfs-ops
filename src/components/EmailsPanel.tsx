@@ -1,5 +1,6 @@
 'use client';
 import { MailOpen } from './MailOpen';
+import { EmailButton } from './EmailButton';
 import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 import { uploadToShipment } from '@/components/CommercialPanels';
@@ -66,6 +67,8 @@ export function EmailsPanel({ d, onSaved }: { d: any; onSaved?: () => void }) {
             ? <MailOpen emailId={m.id} webLink={m.web_link} />
             : <span className="muted">From {m.created_by_name}'s Outlook</span>)}
           {m.attachments.map((a: any) => <button key={a.id} className="linkish" onClick={() => openDoc(a.id)}>📎 {a.file_name}</button>)}
+          {/* 7 Dec (point 9): answer it from here — same thread, the sender in To, the others in CC, files can be added */}
+          {d.can.edit && m.direction === 'in' && <EmailButton kind="reply" id={m.id} label="Reply" className="linkish" onLogged={() => { load(); onSaved?.(); }} />}
         </div>
         {openId === m.id && <pre className="small" style={{ whiteSpace: 'pre-wrap', background: 'var(--bg-soft, #F7F7F5)', padding: 8, borderRadius: 6, margin: '6px 0 0' }}>{m.body_excerpt}</pre>}
       </div>)}

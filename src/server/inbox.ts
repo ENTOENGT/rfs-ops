@@ -75,7 +75,10 @@ export async function fileOnShipment(c: Db, actor: Actor, fileId: string, m: any
   if (!vr) await (await import('./emailpeople')).learnFromReceived(c, fileId, m, box?.ms_email ?? null);
   const who = m.from_name || m.from_addr || 'someone';
   await event(c, actor, fileId, { kind: 'note', title: `Email received from ${who}`, new_value: `"${String(m.subject ?? '').slice(0, 200)}"${how === 'hand' ? ' — filed by hand' : ''}` });
-  await notifyGroup(c, actor, fileId, 'email_saved', `from ${who}`);
+  // 7 Dec (point 12): an email that arrived by itself is news for everyone handling the enquiry — the owner of the inbox it came
+  // to included (before, that person was taken as the one who "did" it and was never told). Filed by hand: the others are told.
+  await notifyGroup(c, how === 'hand' ? actor : null, fileId, vr ? 'agent_email' : 'customer_email',
+    `from ${who}: "${String(m.subject ?? '').slice(0, 80)}"`, { vendorRequestId: vr ?? null, by: who });
 }
 
 /** The shipment an earlier email of the same conversation was filed on. */

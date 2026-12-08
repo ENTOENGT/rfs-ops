@@ -786,6 +786,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await set('draft', `, version_no = version_no + 1, approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
           salesman_decided_at = null, needs_manager = false, sent_at = null`);
         await evt(c, actor, id, `Revised — version ${x.version_no + 1} opened`, reason);
+        if (x.job_file_id) await (await import('./notify')).notifyGroup(c, actor, x.job_file_id, 'quotation_revised', `${x.quote_no} version ${x.version_no + 1}: ${reason}`, { quotationId: id });
         if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
         break;
       }

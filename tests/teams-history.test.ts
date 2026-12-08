@@ -51,13 +51,13 @@ test('a rate request goes to the team; the email is to the team (CC the other ad
   const got: any = await vr.getVendorRequest(admin, r.id);
   assert.equal(got.team_name, 'Sea FCL team');
   const d: any = await emailDraft(admin, { kind: 'vendor_request', id: r.id });
-  assert.deepEqual(d.recipients.map((x: any) => [x.email, x.place]), [['fcl@bigagent.com', 'to'], ['fcl2@bigagent.com', 'cc']]);
+  assert.deepEqual(d.recipients.filter((x: any) => x.side !== 'ours').map((x: any) => [x.email, x.place]), [['fcl@bigagent.com', 'to'], ['fcl2@bigagent.com', 'cc']]);   // 7 Dec: + the owner in CC
   assert.match(d.body, /Dear Ravi,/);
   assert.equal(await matchVendorRequest(null as any, f.id, { from_addr: 'fcl2@bigagent.com', subject: 'RE: rates' }), r.id);
   // changed by hand: back to the vendor's own email, with history
   await setRequestTeam(admin, r.id, '');
   const d2: any = await emailDraft(admin, { kind: 'vendor_request', id: r.id });
-  assert.deepEqual(d2.recipients.map((x: any) => x.email), ['info@bigagent.com']);
+  assert.deepEqual(d2.recipients.filter((x: any) => x.side !== 'ours').map((x: any) => x.email), ['info@bigagent.com']);
   assert.ok(await one(`select 1 from vendor_request_events where request_id = $1 and title = 'Team changed'`, [r.id]));
   await assert.rejects(setRequestTeam(admin, r.id, air.id === fcl.id ? 'x' : (await one(`select gen_random_uuid() id`)).id), /Choose one of this vendor's teams/);
   // a switched-off team is not picked

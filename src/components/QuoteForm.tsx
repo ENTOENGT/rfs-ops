@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { nativeLine, customerView } from '@/lib/quoteView';
 import { CURRENCIES, fxRate, fxFor } from '@/lib/currency';
 import { routeLabel } from '@/lib/routingRules';
-import { fmtMoney } from './api';
+import { api, fmtMoney } from './api';
 import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS } from '@/lib/jobfileRules';
 import { LocalChargesBox } from './LocalCharges';
 
@@ -91,8 +91,24 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
   vendorRates?: any[]; jobNo?: string; routes?: any[]; targets?: any[] }) {
   // Part G2: with several route options every charge says which option it belongs to (a vendor rate brings its own)
   const multi = routes.length > 1;
-  const { me, lk } = useMe();
+  const { me, lk, can } = useMe();
   const { buyingView, sellingView, profitView } = me.financial_access;
+  // 7 Dec (point 17): a local charge changed or added here stays on this quotation; "Save to a card" adds it to a rate card on purpose
+  const canCard = can('local_charges.manage') || can('local_charges.edit');
+  const [cardFor, setCardFor] = useState<number | null>(null);
+  const [cards, setCards] = useState<any[] | null>(null);
+  const [cardPick, setCardPick] = useState('');
+  const [cardMsg, setCardMsg] = useState('');
+  const openCard = (i: number) => { setCardFor(i); setCardMsg(''); if (!cards) api('/api/local-charges').then((r) => setCards((r.cards ?? r.rows ?? r).filter?.((c: any) => c.is_active !== false) ?? [])).catch((e) => setCardMsg(e.message)); };
+  const saveToCard = async (l: any) => {
+    if (!cardPick) return;
+    const unit = ['container', 'bl', 'document', 'kg'].includes(l.charge_unit) ? l.charge_unit : 'shipment';
+    try { await api(`/api/local-charges/${cardPick}`, { body: { description: l.description, unit, amount: l.cost_currency === 'AED' ? l.cost_original : l.cost_rate, note: l.note } });
+      setCardMsg(`Saved on the card "${cards?.find((c) => c.id === cardPick)?.name ?? ''}" — next quotations get it from there.`); setCardFor(null); }
+    catch (e: any) { setCardMsg(e.message); }
+  };
+  const newLocal = () => { const r = cur === 'AED' ? null : fxRate('AED', cur, fxB), sr = cur === 'AED' ? null : fxRate('AED', cur, fxS);
+    return cur === 'AED' ? { ...emptyLine(), section: 'local' } : nativeLine({ ...emptyLine(), section: 'local' }, 'AED', '0', '0', cur, String(r ?? ''), String(sr ?? r ?? '')); };
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const lines: any[] = f.lines ?? [];
   const canMargin = buyingView && sellingView;
@@ -311,12 +327,20 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
               onChange={(e) => setLine(i, 'sell_fx', e.target.value)} inputMode="decimal" aria-label={`${cur} for 1 ${l.sell_currency}`} /><span className="muted">{cur} / {l.sell_currency}</span></span>}
           <label><input type="checkbox" checked={!!l.optional} onChange={(e) => setLine(i, 'optional', e.target.checked)} />If applicable (not in total)</label>
           <input className="ql-note" value={l.note ?? ''} placeholder="Note the customer sees, e.g. as per receipt" onChange={(e) => setLine(i, 'note', e.target.value)} aria-label="Note for the customer" />
+          {canCard && l.section === 'local' && l.description && (cardFor === i
+            ? <span className="ql-pair"><select value={cardPick} onChange={(e) => setCardPick(e.target.value)} aria-label="Rate card"><option value="">Which card?</option>
+                {(cards ?? []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                <button type="button" className="btn small" disabled={!cardPick} onClick={() => saveToCard(l)}>Save to card</button>
+                <button type="button" className="linkish" onClick={() => setCardFor(null)}>Cancel</button></span>
+            : <button type="button" className="linkish" title="Only this quotation has it now; save it to a local charges card for the next ones" onClick={() => openCard(i)}>Save to a card…</button>)}
           {buyingView && l.internal_note && <details className="muted"><summary>Staff note</summary><div style={{ whiteSpace: 'pre-wrap' }}>{l.internal_note}</div></details>}
         </div>
       </div>)}</div>
       {(() => { const seen = new Map<string, Set<string>>(); for (const l of lines) if (l.vendor_request_id) seen.set(l.route_id ?? '', new Set([...(seen.get(l.route_id ?? '') ?? []), l.vendor_request_id]));
         return [...seen.values()].some((v) => v.size > 1) && <div className="msg small" style={{ marginTop: 8 }}>One option holds one vendor's freight quote. On save, a second vendor's freight rate here becomes its own option (with the same local charges), so rates from different vendors are never mixed. A transporter's or customs broker's rate can stay beside it.</div>; })()}
-      <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}><button className="btn small" type="button" onClick={() => setF({ ...f, lines: [...lines, emptyLine()] })}>+ Add charge</button></div>
+      <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}><button className="btn small" type="button" onClick={() => setF({ ...f, lines: [...lines, emptyLine()] })}>+ Add charge</button>
+        {buyingView && <button className="btn small" type="button" title="A local charge in AED, for this quotation only" onClick={() => setF({ ...f, lines: [...lines, newLocal()] })}>+ Add local charge (AED)</button>}</div>
+      {cardMsg && <div className="msg small" style={{ marginTop: 6 }}>{cardMsg}</div>}
       {buyingView && <div style={{ marginTop: 8 }}><LocalChargesBox f={f} setF={setF} routes={routes} cur={cur} /></div>}
       {canMargin && <p className="muted small" style={{ margin: '8px 0 0' }}>Margin %: the margin is that share of the selling price (cost 1,000 at 20% → selling 1,250). Margin {cur}: added to the cost per unit. The customer copy never shows cost or margin.</p>}
       {/* 6 Dec: the customer gave a target — while editing (e.g. after a better vendor rate), say when an option drops below it */}

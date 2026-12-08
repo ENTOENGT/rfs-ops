@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import { StatusDot } from '@/components/Presence';
+import { ModalX } from '@/components/ModalX';
 
 const SIDE: Record<string, string> = { admin: 'Administration', operations: 'Operations', commercial: 'Commercials', documentation: 'Documentation', transport: 'Transport', messenger: 'Messengers', finance: 'Finance', pro: 'PRO', warehouse: 'Warehouse' };
 
@@ -65,8 +66,8 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
     } catch (e: any) { setErr(e.message); }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={user ? 'Edit user' : 'Add user'}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label={user ? 'Edit user' : 'Add user'}><ModalX onClose={() => onClose()} />
         <h2>{user ? `Edit ${user.full_name}` : all ? 'Add user' : `Add user to ${data.department.name}`}</h2>
         {err && <div className="msg err">{err}</div>}
         <div className="grid g2">

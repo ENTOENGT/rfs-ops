@@ -29,6 +29,10 @@ export const EVENTS: [string, string][] = [
   ['prealert_check', 'Pre-alert checked by AI'], ['invoice_difference', 'Vendor invoice differs from the agreed rate'], ['document_saved', 'Document saved from an email'],
   // 6 Dec: a better vendor rate after the customer gave a target — quote the target, not lower
   ['quote_target', 'Better vendor rate — quote the customer\'s target'],
+  // 7 Dec (point 12): emails as they arrive (customer and agent apart), what the AI found in them, stage moves, revisions
+  ['customer_email', 'Customer email received'], ['agent_email', 'Agent email received'], ['agent_rate_read', 'Agent rate found in an email (check and save)'],
+  ['agent_query', 'Agent asks for information'], ['customer_info', 'Customer sent missing information'], ['stage_changed', 'Enquiry moved to another stage'],
+  ['quotation_revised', 'Quotation revised'], ['query_raised', 'New query raised'], ['milestone', 'Shipment milestone updated'], ['reminder_due', 'Follow-up or reminder due'],
 ];
 export const eventName = (c: string | null | undefined) => EVENTS.find(([k]) => k === c)?.[1] ?? c ?? '';
 
@@ -54,7 +58,7 @@ export async function handlingGroup(db: Db, fileId: string): Promise<string[]> {
  * Tell the handling group (plus `also`) about an event. Titles never carry prices. Safe inside any transaction.
  */
 export async function notifyGroup(db: Db, actor: Actor | null, fileId: string, event: string, detail?: string | null,
-  o: { quotationId?: string | null; vendorRequestId?: string | null; also?: (string | null | undefined)[] } = {}) {
+  o: { quotationId?: string | null; vendorRequestId?: string | null; also?: (string | null | undefined)[]; by?: string | null } = {}) {
   const f = await one(`select f.enquiry_ref, f.job_no, f.shipping_ref, c.name customer_name from job_files f left join customers c on c.id = f.customer_id where f.id = $1`, [fileId], db);
   if (!f) return 0;
   const ref = f.job_no ?? f.shipping_ref ?? f.enquiry_ref ?? 'Shipment';
@@ -66,7 +70,7 @@ export async function notifyGroup(db: Db, actor: Actor | null, fileId: string, e
       select $1, 'group', $2, $3, $4, $5, $6, $7
       where not exists (select 1 from notifications n where n.user_id = $1 and n.job_file_id = $4 and n.event = $2
         and n.quotation_id is not distinct from $5 and n.vendor_request_id is not distinct from $6 and n.created_at > now() - interval '2 minutes')`,
-      [u, event, title, fileId, o.quotationId ?? null, o.vendorRequestId ?? null, actor?.full_name ?? 'System']);
+      [u, event, title, fileId, o.quotationId ?? null, o.vendorRequestId ?? null, o.by ?? actor?.full_name ?? 'System']);
     sent += r.rowCount ?? 0;
   }
   return sent;

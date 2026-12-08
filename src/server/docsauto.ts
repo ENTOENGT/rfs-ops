@@ -57,20 +57,30 @@ export async function saveDoc(db: Db, x: { fileId: string; name: string; mime: s
 
 /** The files of an email filed on a shipment, from the mailbox it came to (PDF, pictures, Excel, Word; up to 8 MB each). */
 export async function mailFiles(e: { message_id: string | null; created_by: string | null }) {
-  if (!e.message_id) return [];
-  const box = await one('select user_id, ms_message_id from outlook_inbox where internet_message_id = $1 and ($2::uuid is null or user_id = $2) limit 1', [e.message_id, e.created_by]);
-  if (!box) return [];
+  return (await mailFilesWhy(e)).files;
+}
+/** 7 Dec (point 8): the files, and the ones that could not be taken with the reason — so nobody is left without a file silently. */
+export async function mailFilesWhy(e: { message_id: string | null; created_by: string | null }) {
+  const files: { name: string; mime: string; buf: Buffer }[] = [], skipped: { name: string; why: string }[] = [];
+  if (!e.message_id) return { files, skipped: [{ name: 'attachments', why: 'the email has no message id' }] };
+  const box = await one('select user_id, ms_message_id from outlook_inbox where internet_message_id = $1 and ($2::uuid is null or user_id = $2) limit 1', [e.message_id, e.created_by])
+    ?? await one('select user_id, ms_message_id from outlook_inbox where internet_message_id = $1 limit 1', [e.message_id]);
+  if (!box) return { files, skipped: [{ name: 'attachments', why: 'the email is not in a connected Outlook inbox' }] };
   const { graph } = await import('./outlook');
   const base = `/me/messages/${encodeURIComponent(box.ms_message_id)}/attachments`;
-  const list: any[] = ((await graph(box.user_id, `${base}?$select=id,name,contentType,size,isInline`).catch(() => null))?.value ?? [])
-    .filter((a: any) => !a.isInline && Number(a.size) <= 8 * 1024 * 1024 && MIME_EXT[String(a.contentType ?? '').toLowerCase()]);
-  const out: { name: string; mime: string; buf: Buffer }[] = [];
-  for (const a of list.slice(0, 10)) {
+  let all: any[];
+  try { all = ((await graph(box.user_id, `${base}?$select=id,name,contentType,size,isInline`))?.value ?? []).filter((a: any) => !a.isInline); }
+  catch (err: any) { return { files, skipped: [{ name: 'attachments', why: `Outlook did not give them (${String(err?.message ?? err).slice(0, 80)})` }] }; }
+  for (const a of all) {
+    const name = String(a.name ?? 'attachment');
+    if (Number(a.size) > 8 * 1024 * 1024) { skipped.push({ name, why: 'bigger than 8 MB' }); continue; }
+    if (!MIME_EXT[String(a.contentType ?? '').toLowerCase()]) { skipped.push({ name, why: `this type of file (${a.contentType || 'unknown'}) is not kept` }); continue; }
+    if (files.length >= 10) { skipped.push({ name, why: 'more than 10 files in one email' }); continue; }
     const full: any = await graph(box.user_id, `${base}/${encodeURIComponent(a.id)}`).catch(() => null);
     const buf = Buffer.from(String(full?.contentBytes ?? ''), 'base64');
-    if (buf.length) out.push({ name: String(a.name ?? 'attachment'), mime: String(a.contentType).toLowerCase(), buf });
+    if (buf.length) files.push({ name, mime: String(a.contentType).toLowerCase(), buf }); else skipped.push({ name, why: 'could not be downloaded from Outlook' });
   }
-  return out;
+  return { files, skipped };
 }
 
 /** Emails on a shipment with files not saved yet (from 30 minutes to 5 days old). */
@@ -90,7 +100,10 @@ export async function saveMailDocs(emailId: string) {
   const vendor = !!e.vendor_request_id || !!(await one('select 1 from vendors where lower(email) = lower($1)', [e.from_addr ?? '']));
   const db = pool();
   const saved: string[] = [], versions: string[] = [];
-  for (const a of await mailFiles(e)) {
+  const got = await mailFilesWhy(e);
+  // what could not be taken is noted on the email, so the email composer warns about it
+  await q(`update email_messages set attachment_notes = $2 where id = $1`, [e.id, got.skipped.length ? JSON.stringify(got.skipped) : null]);
+  for (const a of got.files) {
     const r = await saveDoc(db, { fileId: e.job_file_id, name: a.name, mime: a.mime, buf: a.buf, emailId: e.id, by: e.created_by ?? e.coordinator_id, side: vendor ? 'vendor' : 'customer',
       description: `From the email of ${e.from_name || e.from_addr} (saved by itself)` });
     if (!r.duplicate) (r.version > 1 ? versions : saved).push(`${a.name}${r.version > 1 ? ` (v${r.version})` : ''}`);
@@ -100,5 +113,17 @@ export async function saveMailDocs(emailId: string) {
     await jfEvent(db, null, e.job_file_id, { kind: 'document', title: `Document${saved.length + versions.length > 1 ? 's' : ''} saved from ${vendor ? 'the vendor' : 'the customer'}'s email`, new_value: [...saved, ...versions].join(', ') });
     await (await import('./notify')).notifyGroup(db, null, e.job_file_id, 'document_saved', `${[...saved, ...versions].join(', ')} — from ${e.from_name || e.from_addr}`.slice(0, 160)).catch(() => {});
   }
-  return { saved: saved.length, versions: versions.length };
+  return { saved: saved.length, versions: versions.length, skipped: got.skipped };
+}
+
+/**
+ * 7 Dec (point 8): the customer's files are saved the moment someone writes an email on the enquiry — not 30 minutes later by the
+ * background job — so they are there to attach. Only emails not done yet; a few at a time.
+ */
+export async function fetchCustomerFiles(fileId: string) {
+  const mails = await q(`select e.id from email_messages e where e.job_file_id = $1 and e.direction = 'in' and coalesce(e.attachment_count, 0) > 0
+      and e.message_id is not null and e.vendor_request_id is null and e.created_at > now() - interval '60 days'
+      and not exists (select 1 from shipment_reminders r where r.job_file_id = e.job_file_id and r.kind = 'docs_' || e.id)
+    order by e.created_at desc limit 3`, [fileId]);
+  for (const m of mails) await saveMailDocs(m.id).catch(() => {});
 }

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { routeLabel } from '@/lib/routingRules';
 import { api } from '@/components/api';
 import { useMe } from '@/components/Shell';
+import { VendorPicker } from './VendorPicker';
+import { ModalX } from '@/components/ModalX';
 
 export const VR_SERVICES: [string, string][] = [['rate', 'Rate request (for a quotation)'], ['booking', 'Freight booking'], ['trucking', 'Trucking'],
   ['customs', 'Customs brokerage'], ['warehousing', 'Warehousing'], ['courier', 'Courier'], ['documentation', 'Documentation'], ['other', 'Other']];
@@ -56,7 +58,7 @@ export function NewVendorRequest({ jobNo, jobFileId, service = 'rate', sameAs, d
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}><div className="modal" role="dialog" aria-label="New vendor request">
+    <div className="modal-bg"><div className="modal" role="dialog" aria-label="New vendor request"><ModalX onClose={() => onClose()} />
       <h2>{sameAs ? 'Ask more vendors for the same rate' : multi ? 'Ask vendors for a rate' : 'New vendor request'}</h2>
       {err && <div className="msg err">{err}</div>}
       {vendors.length === 0 && <div className="msg warn">{sameAs ? 'Every vendor has already been asked.' : 'No vendors yet — add them under Vendors first.'}</div>}
@@ -80,9 +82,9 @@ export function NewVendorRequest({ jobNo, jobFileId, service = 'rate', sameAs, d
               : <div className="checks">{e.agents.map((a: any) => <label key={a.vendor_id} className="check"><input type="checkbox" checked={nw.vendor_ids.includes(a.vendor_id)} onChange={() => pick(a.vendor_id)} />
                 {a.name} <span className="muted small">{a.matched}{a.priority === 1 ? ' · preferred' : a.priority === 3 ? ' · backup' : ''}{a.email ? '' : ' · no email saved'}</span></label>)}</div>}
           </div>)}</div>}
-        {multi || sameAs ? <div className="f span2"><span>{sugg?.ends?.some((e: any) => e.agents.length) ? 'All vendors' : 'Vendors'} <em>*</em> <span className="muted small">— tick all the vendors you want to ask; the same request goes to each one</span></span>
-          <div className="checks">{vendors.map((v: any) => <label key={v.id} className="check"><input type="checkbox" checked={nw.vendor_ids.includes(v.id)} onChange={() => pick(v.id)} /> {v.name}</label>)}</div>
-          {nw.vendor_ids.length > 0 && <div className="muted small">{nw.vendor_ids.length} vendor(s) chosen</div>}</div>
+        {multi || sameAs ? <div className="f span2"><span>{sugg?.ends?.some((e: any) => e.agents.length) ? 'Other vendors' : 'Vendors'} <em>*</em> <span className="muted small">— by country or name; the same request goes to each one ticked</span></span>
+          {/* 7 Dec (point 5): country first, then the agents there — no scrolling through every vendor */}
+          <VendorPicker allowed={vendors.map((v: any) => v.id)} picked={nw.vendor_ids} onPick={(ids) => setNw({ ...nw, vendor_ids: ids })} /></div>
           : <label className="f"><span>Vendor <em>*</em></span><select value={nw.vendor_id ?? ''} onChange={(e) => setNw({ ...nw, vendor_id: e.target.value })}><option value="">Choose vendor</option>
             {vendors.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>}
         {oneVendor && teams?.rows.length > 0 && <label className="f"><span>Vendor team</span>

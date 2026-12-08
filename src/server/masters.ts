@@ -43,6 +43,9 @@ export function parseField(f: MasterField, raw: unknown): unknown {
     case 'ref':
       if (!UUID.test(s)) throw bad(`Choose a valid ${f.label.toLowerCase()}`);
       return s;
+    case 'country':
+      if (!/^[A-Za-z]{2}$/.test(s)) throw bad(`Choose the ${f.label.toLowerCase()} from the list`);
+      return s.toUpperCase();
   }
 }
 
@@ -72,6 +75,25 @@ export async function listMaster(actor: Actor, key: string, p: Record<string, st
   if (key === 'drivers' || key === 'vehicles') where += ' and e.subcontractor_id is null';
   if (key === 'customers') { const { customerScopeSql } = await import('./commercial'); where += customerScopeSql(actor, params, 'e'); }   // hired trucks live on the rental, not the own fleet
   if (p.active === '1') where += d.activeField === 'is_active' ? ' and e.is_active' : ` and e.status <> 'inactive'`;
+  if (p.active === '0' && d.activeField === 'is_active') where += ' and not e.is_active';
+  // 7 Dec (point 14): the filters of the Customers and Vendors pages — any together, with the search and the pages
+  const add = (v: unknown) => { params.push(v); return `$${params.length}`; };
+  if (key === 'customers' || key === 'vendors') {
+    const vend = key === 'vendors';
+    const covers = (c: string) => vend ? ` or exists (select 1 from agent_coverage a left join ports pt on pt.code = a.port_code left join regions rg on rg.id = a.region_id
+        where a.vendor_id = e.id and (a.country_code = ${c} or pt.country_code = ${c} or ${c} = any(rg.countries)))` : '';
+    if (/^[A-Z]{2}$/.test(p.country ?? '')) { const c = add(p.country); where += ` and (e.country_code = ${c}${covers(c)})`; }
+    if (UUID.test(p.region ?? '')) {
+      const r = add(p.region);
+      where += ` and (e.country_code = any((select countries from regions where id = ${r}))${vend ? ` or exists (select 1 from agent_coverage a where a.vendor_id = e.id and (a.region_id = ${r}
+        or a.country_code = any((select countries from regions where id = ${r})) or (select country_code from ports where code = a.port_code) = any((select countries from regions where id = ${r}))))` : ''})`;
+    }
+    if (p.city?.trim()) where += ` and e.city ilike ${add('%' + p.city.trim().replace(/[%_\\]/g, '\\$&') + '%')}`;
+    if (p.type?.trim()) where += ` and e.${vend ? 'vendor_type' : 'customer_type'} = ${add(p.type.trim())}`;
+    if (!vend && UUID.test(p.salesman ?? '')) where += ` and exists (select 1 from customer_salesmen cs where cs.customer_id = e.id and cs.user_id = ${add(p.salesman)} and cs.removed_at is null)`;
+    if (vend && p.mode?.trim()) where += ` and exists (select 1 from agent_coverage a where a.vendor_id = e.id and (cardinality(a.modes) = 0 or ${add(p.mode.trim())} = any(a.modes)))`;
+    if (vend && p.preferred === '1') where += ' and exists (select 1 from agent_coverage a where a.vendor_id = e.id and a.priority = 1)';
+  }
   const size = Math.min(Math.max(Number(p.page_size) || 50, 1), 500);
   const page = Math.max(Number(p.page) || 1, 1);
   const cols = ['e.id', ...d.fields.map((f) => `e.${f.key}`), d.joinCols].filter(Boolean).join(', ');
@@ -90,7 +112,8 @@ export async function listMaster(actor: Actor, key: string, p: Record<string, st
       r.app = !a ? 'none' : !a.is_active ? 'off' : a.last_login_at ? 'active' : a.link_open ? 'sent' : 'expired';
     }
   }
-  return { total: Number(rows[0]?._total ?? 0), page, page_size: size, rows: out };
+  const regions = key === 'customers' || key === 'vendors' ? await q('select id, name from regions where is_active order by name') : undefined;   // for the filter
+  return { total: Number(rows[0]?._total ?? 0), page, page_size: size, rows: out, ...(regions ? { regions } : {}) };
 }
 
 const dupMessages: Record<string, string> = {

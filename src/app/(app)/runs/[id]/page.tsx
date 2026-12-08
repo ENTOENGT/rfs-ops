@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime } from '@/components/api';
 import { FileLink, runFileUrl, shrinkImage, fmtSize } from '@/components/JobFiles';
 import { RUN_COLOR } from '@/components/RunForm';
+import { ModalX } from '@/components/ModalX';
 
 const LANE: [string, string][] = [['pending', 'Requested'], ['assigned', 'Assigned'], ['collected', 'Collected'], ['delivered', 'Delivered']];
 
@@ -16,8 +17,8 @@ async function uploadProof(runId: string, original: File) {
 }
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
-  return <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-    <div className="modal" role="dialog" aria-label={title}><h2>{title}</h2>{children}</div></div>;
+  return <div className="modal-bg">
+    <div className="modal" role="dialog" aria-label={title}><ModalX onClose={() => onClose()} /><h2>{title}</h2>{children}</div></div>;
 }
 
 export default function RunDetail({ params }: { params: { id: string } }) {

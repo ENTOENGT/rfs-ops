@@ -8,8 +8,10 @@
  *  4. They wait on the enquiry as a suggestion. A person ticks what is right and presses Apply → the normal enquiry update,
  *     in their name, with history. Or Dismiss. Then "Ask for what is still missing" drafts the next email.
  */
+import { fromSignature } from '../lib/addressRules';
+import { portChoices } from '../lib/portChoices';
 import { Actor } from './auth';
-import { ApiError, bad, forbidden, notFound, one, q } from './db';
+import { ApiError, bad, forbidden, notFound, one, q, pool } from './db';
 import { askWithTool, aiConfig } from './ai';
 import { graph } from './outlook';
 import { event, getJobFile, loadFile, updateJobFile } from './jobfiles';
@@ -132,6 +134,12 @@ ${text || '(the email has no text)'}`;
     let value = cleanValue(kindOf(key), a.value);
     // point 7: POL / POD must be a port or airport — an address goes to "unclear", never into the port field
     if (value && /^port_of_/.test(key) && (/\d{2,}|,.*,/.test(value) || value.length > 40)) value = null;
+    // 7 Dec (point 1): an address from the customer's signature is their office, not the pickup / delivery place
+    if (value && /_address$/.test(key) && fromSignature(value, text)) { unclear.push({ key, label: label(key), note: `"${String(value).slice(0, 80)}" is the address in the sender's signature — confirm the ${label(key).toLowerCase()} with the customer` }); seen.add(key); continue; }
+    // 7 Dec (point 16): "Dubai" for an airport / seaport is more than one — the person chooses
+    const pc = value && /^port_of_/.test(key) ? portChoices(value, d.mode) : null;
+    if (pc?.choices) { unclear.push({ key, label: label(key), note: `"${value}" has ${pc.choices.length} ${d.mode === 'air' ? 'airports' : 'seaports'}: ${pc.choices.map((o) => o.iata ? `${o.name} (${o.iata})` : o.name).join(', ')} — choose the right one on the enquiry` }); seen.add(key); continue; }
+    if (pc?.named) value = pc.named.name;
     if (value === null) { unclear.push({ key, label: label(key), note: String(a.value ?? '').slice(0, 120) }); seen.add(key); continue; }
     answers.push({ key, label: label(key), value, quote: String(a.quote ?? '').slice(0, 160), by_hand: kindOf(key) === 'by_hand' });
     seen.add(key);
@@ -165,6 +173,9 @@ ${text || '(the email has no text)'}`;
     on conflict (email_id, kind) do update set status = excluded.status, summary = excluded.summary, answers = excluded.answers,
       unclear = excluded.unclear, model = excluded.model, read_by = excluded.read_by, created_at = now()
     returning *`, [e.job_file_id, emailId, status, summary, JSON.stringify(answers), JSON.stringify(unclear), model, actor.id]);
+  // 7 Dec (point 12): the customer's reply gave details we were missing — the team hears it without opening the enquiry
+  if (answers.some((a) => !a.extra)) await (await import('./notify')).notifyGroup(pool(), null, e.job_file_id, 'customer_info',
+    `${answers.filter((a) => !a.extra).map((a) => a.label).join(', ').slice(0, 140)} — check and apply`, { by: e.from_name || e.from_addr || 'Customer' }).catch(() => {});
   return { suggestion: s };
 }
 

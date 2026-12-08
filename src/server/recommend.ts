@@ -139,6 +139,8 @@ If no vendor covers what the customer needs, say "none" and why. Flag every mism
       await c.query(`insert into scope_issues (job_file_id, recommendation_id, vendor_request_id, issue, question, target) values ($1, $2, $3, $4, $5, $6)`,
         [fileId, s.id, target === 'vendor' ? vr?.id ?? null : vr?.id ?? null, String(i.issue).slice(0, 500), String(i.ask ?? '').slice(0, 800) || null, target === 'vendor' && !vr ? 'internal' : target]);
     }
+    const asked = await one(`select count(*)::int n from scope_issues where job_file_id = $1 and status = 'open' and target in ('customer', 'vendor')`, [fileId], c);
+    if (asked?.n) await (await import('./notify')).notifyGroup(c, null, fileId, 'query_raised', `${asked.n} question${asked.n > 1 ? 's' : ''} to ask the ${asked.n > 1 ? 'customer / agent' : 'customer or agent'} before quoting`, { by: 'AI' });   // 7 Dec (point 12)
     await event(c, actor, fileId, { kind: 'note', title: rec ? `AI recommends ${rec.request_no} (${rec.vendor_name})` : 'AI: no vendor rate fits the requirements',
       new_value: String(result.reason || result.no_fit_reason || '').slice(0, 300) });
     return s;

@@ -134,7 +134,9 @@ test('a known customer\'s new enquiry: their customer and main Salesman, no new 
   const row = await rowOf(sam, 'e4');
   const d: any = (await draftEnquiry(sam, row.id)).draft;
   assert.equal(d.customer_id, desert); assert.equal(d.new_customer, null); assert.equal(d.salesman_id, sam.id);
-  assert.deepEqual([d.mode, d.origin_country, d.pol_code, d.incoterm], ['sea_lcl', 'IN', 'INMAA', 'CIF']);
+  // 7 Dec (point 16): "Chennai" is three seaports (Chennai, Kattupalli, Ennore) — the person chooses, nothing is picked for them
+  assert.deepEqual([d.mode, d.origin_country, d.pol_code, d.incoterm], ['sea_lcl', 'IN', null, 'CIF']);
+  assert.deepEqual(d.ai_notes.port_choices.pol.options.map((o: any) => o.code), ['INMAA', 'INKAT', 'INENR']);
   const { new_customer, customer_name, summary, mode_unknown, ...enquiry } = d;
   const r: any = await createFromEmail(sam, row.id, { enquiry: { ...enquiry, cargo_lines: [{ package_type: 'Pallets', pieces: 5, length: 120, width: 80, height: 100, dim_unit: 'cm', weight_kg: 4000 }] } });
   assert.equal(r.customer_created, null);

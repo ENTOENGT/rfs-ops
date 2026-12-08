@@ -249,7 +249,7 @@ test('26 Nov: after the customer approves, the vendor of that rate is asked for 
   assert.equal(g.availability, null);
   // the draft to that same vendor: their quote reference, routing and the agreed rate
   const d: any = await emailDraft(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check' });
-  assert.deepEqual(d.recipients.map((x: any) => x.email), ['k2@klang.my']);
+  assert.deepEqual(d.recipients.filter((x: any) => x.side !== 'ours').map((x: any) => x.email), ['k2@klang.my']);   // 7 Dec: the owner is in CC too
   assert.match(d.body, /confirm that space and your rate are still available/);
   assert.match(d.body, /ref\. Q-MSC · our request .* · MSC · via Singapore · USD 900\.00/);
   await emailPrepared(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check', to: ['k2@klang.my'], subject: d.subject, body: d.body });

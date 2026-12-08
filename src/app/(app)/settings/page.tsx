@@ -5,6 +5,8 @@ import { useMe } from '@/components/Shell';
 import MasterPage from '@/components/MasterPage';
 import { CURRENCIES } from '@/lib/currency';
 import { DEFAULT_TRACKING, trackingText } from '@/lib/tracking';
+import { ModalX } from '@/components/ModalX';
+import { CargoLimits } from '@/components/CargoLimits';
 
 const FIELDS: [string, string, string, string?][] = [
   ['company_name', 'Company name', 'text'],
@@ -56,8 +58,8 @@ function Departments() {
           <td><b>{d.name}</b></td><td>{SIDE_NAMES[d.side]}</td><td className="num">{d.users}</td><td>{d.is_active ? 'Active' : 'Switched off'}</td>
           <td style={{ textAlign: 'right' }}><button className="btn small" onClick={() => setEdit({ ...d })}>Edit</button></td></tr>)}</tbody>
       </table></div>
-      {edit && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setEdit(null)}>
-        <div className="modal" role="dialog" aria-label="Department">
+      {edit && <div className="modal-bg">
+        <div className="modal" role="dialog" aria-label="Department"><ModalX onClose={() => setEdit(null)} />
           <h2>{edit.id ? `Edit ${edit.name}` : 'Add department'}</h2>
           <div className="grid g2">
             <label className="f"><span>Name</span><input autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
@@ -223,14 +225,15 @@ export default function Settings() {
       <Departments />
 
       <DocRequirements />
+      <CargoLimits canEdit={can('settings.manage')} />
       <StorageCheck />
       <DocumentCleanup />
 
       <div className="panel"><MasterPage entity="vehicle_types" embedded /></div>
 
       {edit && (
-        <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setEdit(null)}>
-          <div className="modal" role="dialog" aria-label="Status">
+        <div className="modal-bg">
+          <div className="modal" role="dialog" aria-label="Status"><ModalX onClose={() => setEdit(null)} />
             <h2>{edit.code ? 'Edit status' : 'Add status'}</h2>
             <div className="grid g2">
               <label className="f"><span>Name</span><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>

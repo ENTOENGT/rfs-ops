@@ -104,3 +104,24 @@ export async function suggestAgents(actor: Actor, fileId: string) {
   }
   return { ends };
 }
+
+/**
+ * 7 Dec (point 5): every active vendor for the "Ask vendors for a rate" picker — with where it is based and every country it
+ * covers (its own country, coverage by port, country or region), so the person picks a country and sees only those agents.
+ * Contact, email, city, the modes it covers and whether it is a preferred agent anywhere are shown beside the name.
+ */
+export async function vendorDirectory(actor: Actor) {
+  if (!canSee(actor)) throw forbidden();
+  await ensurePortsLoaded();
+  const rows = await q(`select v.id, v.name, v.vendor_type, v.contact_person, v.email, v.country_code, v.city,
+      coalesce((select array_agg(distinct c) from (
+        select a.country_code c from agent_coverage a where a.vendor_id = v.id and a.scope = 'country'
+        union select p.country_code from agent_coverage a join ports p on p.code = a.port_code where a.vendor_id = v.id and a.scope = 'port'
+        union select unnest(r.countries) from agent_coverage a join regions r on r.id = a.region_id where a.vendor_id = v.id and a.scope = 'region') x where c is not null), '{}') covers,
+      coalesce((select array_agg(distinct m) from agent_coverage a, unnest(a.modes) m where a.vendor_id = v.id), '{}') modes,
+      exists (select 1 from agent_coverage a where a.vendor_id = v.id and a.priority = 1) preferred
+    from vendors v where v.deleted_at is null and v.is_active order by v.name`);
+  const codes = [...new Set(rows.flatMap((r: any) => [r.country_code, ...(r.covers ?? [])]).filter(Boolean))];
+  const countries = codes.length ? await q('select code, name from countries where code = any($1) order by name', [codes]) : [];
+  return { vendors: rows, countries };
+}

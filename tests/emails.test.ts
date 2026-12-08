@@ -38,7 +38,8 @@ test('1. Vendor rate request email: vendor address, Job No., route, our referenc
   assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali$/);
   assert.equal(d.template?.key, 'liner_rate_request', 'a shipping line gets the liner template');
   assert.match(d.body, /^Dear Raj,/);
-  for (const s of ['1x40HC, ready 10 Nov', 'SI-EM-1', 'Route: Ningbo → Jebel Ali', 'We need your rate by', 'Sally Sales']) assert.ok(d.body.includes(s), s);
+  // 7 Dec (point 7): the ports on their own lines, with every other cargo detail
+  for (const s of ['1x40HC, ready 10 Nov', 'SI-EM-1', 'Port of loading: Ningbo', 'Port of discharge: Jebel Ali', 'We need your rate by', 'Sally Sales']) assert.ok(d.body.includes(s), s);
   assert.ok(!d.body.includes('Desert'), 'agents never see the customer name');
   await emailPrepared(sales, { kind: 'vendor_request', id: reqId, to: ['raj@msc.example'], subject: d.subject });
   assert.ok((await vr.getVendorRequest(sales, reqId)).events.some((e: any) => e.title === 'Email prepared' && e.details.includes('raj@msc.example')));

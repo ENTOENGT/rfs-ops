@@ -258,3 +258,19 @@ export async function calcLocal(actor: Actor, b: CalcIn) {
   return { params: p, guess, card: { id: card.id, name: card.name, version: card.version, currency: card.currency, notes: card.notes, updated_at: card.updated_at }, choices, lines: out, missing, currency: cur,
     fx: rate === null ? null : String(Math.round(rate * 1e6) / 1e6), fx_sell: srate === null ? null : String(Math.round(srate * 1e6) / 1e6), no_rate: rate === null || srate === null };   // 6 Dec: no rate → the lines can't be added (no 1:1 guess)
 }
+
+/**
+ * 7 Dec (point 17): a charge added or changed on one quotation stays on that quotation. Only when the person chooses
+ * "Save to the card" is it added to a rate card — as a new version of the card (the old one is kept in its history).
+ */
+export async function addLineToCard(actor: Actor, cardId: string, b: any) {
+  if (!can(actor, 'edit')) throw forbidden('You cannot change the local charges rate cards');
+  const card: any = await getCard(actor, cardId);
+  const description = txt(b?.description, 200);
+  if (!description) throw bad('Name the charge');
+  if ((card.lines ?? []).some((l: any) => String(l.description).toLowerCase() === description.toLowerCase()))
+    throw bad(`"${description}" is already on the card ${card.card?.name ?? card.name} — change it there instead`);
+  const unit = UNITS.some(([u]) => u === b?.unit) ? b.unit : 'shipment';
+  const head = card.card ?? card;
+  return saveCard(actor, cardId, { ...head, lines: [...(card.lines ?? []), { description, unit, cost: b?.amount, service: 'other', tag: 'always', note: txt(b?.note, 200) }] });
+}

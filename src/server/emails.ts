@@ -13,7 +13,7 @@
  */
 import { randomUUID } from 'crypto';
 import { Actor } from './auth';
-import { ApiError, bad, Db, forbidden, getSetting, one, q, tx } from './db';
+import { ApiError, bad, Db, forbidden, getSetting, one, q, tx, notFound } from './db';
 import { getVendorRequest, VR_SERVICES } from './vendorreqs';
 import { getQuotation } from './quotations';
 import { getJobFile, loadFile, event, canEdit } from './jobfiles';
@@ -25,7 +25,7 @@ import { partiesMissing } from '../lib/commercialRules';
 import { pickEmailTemplate } from './templates';
 
 export type Recipient = { name: string; email: string; role?: string | null; picked: boolean; place?: 'to' | 'cc'; side?: 'customer' | 'ours'; removable?: boolean };
-export type Draft = { kind: string; id: string; file_id?: string | null; recipients: Recipient[]; subject: string; body: string; note?: string; options?: [string, string][]; update?: string;
+export type Draft = { file_notes?: string[]; upload_file_id?: string | null; kind: string; id: string; file_id?: string | null; recipients: Recipient[]; subject: string; body: string; note?: string; options?: [string, string][]; update?: string;
   template?: { key: string; name: string; source: string }; missing?: string[];
   /** 23 Nov: a file attached by itself when sent from Outlook (the quotation PDF; 27 Nov: the BL draft, href = its download) */ attach?: { name: string; href?: string };
   /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[];
@@ -39,13 +39,55 @@ export type Draft = { kind: string; id: string; file_id?: string | null; recipie
  */
 const CUSTOMER_DOC_TYPES = ['commercial_invoice', 'packing_list', 'msds', 'sds', 'dg_declaration', 'permit', 'photo', 'certificate_of_origin'];
 export async function customerDocs(fileId: string) {
-  return q<{ id: string; name: string; doc_type: string }>(`select d.id, d.file_name name, d.doc_type from jf_documents d left join email_messages e on e.id = d.email_id
+  // 7 Dec (point 8): saved from the customer's emails now, not only by the background job half an hour later
+  await (await import('./docsauto')).fetchCustomerFiles(fileId).catch(() => {});
+  return q<{ id: string; name: string; doc_type: string; size: number }>(`select d.id, d.file_name name, d.doc_type, d.size_bytes::int size from jf_documents d left join email_messages e on e.id = d.email_id
      where d.job_file_id = $1 and d.deleted_at is null and d.replaced_at is null and coalesce(d.status, '') <> 'rejected'
-       and (d.doc_type = any($2) or (e.direction = 'in' and e.vendor_request_id is null and d.doc_type in ('other', 'correspondence')))
-     order by d.created_at limit 15`, [fileId, CUSTOMER_DOC_TYPES]);
+       and (d.doc_type = any($2) or d.doc_type = 'email_attachment' or (e.direction = 'in' and e.vendor_request_id is null))
+     order by d.created_at limit 30`, [fileId, CUSTOMER_DOC_TYPES]);
+}
+/** 7 Dec (point 8): the customer's emails whose files could not all be saved — said before sending, never left out silently. */
+export async function fileWarnings(fileId: string) {
+  const rows = await q(`select e.subject, e.sent_at, e.attachment_notes, (select count(*)::int from jf_documents d where d.email_id = e.id and d.deleted_at is null) saved
+      from email_messages e where e.job_file_id = $1 and e.direction = 'in' and e.vendor_request_id is null and coalesce(e.attachment_count, 0) > 0
+        and exists (select 1 from shipment_reminders r where r.job_file_id = e.job_file_id and r.kind = 'docs_' || e.id) order by e.created_at`, [fileId]);
+  const out: string[] = [];
+  for (const r of rows) {
+    const what = `the customer's email "${String(r.subject ?? '').slice(0, 60)}" (${D(r.sent_at) ?? ''})`;
+    const sk: any[] = Array.isArray(r.attachment_notes) ? r.attachment_notes : [];
+    if (sk.length) out.push(`Not attached from ${what}: ${sk.map((x) => `${x.name} — ${x.why}`).join('; ')}. Add it with "Add files" if it is needed.`);
+    else if (!r.saved) out.push(`The files of ${what} could not be saved. Open the email and add them with "Add files" if they are needed.`);
+  }
+  return out;
+}
+/** The job file an email draft belongs to (for files added by hand in the composer). */
+async function draftFileId(kind: string, id: string): Promise<string | null> {
+  if (['job_file', 'enquiry_missing'].includes(kind)) return id;
+  if (kind === 'quotation') return (await one('select job_file_id from quotations where id = $1', [id]))?.job_file_id ?? null;
+  if (['clarify_customer', 'clarify_vendor'].includes(kind)) return (await one('select job_file_id from scope_issues where id = $1', [id]))?.job_file_id ?? null;
+  if (['vendor_request', 'vendor_missing'].includes(kind)) return (await one('select job_file_id from vendor_requests where id = $1', [id]))?.job_file_id ?? null;
+  if (kind === 'reply') return (await one('select job_file_id from email_messages where id = $1', [id]))?.job_file_id ?? null;
+  return null;
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * 7 Dec (points 4 and 6): the people who own an enquiry — its Salesman and Coordinator — copied on the emails that go out about it
+ * (the customer's acknowledgement, the agents' rate requests), so they see every message. The person sending is not copied to
+ * themselves. Each address once.
+ */
+export async function ownersCc(fileId: string, actorId: string | null): Promise<Recipient[]> {
+  const rows = await q(`select u.id, u.full_name, lower(u.email) email, case when u.id = f.salesman_id then 'Salesman' else 'Coordinator' end role
+      from job_files f join users u on u.id in (f.salesman_id, f.coordinator_id)
+     where f.id = $1 and u.is_active and u.deleted_at is null and u.email is not null order by (u.id = f.salesman_id) desc`, [fileId]);
+  const out: Recipient[] = [];
+  for (const r of rows) if (r.id !== actorId && EMAIL.test(r.email) && !out.some((x) => x.email === r.email))
+    out.push({ name: r.full_name, email: r.email, role: `${r.role} — owner of this enquiry`, picked: true, place: 'cc', side: 'ours' });
+  return out;
+}
+/** Add CC people not already in the list (by address, any place). */
+export const withCc = (list: Recipient[], more: Recipient[]) => [...list, ...more.filter((m) => !list.some((x) => x.email.toLowerCase() === m.email.toLowerCase()))];
 const UUID = /^[0-9a-f-]{36}$/i;
 const D = (v: any) => {
   if (!v) return null;
@@ -152,6 +194,46 @@ export async function cargoForVendor(f: { id: string; cargo_description?: string
   } catch { return full; }                                     // never block the email: the full text goes
 }
 
+/**
+ * 7 Dec (point 7): everything an agent needs to quote, from wherever it is kept on the enquiry — mode, Incoterm, ports, addresses,
+ * commodity, DG, every package line with its sizes and weight, totals (weight, CBM, chargeable weight), containers, special
+ * handling (the checklist answers and remarks) and the services we need. Empty items are left out. Never a price or the customer.
+ */
+export async function vendorShipmentText(f: any) {
+  const air = f.mode === 'air', sea = String(f.mode ?? '').startsWith('sea');
+  const lines = await q(`select package_type, package_other, pieces, length, width, height, dim_unit, weight_kg, cbm from job_file_cargo_lines
+    where job_file_id = $1 and removed_at is null order by line_no`, [f.id]);
+  const conts = await q(`select size_type, count(*)::int n from job_file_containers where job_file_id = $1 and deleted_at is null group by size_type order by size_type`, [f.id]);
+  const checks = await q('select id, label from enquiry_checks').catch(() => [] as any[]);
+  const ans = (re: RegExp) => { const c = checks.find((x: any) => re.test(x.label)); return c ? f.enquiry_details?.[c.id] ?? null : null; };
+  const dg = ans(/hazard|\bdg\b/i);
+  const n = (v: unknown, d = 2) => Number(v).toLocaleString('en-US', { maximumFractionDigits: d });
+  const pkgs = lines.length ? lines.reduce((t: number, l: any) => t + Number(l.pieces), 0) : f.packages;
+  const types = [...new Set(lines.map((l: any) => (l.package_type === 'Other' ? l.package_other : l.package_type)).filter(Boolean))].join(', ');
+  const weight = lines.length ? lines.reduce((t: number, l: any) => t + Number(l.weight_kg), 0) : f.gross_weight_kg;
+  const cbm = lines.length ? lines.reduce((t: number, l: any) => t + Number(l.cbm), 0) : f.volume_cbm;
+  const dims = lines.map((l: any, i: number) => `  ${i + 1}. ${l.pieces} × ${l.package_type === 'Other' ? l.package_other : l.package_type}, ${n(l.length)} × ${n(l.width)} × ${n(l.height)} ${l.dim_unit} each, ${n(l.weight_kg)} kg in total, ${n(l.cbm, 3)} CBM`);
+  const services = [f.job_type !== 'clearance_delivery' && (air ? 'Air freight' : sea ? 'Ocean freight' : 'Freight'), f.pickup_address && 'Pickup at origin',
+    f.needs_clearance && (f.direction === 'export' ? 'Export customs clearance' : 'Import customs clearance'), f.needs_transport && 'Delivery to the door'].filter(Boolean).join(', ');
+  // the checklist answers other than DG, cargo ready and HS codes (those are shown on their own)
+  const other = checks.filter((c: any) => !/hazard|\bdg\b|ready|hs\s*code/i.test(c.label) && f.enquiry_details?.[c.id]).map((c: any) => `${c.label}: ${f.enquiry_details[c.id]}`);
+  return facts([
+    ['Our ref.', [f.enquiry_ref, f.job_no ?? f.shipping_ref].filter(Boolean).join(' / ')],
+    ['Shipment', `${label(DIRECTIONS, f.direction)} · ${label(MODES, f.mode)}`], ['Incoterm', f.incoterm],
+    [air ? 'Airport of departure' : 'Port of loading', [f.port_of_loading, f.pol_code && `(${f.pol_code})`].filter(Boolean).join(' ') || f.origin],
+    [air ? 'Airport of arrival' : 'Port of discharge', [f.port_of_discharge, f.pod_code && `(${f.pod_code})`].filter(Boolean).join(' ') || f.destination],
+    ['Pickup address', f.pickup_address], ['Handover place', f.named_place], ['Delivery address', f.delivery_address],
+    ['Commodity', await cargoForVendor(f)], ['HS code', ans(/hs\s*code/i)],   // a long text shortened by the AI (point 9); the sizes are below in full
+    ['Cargo type', dg === 'no' ? 'General cargo (non-DG)' : dg === 'yes' ? 'Dangerous goods (DG) — MSDS / UN number to follow' : null],
+    ['Containers', conts.map((k: any) => `${k.n} x ${k.size_type}`).join(', ')],
+    ['Packages', pkgs ? `${pkgs}${types ? ` ${types}` : ''}` : null],
+    ['Gross weight', Number(weight) > 0 ? `${n(weight)} kg` : null], ['Total volume', Number(cbm) > 0 ? `${n(cbm, 3)} CBM` : null],
+    ['Chargeable weight', air && Number(f.chargeable_weight_kg) > 0 ? `${n(f.chargeable_weight_kg)} kg` : null],
+    ['Cargo ready', ans(/ready/i) ? D(ans(/ready/i)) : f.cargo_ready_confirmed ? 'Ready now' : null],
+    ['Services needed', services], ['Special handling', other.join('; ') || null], ['Remarks', f.remarks],
+  ]) + (dims.length ? `\nPackage dimensions:\n${dims.join('\n')}` : '');
+}
+
 async function shipmentVals(f: any, forVendor: boolean) {
   const conts = await q(`select size_type, count(*) n from job_file_containers where job_file_id = $1 and deleted_at is null group by size_type order by size_type`, [f.id]);
   const air = f.mode === 'air';
@@ -170,7 +252,9 @@ async function shipmentVals(f: any, forVendor: boolean) {
     ...(forVendor ? {} : { CustomerName: f.customer_name, CustomerReference: f.customer_reference, SalesmanName: f.salesman_name }),
     CoordinatorName: f.coordinator_name, Origin: f.origin ?? f.port_of_loading, Destination: f.destination ?? f.port_of_discharge,
     ShipmentMode: label(MODES, f.mode), CargoDetails: cargo, BookingReference: f.booking_reference, VesselName: f.vessel_flight, VoyageNumber: f.voyage,
-    ETD: D(f.etd), ETA: D(f.eta), BLNumber: f.mbl_mawb ?? f.hbl_hawb, ShipmentDetails: details,
+    ETD: D(f.etd), ETA: D(f.eta), BLNumber: f.mbl_mawb ?? f.hbl_hawb,
+    // 7 Dec (point 7): an agent gets every cargo detail and dimension, not the short cargo line
+    ShipmentDetails: forVendor && !f.booking_reference ? await vendorShipmentText(f) : details,
     BLRelease: f.bl_release_method ? `${(await import('./blrelease')).releaseName(f.bl_release_method)}${f.bl_release_note ? ` (${f.bl_release_note})` : ''}` : null,
   } as Record<string, string | null>;
 }
@@ -189,12 +273,14 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
   if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send vendor requests');
   const f = r.job_file_id ? await shipment(r.job_file_id) : null;
   // migration 038: the vendor's team for this request (Sea FCL team…) gets the email, its other addresses in CC
-  const recipients: Recipient[] = r.team_email && EMAIL.test(r.team_email)
+  const vendorTo: Recipient[] = r.team_email && EMAIL.test(r.team_email)
     ? [{ name: r.team_contact || `${r.vendor_name} – ${r.team_name}`, email: r.team_email, role: `${r.vendor_name} – ${r.team_name}`, picked: true, place: 'to' },
       ...String(r.team_cc ?? '').split(/[,;\s]+/).filter((e: string) => EMAIL.test(e)).map((e: string) => ({ name: e, email: e, role: `${r.vendor_name} – ${r.team_name}`, picked: true, place: 'cc' as const }))]
     : r.vendor_email && EMAIL.test(r.vendor_email) ? [{ name: r.vendor_contact || r.vendor_name, email: r.vendor_email, role: r.vendor_name, picked: true }] : [];
+  // 7 Dec (point 6): the enquiry's Salesman and Coordinator copied, so they follow every agent email (they can untick it)
+  const recipients = r.job_file_id ? withCc(vendorTo, await ownersCc(r.job_file_id, actor.id)) : vendorTo;
   if (r.team_email) r.vendor_contact = r.team_contact || null;           // "Dear <team contact>" or "Dear <vendor> team"
-  const note = recipients.length ? undefined : `${r.vendor_name} has no email saved. Add it under Vendors, or type the address in your email program.`;
+  const note = vendorTo.length ? undefined : `${r.vendor_name} has no email saved. Add it under Vendors, or type the address in your email program.`;
   const templated = ['rate', 'booking'].includes(r.service) && f;
   if (templated) {
     const options = optionsFor('vendor');
@@ -208,7 +294,9 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
       ['Port of discharge', opt.pod], ['Destination', [opt.destination_city, opt.destination_country].filter(Boolean).join(', ')], ['Final delivery', opt.final_delivery],
       ['Cargo', [opt.cargo_description, opt.packages && `${opt.packages} pkgs`, opt.gross_weight_kg && `${Number(opt.gross_weight_kg).toLocaleString()} kg`, opt.volume_cbm && `${opt.volume_cbm} CBM`].filter(Boolean).join(' · ')]]) : '';
     const bl = await one('select bl_no, correction_notes from bl_drafts where job_file_id = $1 order by version desc limit 1', [f.id]);
-    const vals = { ...(await shipmentVals(f, true)), VendorName: r.vendor_name, RequestNumber: r.request_no,
+    // 7 Dec (point 11): a reminder only when it is due (2 working hours, then 3), never twice, never a third
+    const reminderNo = key === 'agent_reminder' ? await (await import('./chase')).reminderAllowed(r.id) : null;
+    const vals = { ...(await shipmentVals(f, true)), VendorName: r.vendor_name, RequestNumber: r.request_no, ReminderNumber: reminderNo ? `${reminderNo} of 2` : null,
       ThreadSubject: threadSubject(f) + (many && opt ? ` – ${routeLabel(opt)}` : ''),
       RequestDetails: [many && optText ? `Please quote for this option only:\n${optText}` : null, r.description, `Our request no. ${r.request_no}`].filter(Boolean).join('\n\n'),
       RouteOption: opt ? routeLabel(opt) : null, CorrectionNotes: bl?.correction_notes ?? null, BLNumber: bl?.bl_no ?? f.mbl_mawb ?? f.hbl_hawb,
@@ -237,7 +325,8 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
     const t = await fromTemplate(key!, f, vals);
     const warn = key === 'target_rate_request' && !r.target_cost ? 'Work out the rate to ask for first: "Negotiate" on the quotation. The customer\'s target has our margin in it — never send it to the vendor.' : undefined;
     const files = r.service === 'rate' && f ? await customerDocs(f.id) : [];
-    return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key, ...(files.length ? { files } : {}) };
+    const fileNotes = r.service === 'rate' && f ? await fileWarnings(f.id) : [];
+    return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key, ...(files.length ? { files } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}) };
   }
   // other services (trucking, customs, storage…) keep the plain request
   const rate = r.service === 'rate';
@@ -429,7 +518,7 @@ async function clarifyDraft(actor: Actor, issueId: string, side: 'customer' | 'v
   if (!i.vendor_request_id) throw new ApiError(400, 'NO_VENDOR', 'This mismatch is not about one vendor');
   const r: any = await getVendorRequest(actor, i.vendor_request_id);
   if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send vendor requests');
-  const recipients = vendorPeople(r);
+  const recipients = r.job_file_id ? withCc(vendorPeople(r), await ownersCc(r.job_file_id, actor.id)) : vendorPeople(r);   // 7 Dec (point 6)
   if (r.team_email) r.vendor_contact = r.team_contact || null;
   const body = [`Dear ${r.vendor_contact ? String(r.vendor_contact).split(' ')[0] : `${r.vendor_name} team`},`, '', `Thank you for your rate (${r.request_no}). Before we can use it, could you please clarify:`, '',
     ask, '', 'Thank you.', '', await signature(actor)].join('\n');
@@ -443,7 +532,7 @@ async function vendorMissingDraft(actor: Actor, id: string): Promise<Draft> {
   const r: any = await getVendorRequest(actor, id);
   if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send vendor requests');
   const f = r.job_file_id ? await shipment(r.job_file_id) : null;
-  const recipients = vendorPeople(r);                                      // the team when there is one (migration 038)
+  const recipients = r.job_file_id ? withCc(vendorPeople(r), await ownersCc(r.job_file_id, actor.id)) : vendorPeople(r);   // the team (migration 038) + owners in CC (7 Dec)
   const gaps: { ask: string }[] = r.quote_gaps ?? [];
   let ship = '';
   if (f) {
@@ -494,8 +583,35 @@ export async function emailDraft(actor: Actor, p: Record<string, string>): Promi
   const fileId = ['job_file', 'enquiry_missing'].includes(p.kind) ? p.id
     : p.kind === 'clarify_customer' ? (await one('select job_file_id from scope_issues where id = $1', [p.id]))?.job_file_id ?? null
     : p.kind === 'quotation' ? (await one('select job_file_id from quotations where id = $1', [p.id]))?.job_file_id ?? null : null;
-  return { ...d, file_id: fileId };
+  // 7 Dec (point 8): files added by hand in the email box are saved on this enquiry
+  return { ...d, file_id: fileId, upload_file_id: await draftFileId(p.kind, p.id) };
 }
+/**
+ * 7 Dec (point 9): reply to an email on an enquiry from inside the CRM — usually the agent asking for something we did not send.
+ * In the same Outlook thread (it answers that email), to the sender, with the others who were on it in CC and the enquiry's owners;
+ * the customer's documents are offered (ticked off by default for a customer reply), and more files can be added.
+ */
+async function replyDraft(actor: Actor, emailId: string): Promise<Draft> {
+  if (!UUID.test(emailId)) throw notFound('Email');
+  const e = await one('select * from email_messages where id = $1', [emailId]);
+  if (!e?.job_file_id) throw notFound('Email');
+  const g: any = await getJobFile(actor, e.job_file_id);
+  if (!g.can.edit) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send emails on this shipment');
+  const ours = new Set((await q(`select lower(email) e from users where email is not null union select lower(ms_email) from outlook_connections where ms_email is not null`)).map((r: any) => r.e));
+  const addrs = (v: unknown) => String(v ?? '').split(/[,;]\s*/).map((x) => (x.match(/<([^>]+)>/)?.[1] ?? x).trim().toLowerCase()).filter((x) => EMAIL.test(x));
+  const to = e.direction === 'in' ? addrs(e.from_addr) : addrs(e.to_addrs);
+  const cc = [...addrs(e.to_addrs), ...addrs(e.cc_addrs)].filter((x) => !ours.has(x) && !to.includes(x));
+  const vendorSide = !!e.vendor_request_id;
+  const people: Recipient[] = [...to.map((x) => ({ name: x === String(e.from_addr ?? '').toLowerCase() && e.from_name ? e.from_name : x, email: x, role: vendorSide ? 'Agent' : 'Customer', picked: true, place: 'to' as const })),
+    ...cc.filter((x, i, a) => a.indexOf(x) === i).map((x) => ({ name: x, email: x, role: 'Was on the email', picked: true, place: 'cc' as const }))];
+  const recipients = withCc(people, await ownersCc(e.job_file_id, actor.id));
+  const first = String(e.direction === 'in' ? e.from_name ?? '' : '').trim().split(/\s+/)[0];
+  const subject = /^re:/i.test(String(e.subject ?? '')) ? String(e.subject) : `RE: ${e.subject ?? ''}`.trim();
+  const files = vendorSide ? await customerDocs(e.job_file_id) : [];
+  return { kind: 'reply', id: emailId, recipients, subject, body: `Dear ${first || (vendorSide ? 'team' : 'Sir / Madam')},\n\n\n\n${await signature(actor)}`,
+    ...(files.length ? { files } : {}), ...(vendorSide ? { file_notes: await fileWarnings(e.job_file_id) } : {}) } as Draft;
+}
+
 async function draftOf(actor: Actor, p: Record<string, string>): Promise<Draft> {
   switch (p.kind) {
     case 'vendor_request': return vendorDraft(actor, p.id, p.update);
@@ -506,6 +622,7 @@ async function draftOf(actor: Actor, p: Record<string, string>): Promise<Draft> 
     case 'case': return caseDraft(actor, p.id);
     case 'clarify_customer': return clarifyDraft(actor, p.id, 'customer');
     case 'clarify_vendor': return clarifyDraft(actor, p.id, 'vendor');
+    case 'reply': return replyDraft(actor, p.id);
     default: throw bad('Unknown email type');
   }
 }
@@ -525,6 +642,7 @@ export async function emailPrepared(actor: Actor, b: any) {
  * the latest email from the customer (or from that vendor) filed on the shipment. null = start a new email.
  */
 export async function threadAnchor(kind: string, id: string): Promise<string | null> {
+  if (kind === 'reply') return (await one('select message_id from email_messages where id = $1', [id]))?.message_id ?? null;   // 7 Dec: that email's own thread
   const vendorKinds = ['vendor_request', 'vendor_missing', 'clarify_vendor'];
   if (vendorKinds.includes(kind)) {
     const vr = kind === 'clarify_vendor' ? (await one('select vendor_request_id id from scope_issues where id = $1', [id]))?.id : id;
@@ -559,6 +677,18 @@ async function attachmentsFor(actor: Actor, b: any, draft: Draft) {
     for (const fid of draft.files.filter((x) => b.attach_ids.includes(x.id)).map((x) => x.id)) {
       const doc = await one('select storage_path, file_name, mime_type from jf_documents where id = $1 and deleted_at is null', [fid]);
       if (doc) attachments.push({ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') });
+    }
+  }
+  // 7 Dec (point 8): files added by hand in the email box (any email on the enquiry) — only this enquiry's own documents, each once
+  const extra = (Array.isArray(b.extra_ids) ? b.extra_ids : []).filter((x: unknown) => typeof x === 'string' && UUID.test(x)).slice(0, 20);
+  if (extra.length) {
+    const fileId = await draftFileId(b.kind, b.id);
+    const { fileStore } = await import('./storage');
+    const seen = new Set(attachments.map((a) => a.name));
+    for (const doc of fileId ? await q('select storage_path, file_name, mime_type from jf_documents where id = any($1) and job_file_id = $2 and deleted_at is null', [extra, fileId]) : []) {
+      if (seen.has(doc.file_name)) continue;
+      seen.add(doc.file_name);
+      attachments.push({ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') });
     }
   }
   return attachments;
@@ -636,6 +766,8 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
     // 27 Nov: the customer was told about the booking (by itself or with the button)
     if (b.kind === 'job_file' && b.update === 'shipment_update:booking_confirmed' && !failed)
       await c.query('update job_files set booking_mail_at = coalesce(booking_mail_at, now()), booking_mail_error = null where id = $1', [b.id]);
+    if (b.kind === 'vendor_request' && sent && !failed && (draft.update === 'agent_reminder' || ['agent_rate_request', 'liner_rate_request'].includes(String(draft.update))))
+      await (await import('./chase')).chaseSent(c, b.id, draft.update === 'agent_reminder');   // 7 Dec (point 11): the follow-up clock
     if (b.kind === 'vendor_request' || b.kind === 'vendor_missing') {
       await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)',
         [b.id, b.kind === 'vendor_missing' ? 'Missing quote details asked from the agent' : t('Email prepared', 'Email sent'), detail, actor.id, actor.full_name]);
@@ -665,6 +797,12 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
         await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [vr, 'Clarification asked', detail, actor.id, actor.full_name]);
       }
       await event(c, actor, fileId!, { kind: 'note', title: b.kind === 'clarify_customer' ? 'Mismatch: asked the customer' : 'Mismatch: asked the vendor', new_value: `${i.issue} — ${detail}`.slice(0, 500) });
+    } else if (b.kind === 'reply') {
+      // 7 Dec (point 9): the reply is kept on the enquiry, with the rate request it belongs to
+      const src = await one('select job_file_id, vendor_request_id from email_messages where id = $1', [b.id], c);
+      fileId = src?.job_file_id ?? null; vr = src?.vendor_request_id ?? null;
+      if (vr) await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [vr, t('Reply prepared', 'Replied to the vendor'), detail, actor.id, actor.full_name]);
+      if (fileId) await event(c, actor, fileId, { kind: 'note', title: t('Reply prepared', vr ? 'Replied to the agent from RFS CRM' : 'Replied from RFS CRM'), new_value: detail });
     } else if (b.kind === 'case') {
       await c.query('insert into cs_case_events (case_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [b.id, t('Email reply prepared', 'Email reply sent'), detail, actor.id, actor.full_name]);
       await c.query('update cs_cases set first_response_at = coalesce(first_response_at, now()) where id = $1', [b.id]);

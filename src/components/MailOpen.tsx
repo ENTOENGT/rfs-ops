@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { api, fmtDateTime } from './api';
+import { ModalX } from '@/components/ModalX';
 
 /**
  * 4 Dec (point 3): open an email without leaving the CRM for the Outlook website.
@@ -25,8 +26,8 @@ export function MailOpen({ inboxId, emailId, webLink, className = 'small' }: { i
     {hint && <span className="muted">Open the downloaded file — it opens in Outlook.</span>}
     {web && link && <a href={link} target="_blank" rel="noopener" className="muted" title="Only if the Outlook program did not open it">Outlook on the web</a>}
     {err && !open && <span className="flag">{err}</span>}
-    {open && <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setOpen(false)}>
-      <div className="modal" role="dialog" aria-label="Email" style={{ maxWidth: 900, width: '95vw' }}>
+    {open && <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label="Email" style={{ maxWidth: 900, width: '95vw' }}><ModalX onClose={() => setOpen(false)} />
         <div style={{ display: 'flex', alignItems: 'start', gap: 10 }}><h2 style={{ margin: 0, flex: 1 }}>{m?.subject || 'Email'}</h2>
           <button className="btn small" onClick={() => setOpen(false)}>Close</button></div>
         {err && <div className="msg err small" style={{ marginTop: 8 }}>{err}</div>}

@@ -5,6 +5,7 @@ import { api, fmtDate, fmtDateTime, fmtMoney, slot } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import JobActions from '@/components/JobActions';
 import { DocumentsTab, NotesTab, PodCard, docUrl, printFiles, tripSheetHtml } from '@/components/JobFiles';
+import { ModalX } from '@/components/ModalX';
 
 const LANE = ['pending_assignment', 'assigned', 'dispatched', 'picked_up', 'in_transit', 'delivered', 'pod_received', 'completed'];
 
@@ -32,8 +33,8 @@ function LinesEditor({ title, types, lines, extra, onSave, onClose }: {
   const upd = (i: number, k: string, v: string) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const save = async () => { try { await onSave(rows.filter((r) => r.amount !== ''), extra ? discount : undefined); } catch (e: any) { setErr(e.message); } };
   return (
-    <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={title}>
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-label={title}><ModalX onClose={() => onClose()} />
         <h2>{title}</h2>
         {err && <div className="msg err">{err}</div>}
         <p className="muted small" style={{ marginTop: 0 }}>Amounts exclude VAT. Every change is recorded in the job history.</p>
