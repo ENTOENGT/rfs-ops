@@ -3,18 +3,15 @@ import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 import { useMe } from '@/components/Shell';
 import MasterPage from '@/components/MasterPage';
-import { CURRENCIES } from '@/lib/currency';
+import { CURRENCIES, newCurrencyOk } from '@/lib/currency';
 import { DEFAULT_TRACKING, trackingText } from '@/lib/tracking';
 import { ModalX } from '@/components/ModalX';
 import { CargoLimits } from '@/components/CargoLimits';
+import { DeletedRecords } from '@/components/DeleteDialog';
 
 const FIELDS: [string, string, string, string?][] = [
   ['company_name', 'Company name', 'text'],
   ['currency', 'Company currency', 'currency', 'Transport, PRO and warehouse amounts, and the default for new quotations'],
-  ['fx_USD', '1 USD = ? AED', 'number', 'Exchange rates are used to bring an agent rate into the quotation currency. Leave blank to type the rate each time.'],
-  ['fx_EUR', '1 EUR = ? AED', 'number'],
-  ['fx_INR', '1 INR = ? AED', 'number'],
-  ['fx_CNY', '1 CNY (yuan) = ? AED', 'number'],
   ['vat_rate', 'VAT rate (%)', 'number', 'Applies to jobs created after you change it'],
   ['job_number_prefix', 'Request No. prefix', 'text', 'Automatic Request No. — e.g. TR- gives TR-1001. The Job No. is typed by Operations.'],
   ['timezone', 'Timezone', 'text', 'Asia/Dubai'],
@@ -147,7 +144,7 @@ function DocumentCleanup() {
 }
 
 export default function Settings() {
-  const { can, reloadLookups } = useMe();
+  const { can, reloadLookups, me } = useMe();
   const [data, setData] = useState<any>(null);
   const [f, setF] = useState<any>({});
   const [msg, setMsg] = useState<{ t: string; m: string } | null>(null);
@@ -180,21 +177,8 @@ export default function Settings() {
         <div className="form-actions"><button className="btn primary" onClick={() => run(() => api('/api/settings', { method: 'PUT', body: f }), 'Settings saved')}>Save settings</button></div>
       </div>
 
-      {/* 6 Dec: buying and selling rates, for imports and exports — blank uses the general rate above */}
-      <div className="panel">
-        <h2>Exchange rates — buying and selling</h2>
-        <p className="muted small" style={{ marginTop: 0 }}>How many AED for 1 unit. <b>Buying</b> converts what we pay (agent and local-charge costs); <b>selling</b> converts what the customer pays
-          (a charge shown in another currency, the all-in total). Exports and cross trade use the export rates; imports and others the import rates. Leave blank to use the general rate above.</p>
-        <div className="table-wrap"><table className="t" style={{ maxWidth: 760 }}>
-          <thead><tr><th>Currency</th><th className="num">Import · buying</th><th className="num">Import · selling</th><th className="num">Export · buying</th><th className="num">Export · selling</th></tr></thead>
-          <tbody>{CURRENCIES.filter(([c]) => c !== 'AED').map(([c, n]) => <tr key={c}><td>1 {c} <span className="muted small">({n}, general {f[`fx_${c}`] || '—'})</span></td>
-            {(['import_buy', 'import_sell', 'export_buy', 'export_sell'] as const).map((k) => <td key={k} className="num">
-              <input type="number" step="any" style={{ width: 110, textAlign: 'right' }} placeholder={f[`fx_${c}`] ? String(f[`fx_${c}`]) : ''} aria-label={`${k.replace('_', ' ')} ${c}`}
-                value={f[`fx_${k}_${c}`] ?? ''} onChange={(e) => setF({ ...f, [`fx_${k}_${c}`]: e.target.value })} /></td>)}</tr>)}</tbody>
-        </table></div>
-        <div className="form-actions"><button className="btn primary" onClick={() => run(() => api('/api/settings', { method: 'PUT',
-          body: Object.fromEntries(Object.entries(f).filter(([k]) => /^fx_(import|export)_(buy|sell)_[A-Z]{3}$/.test(k))) }), 'Exchange rates saved')}>Save exchange rates</button></div>
-      </div>
+      {/* 8 Dec: every currency in one place — general, buying and selling rates, and currencies the company adds */}
+      <Currencies f={f} setF={setF} saved={data.settings.extra_currencies ?? []} save={(body: any) => run(() => api('/api/settings', { method: 'PUT', body }), 'Currencies and exchange rates saved')} />
 
       <div className="panel">
         <h2>Tracking links</h2>
@@ -226,6 +210,7 @@ export default function Settings() {
 
       <DocRequirements />
       <CargoLimits canEdit={can('settings.manage')} />
+      {me?.role_code === 'super_admin' && <DeletedRecords />}
       <StorageCheck />
       <DocumentCleanup />
 
@@ -255,4 +240,41 @@ export default function Settings() {
       )}
     </div>
   );
+}
+
+const RATE_COLS = [['', 'General'], ['import_buy_', 'Import buy'], ['import_sell_', 'Import sell'], ['export_buy_', 'Export buy'], ['export_sell_', 'Export sell']] as const;
+const CELL = { padding: '8px 6px' };
+
+/** All currencies on one table: 1 unit = ? AED. Blank buying / selling uses the general rate; blank general = typed each time. */
+function Currencies({ f, setF, saved, save }: { f: any; setF: (v: any) => void; saved: [string, string][]; save: (body: any) => void }) {
+  const [code, setCode] = useState(''), [name, setName] = useState(''), [err, setErr] = useState('');
+  const added: [string, string][] = f.extra_currencies ?? saved;
+  const rows = [...CURRENCIES.filter(([c]) => c !== 'AED' && !saved.some(([x]) => x === c)), ...added];
+  const add = () => {
+    const c = code.trim().toUpperCase(), n = name.trim();
+    if (!newCurrencyOk(c) || rows.some(([x]) => x === c) || c === 'AED') return setErr(`${c || 'The code'}: 3 letters (like SAR or JPY), not one already in the list`);
+    if (!n) return setErr('Give the currency\'s name');
+    setF({ ...f, extra_currencies: [...added, [c, n]] }); setCode(''); setName(''); setErr('');
+  };
+  return <div className="panel">
+    <h2>Currencies and exchange rates</h2>
+    <p className="muted small" style={{ marginTop: 0 }}>AED for 1 unit. <b>Buy</b> = what we pay (agents, local charges); <b>sell</b> = what the customer pays. Exports and cross trade use the export rates.
+      A blank buy / sell rate uses the general one; a blank general rate is typed each time.</p>
+    <div className="table-wrap"><table className="t compact" style={{ tableLayout: 'fixed', width: 140 + 92 * RATE_COLS.length, minWidth: 0 }}>
+      <thead><tr><th style={{ width: 140 }}>Currency</th>{RATE_COLS.map(([k, l]) => <th key={k} className="num" style={{ ...CELL, whiteSpace: 'normal', width: 92 }}>{l.split(' ').map((w) => <div key={w}>{w}</div>)}</th>)}</tr></thead>
+      <tbody>{rows.map(([c, n]) => { const mine = added.some(([x]) => x === c);
+        return <tr key={c}><td style={{ whiteSpace: 'nowrap' }}><b>{c}</b>{mine && <button className="linkish small" style={{ marginLeft: 6, color: "#C53030" }} aria-label={`Remove ${c}`}
+            title="Remove (records already in this currency keep it)" onClick={() => setF({ ...f, extra_currencies: added.filter(([x]) => x !== c) })}>×</button>}
+          <div className="muted small">{n}</div></td>
+          {RATE_COLS.map(([k, l]) => <td key={k} className="num" style={CELL}><input type="number" step="any" style={{ width: 76, padding: '4px 6px', textAlign: 'right' }} aria-label={`${l} ${c}`}
+            placeholder={k && f[`fx_${c}`] ? String(f[`fx_${c}`]) : ''} value={f[`fx_${k}${c}`] ?? ''} onChange={(e) => setF({ ...f, [`fx_${k}${c}`]: e.target.value })} /></td>)}
+</tr>; })}
+      </tbody></table></div>
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
+          <input aria-label="New currency code" placeholder="Code (SAR)" maxLength={3} style={{ width: 110, textTransform: 'uppercase' }} value={code} onChange={(e) => setCode(e.target.value)} />
+          <input aria-label="New currency name" placeholder="Name, e.g. Saudi riyal" maxLength={40} style={{ width: 200 }} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <button className="btn sm" onClick={add}>+ Add currency</button>{err && <span className="small" style={{ color: '#C53030' }}>{err}</span>}</div>
+    <div className="form-actions"><button className="btn primary" onClick={() => save({ extra_currencies: added,
+      ...Object.fromEntries(Object.entries(f).filter(([k]) => /^fx_((import|export)_(buy|sell)_)?[A-Z]{3}$/.test(k) && rows.some(([c]) => k.endsWith(`_${c}`)))) })}>Save currencies and rates</button></div>
+  </div>;
 }

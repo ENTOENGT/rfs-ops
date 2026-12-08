@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { setExtraCurrencies } from '../lib/currency';
 import { SignJWT, jwtVerify } from 'jose';
 import { ApiError, audit, forbidden, one, q } from './db';
 import { financialAccess, FinancialAccess, Perm, Side } from '../lib/permissions';
@@ -53,6 +54,7 @@ export async function loadActor(userId: string, version?: number): Promise<Actor
       where u.id = $1 and u.deleted_at is null`, [userId]);
   if (!u || !u.is_active) return null;
   if (version !== undefined && u.token_version !== version) return null;
+  setExtraCurrencies((await one(`select value from settings where key = 'extra_currencies'`))?.value);   // 8 Dec: currencies added in Settings
   // One rule set, kept in the database function user_has_perm (migration 005):
   // role + per-user exceptions, Super Admin = everything, and selling price can never
   // reach a Transport or Messenger department.

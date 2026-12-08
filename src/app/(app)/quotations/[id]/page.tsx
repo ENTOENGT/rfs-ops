@@ -15,6 +15,8 @@ import { MODES } from '@/lib/jobfileRules';
 import { uploadToShipment } from '@/components/CommercialPanels';
 import { RESPONSES } from '@/lib/commercialRules';
 import { ModalX } from '@/components/ModalX';
+import { AskDialog } from '@/components/AskDialog';
+import { DeleteDialog } from '@/components/DeleteDialog';
 
 /** The customer confirmed (file-linked quotation): their email / document, or how and when they confirmed. */
 function ConfirmModal({ d, onClose, act }: { d: any; onClose: () => void; act: (b: any, done: string) => Promise<void> }) {
@@ -76,6 +78,10 @@ export default function Quotation({ params }: { params: { id: string } }) {
   const [edit, setEdit] = useState<any>(null);
   const [accept, setAccept] = useState<any>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // 8 Dec (point 4): reasons are asked in the page (a browser pop-up can be blocked and the button then seems to do nothing)
+  const [asking, setAsking] = useState<null | { title: string; label: string; optional?: boolean; check?: string; run: (t: string, c: boolean) => Promise<void> }>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [fuDate, setFuDate] = useState('');
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
   const load = () => api(`/api/quotations/${params.id}`).then(setD).catch((e) => setErr(e.message));
@@ -89,7 +95,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
         : `${done} Job File ${r.created_job_file.job_no} created.`) : done); setAccept(null); setConfirmOpen(false);
     } catch (e: any) { setErr(e.message); window.scrollTo(0, 0); }
   };
-  const ask = (action: string, q: string, done: string) => { const reason = prompt(q); if (reason) act({ action, reason }, done); };
+  const ask = (action: string, q: string, done: string) => setAsking({ title: q.split('?')[0] + (q.includes('?') ? '?' : ''), label: q, run: async (reason) => { await act({ action, reason }, done); setAsking(null); } });
   const saveEdit = async () => {
     setErr('');
     try {
@@ -108,31 +114,50 @@ export default function Quotation({ params }: { params: { id: string } }) {
         {d.loss && <span className="loss-tag">LOSS</span>}
       </div>
       {/* 5 Dec: the actions in one tidy row under the title (they wrap together on small screens); hidden while editing */}
+      {/* 8 Dec (point 4): every action the quotation's status and your role allow, in one row; ones that can't be used now stay
+          visible with the reason (an expired quotation keeps its PDF, Print and Excel; Send / Confirm wait for a revision) */}
       {!edit && <div className="q-actions">
-        {d.can.edit && !edit && <button className="btn" onClick={() => setEdit({ ...d, lines: d.lines.map((l: any) => ({ ...l })) })}>Edit</button>}
+        {d.can.edit && <button className="btn" onClick={() => setEdit({ ...d, lines: d.lines.map((l: any) => ({ ...l })) })}>Edit</button>}
         {d.can.submit && <button className="btn primary" onClick={() => (!d.loss || confirm('Selling is below cost — this is a LOSS quotation. Send it for approval anyway?')) && act({ action: 'submit' }, d.needs_approval ? 'Sent for approval.' : 'Approved.')}>{d.needs_approval === false ? 'Approve' : 'Send for approval'}</button>}
         {d.can.salesman_approve && <><button className="btn primary" onClick={() => (!d.loss || confirm('This is a LOSS quotation (selling below cost). Approve it?')) && act({ action: 'salesman_approve' }, 'Approved.')}>Approve{d.salesman_id !== me.id ? ' (for the Salesman)' : ''}</button>
           <button className="btn" onClick={() => ask('salesman_return', 'What has to change? (it goes back to the Coordinator)', 'Returned for revision.')}>Return for revision</button>
           <button className="btn danger" onClick={() => ask('salesman_reject', 'Why is it rejected?', 'Rejected.')}>Reject</button></>}
         {d.can.approve && <><button className="btn primary" onClick={() => act({ action: 'approve' }, 'Approved.')}>{d.salesman_id && d.approvals.salesman === 'waiting' ? 'Approve the margin' : 'Approve'}</button>
           <button className="btn" onClick={() => ask('reject_approval', 'Why is it not approved?', 'Sent back to draft.')}>Don't approve</button></>}
+        {d.can.preview && <><Link className="btn" href={`/quotations/${d.id}/print?preview=1`}>Preview</Link>
+          <a className="btn" href={`/api/quotations/${d.id}?format=pdf&preview=1`}>Download PDF (draft)</a></>}
+        {d.can.email ? <EmailButton kind="quotation" id={d.id} label={d.status === 'sent' ? 'Send quotation again' : 'Send quotation'} className="btn primary" onLogged={load} />
+          : d.status === 'expired' && sellingView && <button className="btn" disabled title="The validity has ended — Revise it to give a new date, then send">Send quotation</button>}
+        {d.can.follow_up && <EmailButton kind="quotation" id={d.id} update="quotation_followup" label="Follow up" onLogged={load} />}
         {d.can.send && <button className="btn" onClick={() => act({ action: 'send' }, 'Marked as sent.')}>Mark as sent</button>}
-        {d.can.accept && <button className="btn primary" onClick={() => d.job_file_id ? setConfirmOpen(true)
-          : setAccept({ job_no: '', mode: MODES.some(([c]) => c === d.service_type) ? d.service_type : 'sea_fcl' })}>Customer confirmed</button>}
-        {d.can.revise && <button className="btn" onClick={() => {
-          const reason = prompt('Why revise it? (this version is kept, a new version opens as a draft)');
-          if (reason) act({ action: 'revise', reason, customer_asked: confirm('Did the customer ask for the change? (OK = yes)') }, `Version ${d.version_no + 1} opened.`); }}>Revise</button>}
-        {d.can.respond && <button className="btn" onClick={() => {
-          const note = prompt('What did the customer say? (leave empty for "no reply yet")');
-          if (note !== null) act({ action: 'response', response: note.trim() ? 'note' : 'no_reply', note: note.trim() || undefined }, 'Recorded.'); }}>Customer response</button>}
+        {d.can.accept ? <button className="btn primary" onClick={() => d.job_file_id ? setConfirmOpen(true)
+          : setAccept({ job_no: '', mode: MODES.some(([c]) => c === d.service_type) ? d.service_type : 'sea_fcl' })}>Customer confirmed</button>
+          : d.status === 'expired' && <button className="btn" disabled title="The validity has ended — Revise it first">Customer confirmed</button>}
+        {d.can.revise && <button className="btn" onClick={() => setAsking({ title: 'Revise quotation', label: 'Why revise it? (this version is kept, a new version opens as a draft)',
+          check: 'The customer asked for the change (negotiation / requote)', run: async (reason, asked) => { await act({ action: 'revise', reason, customer_asked: asked }, `Version ${d.version_no + 1} opened.`); setAsking(null); } })}>Revise / requote</button>}
+        {d.can.respond && <button className="btn" onClick={() => setAsking({ title: 'Customer response', label: 'What did the customer say? (leave empty for "no reply yet")', optional: true,
+          run: async (note) => { await act({ action: 'response', response: note ? 'note' : 'no_reply', note: note || undefined }, 'Recorded.'); setAsking(null); } })}>Customer response</button>}
         {d.can.decline && <button className="btn" onClick={() => ask('decline', 'Why did the customer not accept?', 'Recorded.')}>Customer declined</button>}
         {d.can.customer_copy && <><a className="btn" href={`/api/quotations/${d.id}?format=pdf`}>Download PDF</a>
-          <Link className="btn" href={`/quotations/${d.id}/print`}>Print</Link>
-          <a className="btn" href={`/api/quotations/${d.id}?format=xlsx`}>Excel</a>
-          <EmailButton kind="quotation" id={d.id} label="Email customer" onLogged={load} /></>}
+          <Link className="btn" href={`/quotations/${d.id}/print`}>Print / preview</Link>
+          <a className="btn" href={`/api/quotations/${d.id}?format=xlsx`}>Excel</a></>}
+        {d.job_file_id && (d.can.edit || d.can.revise) && <Link className="btn" href={`/job-files/${d.job_file_id}?tab=routing`} title="Route options are kept on the enquiry">Add option</Link>}
         {d.can.copy && <button className="btn" onClick={() => act({ action: 'copy' }, '')}>Copy</button>}
-        {d.can.cancel && <><span className="spacer" /><button className="btn danger" onClick={() => ask('cancel', 'Cancel this quotation? Give a reason:', 'Cancelled.')}>Cancel</button></>}
+        {(d.can.cancel || d.can.delete) && <span className="spacer" />}
+        {d.can.cancel && <button className="btn danger" onClick={() => ask('cancel', 'Cancel this quotation? Give a reason:', 'Cancelled.')}>Cancel</button>}
+        {d.can.delete && <button className="btn danger" onClick={() => setDeleting(true)} title="Superadmin only">Delete</button>}
       </div>}
+      {/* 8 Dec (point 3): follow-ups with the customer — last sent, next planned */}
+      {!edit && (d.can.follow_up || d.followup?.count > 0 || d.followup?.next_on) && <div className="q-followup small">
+        <span>Follow-up: {d.followup.count ? <>last sent <b>{fmtDateTime(d.followup.last_at)}</b>{d.followup.count > 1 && ` (${d.followup.count} sent)`}</> : <span className="muted">none sent yet</span>}</span>
+        <span>· Next: {d.followup.next_on ? <b>{fmtDate(d.followup.next_on)}</b> : <span className="muted">not planned</span>}{d.followup.note && <span className="muted"> — {d.followup.note}</span>}</span>
+        {d.can.follow_up && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+          <input type="date" aria-label="Next follow-up date" value={fuDate} min={new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' })} onChange={(e) => setFuDate(e.target.value)} />
+          <button className="btn small" disabled={!fuDate} onClick={async () => { await act({ action: 'set_followup', date: fuDate }, `Follow-up planned for ${fmtDate(fuDate)} — the team is told that day.`); setFuDate(''); }}>Plan follow-up</button>
+          {d.followup.next_on && <button className="linkish" onClick={() => act({ action: 'set_followup', date: null }, 'Follow-up date cleared.')}>Clear</button>}</span>}
+      </div>}
+      {asking && <AskDialog title={asking.title} label={asking.label} optional={asking.optional} check={asking.check} onOk={asking.run} onClose={() => setAsking(null)} />}
+      {deleting && <DeleteDialog kind="quotation" id={d.id} onClose={() => setDeleting(false)} onDone={() => router.push(d.job_file_id ? `/job-files/${d.job_file_id}` : '/quotations')} />}
       {err && <div className="msg err">{err}</div>}
       {ok && <div className="msg ok">{ok}</div>}
       {d.loss && <div className="msg err"><b>Loss quotation:</b> the selling price is below cost{d.totals.margin !== undefined && <> ({fmtMoney(d.totals.margin, cur)})</>}. It needs the Salesman's and a manager's approval.</div>}
@@ -140,10 +165,9 @@ export default function Quotation({ params }: { params: { id: string } }) {
         {d.approvals.salesman && <> Salesman {d.salesman_name} — <b>{d.approvals.salesman === 'waiting' ? 'waiting' : d.approvals.salesman}</b>.</>}
         {d.approvals.manager && <> Manager (margin below {d.min_margin_pct}% or above AED {Number(d.approval_value_aed).toLocaleString()}) — <b>{d.approvals.manager}</b>.</>}</div>}
       {d.salesman_decision === 'returned' && d.status === 'draft' && <div className="msg warn">Returned for revision by {d.salesman_decided_by_name}: {d.salesman_note}</div>}
-      {d.status === 'expired' && <div className="msg warn">The rates expired on {fmtDate(d.valid_until)}. Edit the validity date (it then needs approval again) or make a copy.</div>}
+      {d.status === 'expired' && <div className="msg warn">The validity ended on {fmtDate(d.valid_until)}. The PDF, Print and Excel stay available for reference; to send it again or record the customer's confirmation, use <b>Revise / requote</b> and give a new validity date.</div>}
       {d.decline_reason && ['draft', 'rejected', 'cancelled'].includes(d.status) && <div className="msg">Note: {d.decline_reason}</div>}
-      {!d.can.customer_copy && ['draft', 'pending_approval'].includes(d.status) && sellingView &&
-        <p className="muted small">The PDF, Print and Excel for the customer appear once the quotation is approved.</p>}
+      {d.can.preview && <p className="muted small">Preview and the draft PDF are marked DRAFT; the customer's PDF and Send quotation come once it is approved.</p>}
       {d.job_file_id && <div className="msg ok">Shipment: <Link href={`/job-files/${d.job_file_id}`}><b>{d.job_no ?? d.shipping_ref ?? d.enquiry_ref}</b></Link>
         {d.enquiry_ref && <span className="muted small"> · Enquiry Ref {d.enquiry_ref}{d.shipping_ref && ` · Shipping Ref ${d.shipping_ref}`}{d.job_no && ` · Job No. ${d.job_no}`}</span>}</div>}
       {sellingView && d.job_file_id && ['sent', 'approved', 'accepted', 'rejected'].includes(d.status) && <AiQuoteReply quotationId={d.id} onChanged={load} />}

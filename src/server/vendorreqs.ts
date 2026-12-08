@@ -9,7 +9,7 @@ import { Actor } from './auth';
 import { ApiError, bad, Db, forbidden, notFound, one, q, tx } from './db';
 import { toFils, fromFils } from '../lib/finance';
 import { RATE_SOURCES, CHARGE_SECTIONS, rateSourceName } from '../lib/commercialRules';
-import { isCurrency } from '../lib/currency';
+import { isCurrency, currencyList } from '../lib/currency';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
@@ -30,10 +30,12 @@ export const canSeeVendorRequests = (a: Actor) => a.isSuperAdmin || a.has('vendo
  * Coordinators (own-scope roles): their shipments' requests and their own. Everyone else: all, as before.
  */
 export function vrScope(a: Actor, params: unknown[], alias = 'r'): string {
-  if (a.isSuperAdmin || a.has('vendors.manage') || a.has('jobfiles.view_all')) return '';
+  // 8 Dec (point 5): a deleted enquiry's rate requests are hidden with it, for everyone
+  const live = ` and not exists (select 1 from job_files dl where dl.id = ${alias}.job_file_id and dl.deleted_at is not null)`;
+  if (a.isSuperAdmin || a.has('vendors.manage') || a.has('jobfiles.view_all')) return live;
   const agent = a.has('rates.agent_coordination');
   const own = a.has('jobfiles.view_assigned') && !a.has('jobfiles.view_department');
-  if (!agent && !own) return '';
+  if (!agent && !own) return live;
   params.push(a.id);
   const me = `$${params.length}`;
   const c = [`${alias}.created_by = ${me}`];
@@ -41,7 +43,7 @@ export function vrScope(a: Actor, params: unknown[], alias = 'r'): string {
   if (own) c.push(`exists (select 1 from job_files jf where jf.id = ${alias}.job_file_id and (jf.salesman_id = ${me} or jf.coordinator_id = ${me} or jf.cs_handler_id = ${me}))`);
   if (own && a.has('jobfiles.view_team'))   // migration 025: the team's requests too
     c.push(`exists (select 1 from job_files jf, user_team(${me}) tm where jf.id = ${alias}.job_file_id and tm in (jf.salesman_id, jf.coordinator_id, ${alias}.created_by))`);
-  return ` and (${c.join(' or ')})`;
+  return `${live} and (${c.join(' or ')})`;
 }
 const txt = (v: unknown, max = 200) => { const t = String(v ?? '').trim(); if (t.length > max) throw bad(`Value too long (max ${max} characters)`); return t || null; };
 async function evt(db: Db, actor: Actor, id: string, title: string, details?: string | null) {
@@ -225,7 +227,7 @@ function parseCharges(raw: unknown) {
     const qty = String(l.quantity ?? '1').trim() || '1';
     if (!/^\d+(\.\d{1,3})?$/.test(qty) || Number(qty) <= 0) throw bad(`${n}: quantity must be more than 0`);
     const cur = String(l.currency ?? '').trim().toUpperCase() || 'AED';
-    if (!isCurrency(cur)) throw bad(`${n}: currency is AED, USD, EUR, INR or CNY`);
+    if (!isCurrency(cur)) throw bad(`${n}: currency is ${currencyList()}`);
     const xr = String(l.exchange_rate ?? '1').trim() || '1';
     if (!/^\d+(\.\d{1,6})?$/.test(xr) || Number(xr) <= 0) throw bad(`${n}: exchange rate must be more than 0`);
     total += Math.round(Number(qty) * Number(xr) * toFils(amount));
@@ -247,7 +249,7 @@ function rateDetailSets(b: any, put: (col: string, v: unknown) => void) {
     if (b[k] !== undefined) put(k, txt(b[k], max));
   if (b.etd !== undefined) { if (b.etd && !/^\d{4}-\d{2}-\d{2}$/.test(b.etd)) throw bad('ETD is not a valid date'); put('etd', b.etd || null); }
   if (b.rate_source !== undefined && b.rate_source) { if (!RATE_SOURCES.some(([k]) => k === b.rate_source)) throw bad('Choose where the rate comes from'); put('rate_source', b.rate_source); }
-  if (b.currency !== undefined && b.currency) { const cur = String(b.currency).trim().toUpperCase(); if (!isCurrency(cur)) throw bad('Rate currency: AED, USD, EUR, INR or CNY'); put('currency', cur); }
+  if (b.currency !== undefined && b.currency) { const cur = String(b.currency).trim().toUpperCase(); if (!isCurrency(cur)) throw bad(`Rate currency: ${currencyList()}`); put('currency', cur); }
 }
 async function saveCharges(c: Db, id: string, version: number, lines: any[]) {
   await c.query('delete from vendor_rate_charges where request_id = $1 and rate_version = $2', [id, version]);

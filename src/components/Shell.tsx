@@ -6,6 +6,7 @@
  *   Header            — where you are (breadcrumb), global search, "+ New", notifications, settings, profile.
  * Drivers, messengers and PRO staff keep their phone app frame. Every page keeps its URL.
  */
+import { setExtraCurrencies } from '@/lib/currency';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createContext, Fragment, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -409,13 +410,15 @@ function Frame({ me, lk, can, children }: { me: Me; lk: any; can: (p: string) =>
 export default function Shell({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [lk, setLk] = useState<any>(null);
+  // 8 Dec: currencies added in Settings join every currency list before any page shows
+  const gotLk = (l: any) => { setExtraCurrencies(l?.extra_currencies); setLk(l); };
   const path = usePathname();
   const router = useRouter();
   useEffect(() => {
     api<Me & { must_change_password: boolean }>('/api/auth/me').then((m) => {
       if (m.must_change_password) { location.href = '/change-password'; return; }
       setMe(m);
-      api('/api/lookups').then(setLk);
+      api('/api/lookups').then(gotLk);
     });
   }, []);
   const appHome = me?.app_only ? (me.permissions.includes('jobs.view_assigned') ? '/my-jobs'
@@ -425,7 +428,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   if (!me || !lk || !appAllowed) return <BootScreen />;
   const can = (p: string) => me.permissions.includes(p);
   const logout = async () => { await api('/api/auth/logout', { body: {} }); location.href = '/login'; };
-  const ctx = { me, can, lk, reloadLookups: () => api('/api/lookups').then(setLk) };
+  const ctx = { me, can, lk, reloadLookups: () => api('/api/lookups').then(gotLk) };
   if (appHome) return (
     // Phone app for drivers and messengers: no sidebar, big touch targets, only their own work.
     <MeCtx.Provider value={ctx}>

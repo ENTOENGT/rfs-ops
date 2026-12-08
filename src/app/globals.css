@@ -1140,3 +1140,7 @@ fieldset { min-width: 0; }
 /* 7 Dec (point 3): a cargo line whose sizes need checking */
 .cargo-row.row-warn, tr.row-warn td { background: #FFF7E6; }
 .cargo-row.row-warn { box-shadow: inset 3px 0 0 #D97706; border-radius: 6px; }
+
+/* 8 Dec (point 3): the quotation's follow-up line under the action buttons */
+.q-followup { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: -8px 0 14px; padding: 8px 12px; background: #F6F8FB; border: 1px solid #E2E8F0; border-radius: 8px; }
+.q-followup input[type=date] { width: auto; padding: 3px 6px; }

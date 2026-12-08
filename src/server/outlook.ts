@@ -191,7 +191,9 @@ export async function canSend(userId: string) {
  * Plain text only; the addresses are checked here again.
  */
 export async function sendMail(userId: string, m: { to: string[]; cc?: string[]; subject: string; body: string; html?: string;
-  attachments?: { name: string; contentType: string; contentBytes: string }[]; replyTo?: string | null }) {
+  attachments?: { name: string; contentType: string; contentBytes: string }[]; replyTo?: string | null;
+  /** 8 Dec (point 6): the earlier emails of this conversation, newest first — the reply continues the first one found in this mailbox */
+  thread?: string[] | null }) {
   if (!(await isPilot(userId))) throw forbidden('Outlook is only for the pilot users for now');
   const clean = (l?: string[]) => [...new Set((l ?? []).map((x) => String(x).trim().toLowerCase()).filter((x) => EMAIL_RE.test(x)))].slice(0, 20);
   const to = clean(m.to), cc = clean(m.cc).filter((x) => !to.includes(x));
@@ -210,21 +212,20 @@ export async function sendMail(userId: string, m: { to: string[]; cc?: string[];
     files.push({ '@odata.type': '#microsoft.graph.fileAttachment', name: `signature.${sig.mime === 'image/png' ? 'png' : 'jpg'}`, contentType: sig.mime,
       contentBytes: Buffer.from(sig.data).toString('base64'), isInline: true, contentId: 'rfs-signature' });
   }
-  // 27 Nov: a reply in the same Outlook thread when the earlier email (by its internet id) is in this mailbox; else a new email
-  const thread = m.replyTo ? await replyInThread(userId, m.replyTo, { to: to.map(addr), cc: cc.map(addr), html: html ?? (await import('./emails')).toHtml(String(m.body ?? '')), files }) : null;
-  if (thread) {
-    const from = await one('select ms_email from outlook_connections where user_id = $1', [userId]);
-    return { to, cc, subject: thread.subject ?? subject, from: from?.ms_email as string | null, threaded: true };
-  }
-  await graph(userId, '/me/sendMail', { method: 'POST', body: JSON.stringify({
-    message: { subject, body: html ? { contentType: 'HTML', content: html.slice(0, 300_000) } : { contentType: 'Text', content: String(m.body ?? '').slice(0, 100_000) },
-      toRecipients: to.map(addr), ccRecipients: cc.map(addr),
-      // 23 Nov: files sent with it (the quotation PDF) — Outlook takes up to 3 MB this way
-      ...(files.length ? { attachments: files } : {}) },
-    saveToSentItems: true,
-  }) });
-  const from = await one('select ms_email from outlook_connections where user_id = $1', [userId]);
-  return { to, cc, subject, from: from?.ms_email as string | null };
+  // 27 Nov / 8 Dec: a reply in the same Outlook conversation when one of its earlier emails is in this mailbox; else a new email
+  const earlier = [...new Set((m.thread ?? (m.replyTo ? [m.replyTo] : [])).filter(Boolean))].slice(0, 5);
+  const thread = earlier.length ? await replyInThread(userId, earlier, { to: to.map(addr), cc: cc.map(addr), html: html ?? (await import('./emails')).toHtml(String(m.body ?? '')), files }) : null;
+  const from = (await one('select ms_email from outlook_connections where user_id = $1', [userId]))?.ms_email as string | null;
+  if (thread) return { to, cc, subject: thread.subject ?? subject, from, threaded: true, message_id: thread.message_id, conversation_id: thread.conversation_id, in_reply_to: thread.in_reply_to };
+  // 8 Dec: made as a draft, then sent — so the CRM knows this email's own id and the next email can continue its conversation
+  const draft = await graph(userId, '/me/messages', { method: 'POST', body: JSON.stringify({
+    subject, body: html ? { contentType: 'HTML', content: html.slice(0, 300_000) } : { contentType: 'Text', content: String(m.body ?? '').slice(0, 100_000) },
+    toRecipients: to.map(addr), ccRecipients: cc.map(addr),
+    // 23 Nov: files sent with it (the quotation PDF) — Outlook takes up to 3 MB this way
+    ...(files.length ? { attachments: files } : {}) }) });
+  if (!draft?.id) throw new ApiError(502, 'MS_GRAPH', 'Outlook did not accept the email. Try again in a minute.');
+  await graph(userId, `/me/messages/${encodeURIComponent(draft.id)}/send`, { method: 'POST', body: '{}' });
+  return { to, cc, subject, from, message_id: (draft.internetMessageId as string | undefined) ?? null, conversation_id: (draft.conversationId as string | undefined) ?? null, in_reply_to: null };
 }
 
 /**
@@ -232,9 +233,13 @@ export async function sendMail(userId: string, m: { to: string[]; cc?: string[];
  * make the reply draft (Outlook adds "RE:" and the earlier mails below), put our text on top, add the files, send.
  * null when the earlier email is not in this person's mailbox (then a new email is sent).
  */
-async function replyInThread(userId: string, internetId: string, m: { to: any[]; cc: any[]; html: string; files: any[] }) {
-  const found = await graph(userId, `/me/messages?$filter=${encodeURIComponent(`internetMessageId eq '${internetId.replace(/'/g, "''")}'`)}&$select=id&$top=1`).catch(() => null);
-  const id = found?.value?.[0]?.id;
+async function replyInThread(userId: string, earlier: string[], m: { to: any[]; cc: any[]; html: string; files: any[] }) {
+  let id: string | undefined, internetId = '';
+  for (const e of earlier) {                       // newest first: the latest email of the conversation that is in this mailbox
+    const found = await graph(userId, `/me/messages?$filter=${encodeURIComponent(`internetMessageId eq '${e.replace(/'/g, "''")}'`)}&$select=id&$top=1`).catch(() => null);
+    id = found?.value?.[0]?.id; internetId = e;
+    if (id) break;
+  }
   if (!id) return null;
   const draft = await graph(userId, `/me/messages/${encodeURIComponent(id)}/createReply`, { method: 'POST', body: '{}' });
   if (!draft?.id) return null;
@@ -243,7 +248,8 @@ async function replyInThread(userId: string, internetId: string, m: { to: any[];
     body: { contentType: 'HTML', content: `${m.html.slice(0, 300_000)}<br>${String(draft.body?.content ?? '')}` } }) });
   for (const f of m.files) await graph(userId, `/me/messages/${did}/attachments`, { method: 'POST', body: JSON.stringify(f) });
   await graph(userId, `/me/messages/${did}/send`, { method: 'POST', body: '{}' });
-  return { subject: draft.subject as string | undefined };
+  return { subject: draft.subject as string | undefined, message_id: (draft.internetMessageId as string | undefined) ?? null,
+    conversation_id: (draft.conversationId as string | undefined) ?? null, in_reply_to: internetId };
 }
 
 // ------------------------------------------------------------ 26 Nov: the user's own signature picture

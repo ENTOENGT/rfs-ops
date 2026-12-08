@@ -34,7 +34,15 @@ before(async () => {
   await ol.setPilot(admin, cora.id, true);
   await q(`insert into outlook_connections (user_id, ms_user_id, ms_email, refresh_token_enc, access_token_enc, access_expires_at, scope)
     values ($1, 'ms', 'coracoord@x.ae', $2, $3, now() + interval '1 hour', $4)`, [cora.id, ol.seal('r'), ol.seal('a'), ol.SCOPES]);
-  ol.setNetwork((async (_u: any, init: any) => { sent.push(JSON.parse(init.body)); return new Response(null, { status: 202 }); }) as typeof fetch);
+  ol.setNetwork((async (u: any, init: any) => {
+    const url = String(u);
+    if (init?.method === 'POST' && /\/me\/messages$/.test(url)) {
+      sent.push({ message: JSON.parse(init.body) });
+      return Response.json({ id: 'm' + sent.length, internetMessageId: `<m${sent.length}@x>`, conversationId: 'c1' });
+    }
+    if (init?.method === 'POST') return new Response(null, { status: 202 });
+    return Response.json({ value: [] });
+  }) as typeof fetch);
 });
 
 /** Send the quotation from Outlook as a person would, and return the words of the PDF that went with it. */

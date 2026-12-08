@@ -25,7 +25,7 @@ import { partiesMissing } from '../lib/commercialRules';
 import { pickEmailTemplate } from './templates';
 
 export type Recipient = { name: string; email: string; role?: string | null; picked: boolean; place?: 'to' | 'cc'; side?: 'customer' | 'ours'; removable?: boolean };
-export type Draft = { file_notes?: string[]; upload_file_id?: string | null; kind: string; id: string; file_id?: string | null; recipients: Recipient[]; subject: string; body: string; note?: string; options?: [string, string][]; update?: string;
+export type Draft = { reminder_due?: boolean; file_notes?: string[]; upload_file_id?: string | null; kind: string; id: string; file_id?: string | null; recipients: Recipient[]; subject: string; body: string; note?: string; options?: [string, string][]; update?: string;
   template?: { key: string; name: string; source: string }; missing?: string[];
   /** 23 Nov: a file attached by itself when sent from Outlook (the quotation PDF; 27 Nov: the BL draft, href = its download) */ attach?: { name: string; href?: string };
   /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[];
@@ -282,6 +282,7 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
   if (r.team_email) r.vendor_contact = r.team_contact || null;           // "Dear <team contact>" or "Dear <vendor> team"
   const note = vendorTo.length ? undefined : `${r.vendor_name} has no email saved. Add it under Vendors, or type the address in your email program.`;
   const templated = ['rate', 'booking'].includes(r.service) && f;
+  let reminder: { no: number; due: boolean } | null = null;
   if (templated) {
     const options = optionsFor('vendor');
     if (!options.some(([k]) => k === key))
@@ -294,9 +295,9 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
       ['Port of discharge', opt.pod], ['Destination', [opt.destination_city, opt.destination_country].filter(Boolean).join(', ')], ['Final delivery', opt.final_delivery],
       ['Cargo', [opt.cargo_description, opt.packages && `${opt.packages} pkgs`, opt.gross_weight_kg && `${Number(opt.gross_weight_kg).toLocaleString()} kg`, opt.volume_cbm && `${opt.volume_cbm} CBM`].filter(Boolean).join(' · ')]]) : '';
     const bl = await one('select bl_no, correction_notes from bl_drafts where job_file_id = $1 order by version desc limit 1', [f.id]);
-    // 7 Dec (point 11): a reminder only when it is due (2 working hours, then 3), never twice, never a third
-    const reminderNo = key === 'agent_reminder' ? await (await import('./chase')).reminderAllowed(r.id) : null;
-    const vals = { ...(await shipmentVals(f, true)), VendorName: r.vendor_name, RequestNumber: r.request_no, ReminderNumber: reminderNo ? `${reminderNo} of 2` : null,
+    // 8 Dec (point 2): a person may send a reminder at any time; only the due one moves the automatic 2h / 3h sequence on
+    reminder = key === 'agent_reminder' ? await (await import('./chase')).reminderFor(r.id) : null;
+    const vals = { ...(await shipmentVals(f, true)), VendorName: r.vendor_name, RequestNumber: r.request_no, ReminderNumber: reminder ? String(reminder.no) : null,
       ThreadSubject: threadSubject(f) + (many && opt ? ` – ${routeLabel(opt)}` : ''),
       RequestDetails: [many && optText ? `Please quote for this option only:\n${optText}` : null, r.description, `Our request no. ${r.request_no}`].filter(Boolean).join('\n\n'),
       RouteOption: opt ? routeLabel(opt) : null, CorrectionNotes: bl?.correction_notes ?? null, BLNumber: bl?.bl_no ?? f.mbl_mawb ?? f.hbl_hawb,
@@ -326,7 +327,8 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
     const warn = key === 'target_rate_request' && !r.target_cost ? 'Work out the rate to ask for first: "Negotiate" on the quotation. The customer\'s target has our margin in it — never send it to the vendor.' : undefined;
     const files = r.service === 'rate' && f ? await customerDocs(f.id) : [];
     const fileNotes = r.service === 'rate' && f ? await fileWarnings(f.id) : [];
-    return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key, ...(files.length ? { files } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}) };
+    return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key, ...(files.length ? { files } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}),
+      ...(reminder ? { reminder_due: reminder.due } : {}) };
   }
   // other services (trucking, customs, storage…) keep the plain request
   const rate = r.service === 'rate';
@@ -360,7 +362,8 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
   const sendable = (d.options ?? []).length > 1 ? await sendableOptions(actor, id, pick) : null;
   const allOpts: any[] = d.options ?? [];
   d.options = allOpts.filter((o: any) => !sendable || sendable.picked.includes(o.id)).map((o: any) => ({ ...o, revised: !!sendable?.options.find((x) => x.id === o.id)?.revised }));
-  if (!d.can.customer_copy) throw new ApiError(409, 'QUOTE_NOT_READY', 'Only an approved quotation that has not expired can go to the customer.');
+  if (!d.can.email) throw new ApiError(409, 'QUOTE_NOT_READY', d.status === 'expired' ? 'The validity of this quotation has ended. Revise it to give a new validity date, then send it.'
+    : 'Only an approved quotation that has not expired can go to the customer.');
   const recipients = await customerRecipients(actor, d.customer_id, d.job_file_id ?? null);
   const cur = d.currency;
   const options = optionsFor('quotation');
@@ -641,22 +644,38 @@ export async function emailPrepared(actor: Actor, b: any) {
  * 27 Nov: the email this one answers, so the customer sees one thread per enquiry and each vendor one thread per shipment:
  * the latest email from the customer (or from that vendor) filed on the shipment. null = start a new email.
  */
-export async function threadAnchor(kind: string, id: string): Promise<string | null> {
-  if (kind === 'reply') return (await one('select message_id from email_messages where id = $1', [id]))?.message_id ?? null;   // 7 Dec: that email's own thread
+/**
+ * 8 Dec (point 6): the conversation an email continues — newest first, both what we sent and what we received, so a reminder
+ * before the agent answers, a second quotation option, a revision or a follow-up all stay in one thread. Kept apart:
+ * the customer's conversation, and one per vendor (never mixed). The sender's mailbox is searched for these, newest first.
+ */
+export async function threadMessages(kind: string, id: string): Promise<string[]> {
+  if (kind === 'reply') {                                                // 7 Dec: that email's own conversation
+    const e = await one('select message_id, job_file_id, vendor_request_id, conversation_id from email_messages where id = $1', [id]);
+    if (!e?.message_id) return [];
+    const same = e.conversation_id ? await q(`select message_id from email_messages where job_file_id = $1 and conversation_id = $2 and message_id is not null
+      and status in ('sent', 'received') order by coalesce(sent_at, created_at) desc limit 5`, [e.job_file_id, e.conversation_id]) : [];
+    return [...new Set([e.message_id, ...same.map((x: any) => x.message_id)])];   // that very email first: Reply answers what was clicked
+  }
+  const ids = (rows: any[]) => rows.map((x) => x.message_id as string);
   const vendorKinds = ['vendor_request', 'vendor_missing', 'clarify_vendor'];
   if (vendorKinds.includes(kind)) {
     const vr = kind === 'clarify_vendor' ? (await one('select vendor_request_id id from scope_issues where id = $1', [id]))?.id : id;
     const r = vr ? await one('select job_file_id, vendor_id from vendor_requests where id = $1', [vr]) : null;
-    if (!r?.job_file_id) return null;
-    return (await one(`select e.message_id from email_messages e join vendor_requests x on x.id = e.vendor_request_id
-      where e.job_file_id = $1 and x.vendor_id = $2 and e.direction = 'in' and e.message_id is not null order by e.created_at desc limit 1`, [r.job_file_id, r.vendor_id]))?.message_id ?? null;
+    if (!r?.job_file_id) return [];
+    return ids(await q(`select e.message_id from email_messages e join vendor_requests x on x.id = e.vendor_request_id
+      where e.job_file_id = $1 and x.vendor_id = $2 and e.message_id is not null and e.status in ('sent', 'received')
+      order by coalesce(e.sent_at, e.created_at) desc limit 5`, [r.job_file_id, r.vendor_id]));
   }
   const fileId = ['job_file', 'enquiry_missing'].includes(kind) ? id
     : kind === 'quotation' ? (await one('select job_file_id from quotations where id = $1', [id]))?.job_file_id
     : kind === 'clarify_customer' ? (await one('select job_file_id from scope_issues where id = $1', [id]))?.job_file_id : null;
-  if (!fileId) return null;
-  return (await one(`select e.message_id from email_messages e where e.job_file_id = $1 and e.direction = 'in' and e.vendor_request_id is null and e.message_id is not null
-      and not exists (select 1 from vendors v where lower(v.email) = lower(e.from_addr)) order by e.created_at desc limit 1`, [fileId]))?.message_id ?? null;
+  if (!fileId) return [];
+  // the customer's conversation: never an email from, or to, a vendor
+  return ids(await q(`select e.message_id from email_messages e where e.job_file_id = $1 and e.vendor_request_id is null and e.message_id is not null
+      and e.status in ('sent', 'received')
+      and not exists (select 1 from vendors v where v.email is not null and v.email <> '' and (lower(v.email) = lower(e.from_addr) or lower(coalesce(e.to_addrs, '')) like '%' || lower(v.email) || '%'))
+      order by coalesce(e.sent_at, e.created_at) desc limit 5`, [fileId]));
 }
 
 /** The files that go with an email: the quotation PDF (unless unticked), a stored file, and the customer documents left ticked. */
@@ -728,14 +747,15 @@ export async function emailSend(actor: Actor, b: any) {
   try {
     sent = await sendMail(actor.id, { to: Array.isArray(b.to) ? b.to : [], cc: Array.isArray(b.cc) ? b.cc : [],
       subject: String(b.subject ?? draft.subject), body: text, html: draft.blocks ? toHtml(text, draft.blocks) : undefined, attachments,
-      replyTo: b.new_thread ? null : await threadAnchor(b.kind, b.id) });
+      thread: b.new_thread ? null : await threadMessages(b.kind, b.id) });
   } catch (e: any) {
     // 26 Nov: a failed send is kept too, so the rates table shows "Failed" (not "Sent", not "Not sent")
     const to = (Array.isArray(b.to) ? b.to : []).map(String), cc = (Array.isArray(b.cc) ? b.cc : []).map(String);
     await recordEmail(actor, { ...b, body: `Not sent: ${String(e?.message ?? e).slice(0, 300)}` }, draft, to, cc, String(b.subject ?? draft.subject).slice(0, 300), null, 'failed').catch(() => {});
     throw e;
   }
-  await recordEmail(actor, { ...b, body: text, attached: attachments.map((a) => a.name) }, draft, sent.to, sent.cc, sent.subject, sent.from);
+  await recordEmail(actor, { ...b, body: text, attached: attachments.map((a) => a.name), ids: { message_id: sent.message_id, conversation_id: sent.conversation_id, in_reply_to: sent.in_reply_to } },
+    draft, sent.to, sent.cc, sent.subject, sent.from);
   // 23 Nov: an approved quotation emailed from Outlook is sent — marked so (no extra click); the AI then watches for the answer
   if (b.kind === 'quotation' && (await one('select status from quotations where id = $1', [b.id]))?.status === 'approved') {
     const { quotationAction } = await import('./quotations');
@@ -767,15 +787,18 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
     if (b.kind === 'job_file' && b.update === 'shipment_update:booking_confirmed' && !failed)
       await c.query('update job_files set booking_mail_at = coalesce(booking_mail_at, now()), booking_mail_error = null where id = $1', [b.id]);
     if (b.kind === 'vendor_request' && sent && !failed && (draft.update === 'agent_reminder' || ['agent_rate_request', 'liner_rate_request'].includes(String(draft.update))))
-      await (await import('./chase')).chaseSent(c, b.id, draft.update === 'agent_reminder');   // 7 Dec (point 11): the follow-up clock
+      await (await import('./chase')).chaseSent(c, b.id, draft.update === 'agent_reminder' && !!draft.reminder_due);   // the automatic follow-up clock (a reminder by hand leaves it)
     if (b.kind === 'vendor_request' || b.kind === 'vendor_missing') {
       await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)',
         [b.id, b.kind === 'vendor_missing' ? 'Missing quote details asked from the agent' : t('Email prepared', 'Email sent'), detail, actor.id, actor.full_name]);
       fileId = (await one('select job_file_id from vendor_requests where id = $1', [b.id], c))?.job_file_id ?? null; vr = b.id;
     } else if (b.kind === 'quotation') {
-      await c.query('insert into quotation_events (quotation_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [b.id, t('Email prepared for the customer', 'Email sent to the customer'),
+      const fup = b.update === 'quotation_followup';                   // 8 Dec (point 3): a follow-up is named so, on the quotation and the enquiry
+      if (fup && sent && !failed) await c.query('update quotations set next_followup_on = null, followup_told_on = null where id = $1 and next_followup_on <= current_date', [b.id]);
+      await c.query('insert into quotation_events (quotation_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [b.id, fup ? t('Follow-up prepared', 'Follow-up sent to the customer') : t('Email prepared for the customer', 'Email sent to the customer'),
         detail + (draft.route_options ? ` — version ${draft.version_no}, ${draft.route_options.filter((o) => draft.picked?.includes(o.id)).map((o) => `option ${o.option_no}${o.revised ? ' (revised)' : ''}`).join(', ')}` : ''), actor.id, actor.full_name]);
       fileId = (await one('select job_file_id from quotations where id = $1', [b.id], c))?.job_file_id ?? null; qid = b.id;
+      if (fup && fileId) await event(c, actor, fileId, { kind: 'note', title: t('Quotation follow-up prepared', 'Quotation follow-up sent to the customer'), new_value: detail });
     } else if (b.kind === 'job_file' || b.kind === 'enquiry_missing') {
       await loadFile(actor, b.id, c);
       await event(c, actor, b.id, { kind: 'note', title: b.kind === 'enquiry_missing' ? 'Missing details asked from the customer' : t('Email prepared for the customer', 'Email sent to the customer'),
@@ -809,10 +832,14 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
     }
     if (fileId) {
       const me = await one('select email from users where id = $1', [actor.id], c);
+      // 8 Dec (point 6): the email's own id and the one it answered, so the next email continues this conversation
       await c.query(`insert into email_messages (job_file_id, direction, status, template_key, vendor_request_id, quotation_id, from_addr, from_name, to_addrs, subject,
-          sent_at, body_excerpt, source, created_by, created_by_name, cc_addrs) values ($1,'out',$12,$2,$3,$4,$5,$6,$7,$8, now(), $9, 'button', $10, $11, $13)`,
+          sent_at, body_excerpt, source, created_by, created_by_name, cc_addrs, message_id, conversation_id, in_reply_to)
+          values ($1,'out',$12,$2,$3,$4,$5,$6,$7,$8, now(), $9, 'button', $10, $11, $13, $14, $15, $16)
+          on conflict (job_file_id, message_id) where message_id is not null do nothing`,
         [fileId, draft.template?.key ?? null, vr, qid, sentFrom || me?.email || null, actor.full_name, to.join(', ') || null, subject,
-          String(b.body ?? draft.body).slice(0, 2000), actor.id, actor.full_name, failed ?? (sent ? 'sent' : 'prepared'), cc.join(', ') || null]);
+          String(b.body ?? draft.body).slice(0, 2000), actor.id, actor.full_name, failed ?? (sent ? 'sent' : 'prepared'), cc.join(', ') || null,
+          b.ids?.message_id ?? null, b.ids?.conversation_id ?? null, b.ids?.in_reply_to ?? null]);
       // migration 033: addresses typed in by hand stay on this shipment's later customer emails
       if (['job_file', 'enquiry_missing', 'quotation'].includes(b.kind))
         await (await import('./emailpeople')).rememberTyped(c, actor, fileId, draft.recipients, to, cc);
@@ -833,8 +860,13 @@ const canSeeEmails = (a: Actor) => a.isSuperAdmin || a.has('emails.view');
 export async function listEmails(actor: Actor, fileId: string) {
   await loadFile(actor, fileId);
   if (!canSeeEmails(actor)) throw forbidden();
-  const rows = await q(`select e.*, d.file_name document_name, vr.request_no, x.quote_no from email_messages e left join jf_documents d on d.id = e.document_id
-      left join vendor_requests vr on vr.id = e.vendor_request_id left join quotations x on x.id = e.quotation_id
+  // 8 Dec (point 6F): each email belongs to one conversation — the customer's, or one per vendor (by its rate request, else by the address)
+  const rows = await q(`select e.*, d.file_name document_name, vr.request_no, x.quote_no, x.version_no quote_version,
+      coalesce(v.id, va.id) thread_vendor_id, coalesce(v.name, va.name) thread_vendor
+    from email_messages e left join jf_documents d on d.id = e.document_id
+      left join vendor_requests vr on vr.id = e.vendor_request_id left join vendors v on v.id = vr.vendor_id left join quotations x on x.id = e.quotation_id
+      left join lateral (select w.id, w.name from vendors w where e.vendor_request_id is null and w.email is not null and w.email <> ''
+        and (lower(w.email) = lower(e.from_addr) or (e.direction = 'out' and lower(coalesce(e.to_addrs, '')) like '%' || lower(w.email) || '%')) limit 1) va on true
     where e.job_file_id = $1 order by coalesce(e.sent_at, e.created_at) desc`, [fileId]);
   const att = rows.length ? await q(`select id, email_id, file_name, size_bytes from jf_documents where email_id = any($1) and deleted_at is null order by file_name`, [rows.map((r) => r.id)]) : [];
   const f = await shipment(fileId);

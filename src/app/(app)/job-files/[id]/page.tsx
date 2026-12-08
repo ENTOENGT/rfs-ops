@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { Fragment, useEffect, useState } from 'react';
 import { api, fmtDate, fmtDateTime, fmtMoney } from '@/components/api';
 import { EmailButton } from '@/components/EmailButton';
+import { AskDialog } from '@/components/AskDialog';
+import { DeleteDialog } from '@/components/DeleteDialog';
 import { EmailsPanel } from '@/components/EmailsPanel';
 import { RoutesPanel, VesselPanel, BlPanel } from '@/components/RoutingPanels';
 import { useMe } from '@/components/Shell';
@@ -69,6 +71,10 @@ export default function JobFile({ params }: { params: { id: string } }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
+  // 8 Dec: reasons asked in the page, not a browser pop-up (those can be blocked); point 5: Superadmin delete
+  const [asking, setAsking] = useState<null | { title: string; run: (t: string) => Promise<void> }>(null);
+  const [deleting, setDeleting] = useState(false);
+  const askThen = (title: string, run: (t: string) => Promise<unknown>) => setAsking({ title, run: async (t) => { await run(t); setAsking(null); } });
   const [edit, setEdit] = useState<any>(null);
   const [cont, setCont] = useState({ container_no: '', size_type: '40HC', seal_no: '' });
   const [note, setNote] = useState('');
@@ -167,14 +173,17 @@ export default function JobFile({ params }: { params: { id: string } }) {
           {active.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select>}
         {d.can.edit && !edit && d.status !== 'cancelled' && d.stage !== 'lost' && <EmailButton kind="job_file" id={d.id} label="Email customer" onLogged={() => { load(); setEmailsKey((k) => k + 1); }} />}
         {d.can.edit && !edit && <button className="btn" onClick={() => setEdit({ ...d, cargo_lines: (d.cargo_lines ?? []).map((l: any) => ({ ...l, length: Number(l.length), width: Number(l.width), height: Number(l.height), weight_kg: Number(l.weight_kg) })) })}>Edit</button>}
-        {d.can.lost && <button className="btn" onClick={() => { const reason = prompt('Mark this enquiry as lost? Give the reason:'); if (reason) act({ action: 'lost', reason }, 'Marked as lost'); }}>Lost</button>}
+        {d.can.lost && <button className="btn" onClick={() => askThen('Mark this enquiry as lost? Give the reason:', (reason) => act({ action: 'lost', reason }, 'Marked as lost'))}>Lost</button>}
         {d.can.close && open && d.status !== 'enquiry' && <button className="btn primary" disabled={!d.closure.can_close} title={d.closure.can_close ? '' : 'See "Before it can close"'}
           onClick={() => confirm(`Close Job ${d.job_no}?`) && act({ action: 'status', status: 'closed' }, 'Job File closed')}>Close Job File</button>}
         {d.can.close && d.status === 'closed' && <button className="btn" onClick={() => {
-          const reason = prompt('Why reopen it?'); if (reason) act({ action: 'status', status: 'delivering', reason }, 'Reopened'); }}>Reopen</button>}
+          askThen('Why reopen it?', (reason) => act({ action: 'status', status: 'delivering', reason }, 'Reopened')); }}>Reopen</button>}
         {d.can.close && open && <button className="btn danger" onClick={() => {
-          const reason = prompt('Cancel this Job File? Give a reason:'); if (reason) act({ action: 'status', status: 'cancelled', reason }, 'Cancelled'); }}>Cancel</button>}
+          askThen('Cancel this Job File? Give a reason:', (reason) => act({ action: 'status', status: 'cancelled', reason }, 'Cancelled')); }}>Cancel</button>}
+        {me?.role_code === 'super_admin' && <button className="btn danger" title="Superadmin only" onClick={() => setDeleting(true)}>Delete</button>}
       </div>
+      {asking && <AskDialog title={asking.title} label={asking.title} onOk={(t) => asking.run(t)} onClose={() => setAsking(null)} />}
+      {deleting && <DeleteDialog kind="enquiry" id={d.id} onClose={() => setDeleting(false)} onDone={() => { window.location.href = '/commercials'; }} />}
       {err && <div className="msg err">{err}</div>}
       {ok && <div className="msg ok" role="status">{ok}</div>}
       {d.ack_error && !d.ack_sent_at && d.status === 'enquiry' && <div className="msg warn">The automatic "Enquiry received" email was not sent: {d.ack_error}{' '}

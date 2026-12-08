@@ -49,7 +49,10 @@ before(async () => {
   ol.setNetwork((async (url: any, init: any = {}) => {
     const u = String(url);
     const json = (j: any) => new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (u.endsWith('/me/sendMail')) { sends.push(JSON.parse(init.body).message); return new Response(null, { status: 202 }); }
+    // 8 Dec: a new email is made as a draft, then sent (so its own id is known)
+    if (u.endsWith('/me/messages') && init.method === 'POST') { const m = JSON.parse(init.body); sends.push(m); const k = sends.length;
+      return new Response(JSON.stringify({ id: `NEW-${k}`, internetMessageId: `<sent-${k}@rfs.test>`, conversationId: `CONV-${k}` }), { status: 201, headers: { 'Content-Type': 'application/json' } }); }
+    if (/\/me\/messages\/NEW-\d+\/send$/.test(u)) return new Response(null, { status: 202 });
     if (u.includes('/attachments?')) return json({ value: [{ id: 'A1', name: 'packing list.pdf', contentType: 'application/pdf', size: 2000, isInline: false },
       { id: 'A2', name: 'video.mp4', contentType: 'video/mp4', size: 3000, isInline: false }, { id: 'A3', name: 'huge.pdf', contentType: 'application/pdf', size: 20 * 1024 * 1024, isInline: false }] });
     if (u.includes('/attachments/A1')) return json({ contentBytes: Buffer.from('%PDF-1.4 packing list').toString('base64') });

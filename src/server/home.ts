@@ -190,6 +190,6 @@ export async function homeDashboard(actor: Actor) {
   }
 
   const feed = await q(`select id, event, title, actor_name, job_file_id, quotation_id, vendor_request_id, job_id, run_id, pro_id, case_id, read_at, created_at
-    from notifications where user_id = $1 order by created_at desc limit 8`, [actor.id]);
+    from notifications where user_id = $1 and not exists (select 1 from job_files dl where dl.id = notifications.job_file_id and dl.deleted_at is not null) and not exists (select 1 from quotations dq where dq.id = notifications.quotation_id and dq.deleted_at is not null) order by created_at desc limit 8`, [actor.id]);
   return { sections, tasks, weekly, pipeline, feed };
 }

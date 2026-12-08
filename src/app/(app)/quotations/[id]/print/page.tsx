@@ -14,8 +14,10 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
   const [err, setErr] = useState('');
   // 4 Dec: the options that go to the customer are saved on the quotation — this page, the PDF and the email all use them
   const [opts, setOpts] = useState<any>(null);
-  const reload = () => { api(`/api/quotations/${params.id}?view=customer`).then(setD).catch((e) => setErr(e.message));
-    api(`/api/email-draft?kind=quotation&id=${params.id}`).then((r) => setOpts(r.route_options ? r : null)).catch(() => setOpts(null)); };
+  // 8 Dec (point 4): ?preview=1 shows a draft before approval (stamped DRAFT)
+  const preview = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
+  const reload = () => { api(`/api/quotations/${params.id}?view=customer${preview ? '&preview=1' : ''}`).then(setD).catch((e) => setErr(e.message));
+    if (!preview) api(`/api/email-draft?kind=quotation&id=${params.id}`).then((r) => setOpts(r.route_options ? r : null)).catch(() => setOpts(null)); };
   useEffect(reload, [params.id]);
   const pick = async (oid: string, on: boolean) => { const next = on ? [...opts.picked, oid] : opts.picked.filter((x: string) => x !== oid);
     if (!next.length) return;
@@ -32,7 +34,7 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
       <div className="page-head no-print"><h1>Customer copy — {d.quote_no}</h1><span className="spacer" />
         <Link className="btn" href={`/quotations/${params.id}`}>Back</Link>
         <a className="btn" href={`/api/quotations/${params.id}?format=xlsx`}>Excel</a>
-        <a className="btn" href={`/api/quotations/${params.id}?format=pdf`}>Download PDF</a>
+        <a className="btn" href={`/api/quotations/${params.id}?format=pdf${preview ? '&preview=1' : ''}`}>Download PDF</a>
         <button className="btn primary" onClick={() => window.print()}>Print / Save as PDF</button></div>
       <p className="muted small no-print" style={{ marginTop: -6 }}>This is exactly what the customer sees: selling rates only. To get a PDF, click Print and choose "Save as PDF".</p>
       {opts && <div className="panel no-print" style={{ marginBottom: 10 }}><b className="small">Options that go to the customer{d.revision ? ` (revision ${d.revision.no})` : ''}</b>
@@ -47,6 +49,7 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
             {(c.company_phone || c.company_email) && <div>{[c.company_phone, c.company_email].filter(Boolean).join(' · ')}</div>}
             {c.company_trn && <div>TRN {c.company_trn}</div>}</div>
         </div>
+        {d.stamp && <div className="msg err" style={{ textAlign: 'center', fontWeight: 700 }}>{d.stamp}</div>}
         {d.revision ? <div className="qp-revtop"><span className="qp-revtag">REVISED QUOTATION</span><span className="qp-rev">Revision {d.revision.no} · {fmtDate(d.revision.date)}</span></div>
           : <h2 className="qp-title">Quotation</h2>}
         <div className="qp-meta">

@@ -12,7 +12,10 @@ import * as ol from '../src/server/outlook';
 let admin: Actor, opsMgr: Actor, newId: string, tempPw: string;
 const sent: any[] = [];
 const fake = (async (url: any, init: any = {}) => {
-  if (String(url).endsWith('/v1.0/me/sendMail')) { sent.push(JSON.parse(String(init.body))); return new Response(null, { status: 202 }); }
+  // 8 Dec: a new email is made as a draft, then sent
+  if (String(url).endsWith('/v1.0/me/messages') && init.method === 'POST') { sent.push({ message: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify({ id: `NEW-${sent.length}`, internetMessageId: `<inv-${sent.length}@x>` }), { status: 201, headers: { 'Content-Type': 'application/json' } }); }
+  if (/\/me\/messages\/NEW-\d+\/send$/.test(String(url))) return new Response(null, { status: 202 });
   return new Response('{}', { status: 404 });
 }) as typeof fetch;
 const tokenOf = (body: string) => body.match(/\/join\/([A-Za-z0-9_-]+)/)![1];

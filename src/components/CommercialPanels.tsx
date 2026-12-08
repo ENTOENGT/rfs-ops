@@ -470,16 +470,17 @@ export function LclPanel({ d }: { d: any }) {
  * two at most, and "Stop reminders". Nothing is sent by itself.
  */
 function ChaseCell({ r, onDone }: { r: any; onDone: (x?: { status: 'sent' | 'prepared'; to: string[] }) => void }) {
-  if (r.service !== 'rate' || !r.chase_from || r.status !== 'requested' || r.replied) return null;
-  if (r.reminders_off) return <div className="muted">Reminders stopped</div>;
-  if (r.reminders_sent >= 2) return <div className="muted">2 reminders sent — no more</div>;
-  const due = r.reminder_due_told > r.reminders_sent;
-  const stop = async () => { if (!confirm('Stop the reminders for this request?')) return; try { await api(`/api/vendor-requests/${r.id}`, { body: { what: 'stop_reminders' } }); onDone(); } catch (e: any) { alert(e.message); } };
+  // 8 Dec (point 2): a reminder can be sent by hand at any time while the rate is awaited; the automatic 2h / 3h prompts stay as they were
+  if (r.service !== 'rate' || r.status !== 'requested') return null;
+  const auto = !!r.chase_from && !r.replied && !r.reminders_off && r.reminders_sent < 2;
+  const due = auto && r.reminder_due_told > r.reminders_sent;
+  const stop = async () => { if (!confirm('Stop the automatic reminders for this request?')) return; try { await api(`/api/vendor-requests/${r.id}`, { body: { what: 'stop_reminders' } }); onDone(); } catch (e: any) { alert(e.message); } };
   return <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
-    {due ? <><span className="flag">No reply — reminder {r.reminders_sent + 1} of 2 due</span>
-      <EmailButton kind="vendor_request" id={r.id} update="agent_reminder" className="btn small primary" label={`Send reminder ${r.reminders_sent + 1}`} onLogged={onDone} /></>
-      : <span className="muted">{r.reminders_sent ? `Reminder ${r.reminders_sent} sent — waiting` : 'Waiting for a reply'}</span>}
-    <button type="button" className="linkish" onClick={stop}>Stop reminders</button></div>;
+    {due ? <span className="flag">No reply — reminder {r.reminders_sent + 1} of 2 due</span>
+      : <span className="muted">{r.replied ? 'The agent has replied' : r.reminders_off ? 'Automatic reminders stopped' : r.reminders_sent >= 2 ? '2 automatic reminders sent'
+        : r.reminders_sent ? `Reminder ${r.reminders_sent} sent — waiting` : r.chase_from ? 'Waiting for a reply' : 'Not emailed from the CRM yet'}</span>}
+    <EmailButton kind="vendor_request" id={r.id} update="agent_reminder" className={`btn small${due ? ' primary' : ''}`} label="Send reminder" onLogged={onDone} />
+    {auto && <button type="button" className="linkish" onClick={stop}>Stop automatic reminders</button>}</div>;
 }
 
 /** 26 Nov: has the vendor been emailed? The last email to them: Sent (when, to whom), Failed, Opened in email program, or Not sent. */

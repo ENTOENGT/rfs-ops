@@ -112,6 +112,7 @@ export async function runBackgroundReads(n = 3) {
     ...pr.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readParties(actor, m.id); return 'parties_read'; }),
     ...drafts.map((m: any) => async () => { const actor = await loadActor(m.user_id); if (!actor) return 'skipped'; await draftEnquiry(actor, m.id); return 'enquiry'; }),
     async () => { await (await import('./chase')).runAgentChase(); return 'chase'; },   // 7 Dec (point 11): reminders due
+    async () => { await (await import('./chase')).runQuoteFollowups(); return 'quote follow-ups'; },   // 8 Dec (point 3)
     ...custs.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await (await import('./agent')).readEmail(actor, m.id); return 'customer_reply'; }),
   ];
   const res = await Promise.all(jobs.map((j) => j().catch((e: any) => `failed: ${String(e?.message ?? e).slice(0, 80)}`)));

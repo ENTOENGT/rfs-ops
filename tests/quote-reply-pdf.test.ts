@@ -37,7 +37,14 @@ before(async () => {
   await ol.setPilot(admin, cora.id, true);
   await q(`insert into outlook_connections (user_id, ms_user_id, ms_email, refresh_token_enc, access_token_enc, access_expires_at, scope)
     values ($1, 'ms', 'coracoord@x.ae', $2, $3, now() + interval '1 hour', $4)`, [cora.id, ol.seal('r'), ol.seal('a'), ol.SCOPES]);
-  ol.setNetwork((async (_u: any, init: any) => { graphBody = JSON.parse(init.body); return new Response(null, { status: 202 }); }) as typeof fetch);
+  ol.setNetwork((async (u: any, init: any) => {
+    if (init?.method === 'POST' && /\/me\/messages$/.test(String(u))) {
+      graphBody = { message: JSON.parse(init.body) };
+      return Response.json({ id: 'm1', internetMessageId: '<m1@x>', conversationId: 'c1' });
+    }
+    if (init?.method === 'POST') return new Response(null, { status: 202 });
+    return Response.json({ value: [] });
+  }) as typeof fetch);
   setAiNetwork((async () => new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_customer_answer', input: answer }] }), { status: 200 })) as typeof fetch);
 });
 

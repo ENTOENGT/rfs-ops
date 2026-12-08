@@ -1,4 +1,5 @@
 'use client';
+import { CURRENCY_CODES } from '@/lib/currency';
 import { useEffect, useRef, useState } from 'react';
 import { flashField, api, fmtDate, fmtDateTime, fmtMoney } from './api';
 
@@ -80,7 +81,8 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
       {err && <div className="msg err small">{err}</div>}
       {ok && !d.open.some((s: any) => ok.includes(`(${s.request_no})`)) && <div className="msg ok small">{ok}</div>}
       {d.open.map((s: any) => {
-        const m = mainOf(s), sameCur = (m?.charges ?? []).length > 0, p = pick[s.id] ?? { main: 0, extra: [] };
+        const m = mainOf(s), p = pick[s.id] ?? { main: 0, extra: [] };
+        const shown: { o: any; i: number }[] = opts(s).length ? [p.main, ...p.extra].sort((a, b) => a - b).map((i) => ({ o: opts(s)[i], i })) : [{ o: s.rate, i: -1 }];
         return <div key={s.id} className="ai-item">
           <p className="small" style={{ margin: '4px 0 6px' }}><b>{s.vendor_name}</b> · {s.request_no} · {fmtDateTime(s.sent_at)}{s.summary && <> — {s.summary}</>}
             {s.request_status === 'quoted' && s.current_cost && <span className="muted"> (a rate is already in: {fmtMoney(s.current_cost, s.current_currency)} — saving makes this a new version)</span>}</p>
@@ -101,8 +103,8 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
           <div className="grid g4">
             {field(s, 'quoted_cost', 'Rate (total) *', 'number')}
             <label className="f"><span>Currency *</span><select value={val(s, 'currency')} onChange={put(s, 'currency')}>
-              {!['AED', 'USD', 'EUR', 'INR', 'CNY'].includes(val(s, 'currency')) && <option value={val(s, 'currency')}>{val(s, 'currency') || 'Choose'} (not used in RFS CRM)</option>}
-              {['AED', 'USD', 'EUR', 'INR', 'CNY'].map((c) => <option key={c}>{c}</option>)}</select></label>
+              {!CURRENCY_CODES.includes(val(s, 'currency')) && <option value={val(s, 'currency')}>{val(s, 'currency') || 'Choose'} (not in RFS CRM — add it in Settings)</option>}
+              {CURRENCY_CODES.map((c) => <option key={c}>{c}</option>)}</select></label>
             {field(s, 'transit_days', 'Transit (days)', 'number')}
             {field(s, 'free_days', 'Free days', 'number')}
             {field(s, 'etd', 'ETD', 'date')}
@@ -112,18 +114,21 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
             {field(s, 'routing', 'Routing', 'text', 2)}
             {field(s, 'exclusions', 'Not included', 'text', 2)}
           </div>
-          {(m?.charges_seen ?? []).length > 0 && <div className="small" style={{ marginTop: 6 }}>
+          {/* 8 Dec: every ticked option shows its own split-up (the vendor's lines for that option) */}
+          {shown.filter((x) => (x.o?.charges_seen ?? []).length > 0).map(({ o, i }) => { const keep = (o.charges ?? []).length > 0, cur = i === p.main || i < 0 ? val(s, 'currency') : o.currency;
+            return <div key={i} className="small" style={{ marginTop: 6 }}>
+            {i >= 0 && <p style={{ margin: '6px 0 2px' }}><b>{o.label}</b> — split-up · total {fmtMoney(o.quoted_cost, o.currency)}</p>}
             {/* point 10: every line in its own currency; another currency shows the exchange rate used for the total */}
-            <table className="t compact"><thead><tr><th>Charge</th><th>Basis</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">In {val(s, 'currency')}</th></tr></thead>
-              <tbody>{(sameCur ? m.charges : m.charges_seen).map((l: any, i: number) => <tr key={i}><td>{l.description} <span className="muted">({l.section})</span></td><td>{l.basis ?? '—'}</td>
+            <table className="t compact"><thead><tr><th>Charge</th><th>Basis</th><th className="num">Qty</th><th className="num">Amount</th><th className="num">Line total</th></tr></thead>
+              <tbody>{(keep ? o.charges : o.charges_seen).map((l: any, k: number) => { const t = Number(l.quantity) * Number(l.amount); return <tr key={k}><td>{l.description} <span className="muted">({l.section})</span></td><td>{l.basis ?? '—'}</td>
                 <td className="num">{l.quantity}</td><td className="num">{l.currency} {Number(l.amount).toLocaleString()}</td>
-                <td className="num">{l.exchange_rate && Number(l.exchange_rate) !== 1 ? <span title={`1 ${l.currency} = ${l.exchange_rate} ${val(s, 'currency')}`}>{(Number(l.quantity) * Number(l.amount) * Number(l.exchange_rate)).toLocaleString(undefined, { maximumFractionDigits: 2 })} <span className="muted">@ {l.exchange_rate}</span></span> : '—'}</td></tr>)}</tbody></table>
-            {m.note && <p className="small" style={{ margin: '4px 0', color: '#B7791F' }}>{m.note}</p>}
-            {sameCur ? <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
-              <input type="checkbox" style={{ width: 'auto' }} checked={lines[s.id] ?? true} onChange={(e) => setLines({ ...lines, [s.id]: e.target.checked })} />
-              Save these charge lines too (each in its own currency — you can edit them on the request afterwards)</label>
-              : <p className="muted small" style={{ margin: '4px 0' }}>The lines could not be kept (see above) — only the total is saved; add the lines on the request if needed.</p>}
-          </div>}
+                <td className="num">{l.exchange_rate && Number(l.exchange_rate) !== 1 ? <span title={`1 ${l.currency} = ${l.exchange_rate} ${cur}`}>{cur} {(t * Number(l.exchange_rate)).toLocaleString(undefined, { maximumFractionDigits: 2 })} <span className="muted">@ {l.exchange_rate}</span></span> : `${l.currency} ${t.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}</td></tr>; })}</tbody></table>
+            {o.note && <p className="small" style={{ margin: '4px 0', color: '#B7791F' }}>{o.note}</p>}
+            {!keep && <p className="muted small" style={{ margin: '4px 0' }}>These lines could not be kept (see above) — only the total is saved; add the lines on the request if needed.</p>}
+          </div>; })}
+          {shown.some((x) => (x.o?.charges ?? []).length > 0) && <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+            <input type="checkbox" style={{ width: 'auto' }} checked={lines[s.id] ?? true} onChange={(e) => setLines({ ...lines, [s.id]: e.target.checked })} />
+            Save the split-up too (each line in its own currency) — on the quotation you choose split-up lines or one all-in line</label>}
           {s.unclear?.length > 0 && <p className="muted small" style={{ margin: '4px 0' }}>{s.unclear.map((u: any) => u.note).join(' · ')}</p>}
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
             <button className="btn small primary" onClick={() => save(s)}>{p.extra.length ? `Save rate + ${p.extra.length} option${p.extra.length === 1 ? '' : 's'}` : 'Save rate'}</button>

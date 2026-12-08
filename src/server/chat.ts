@@ -10,7 +10,7 @@ import { ApiError, forbidden, notFound, one, pool, q, tx } from './db';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const bad = (m: string) => new ApiError(400, 'VALIDATION', m);
-const CUR = '(AED|USD|EUR|INR|CNY|RMB|DHS?|\\$|€|₹|¥)';
+const CUR = '(AED|USD|EUR|GBP|INR|CNY|RMB|DHS?|\\$|€|£|₹|¥)';
 const PRICE = new RegExp(`${CUR}\\s?\\d|\\d[\\d,.]*\\s?${CUR}|\\b(rate|price|selling|buying|cost|margin|profit|freight charges?)\\b[^\\n]{0,20}\\d`, 'i');
 export const looksLikePrice = (s: string) => PRICE.test(s);
 const EDIT_MINUTES = 5;

@@ -1,4 +1,5 @@
 'use client';
+import { CURRENCY_CODES } from '@/lib/currency';
 import { useEffect, useState } from 'react';
 import { api, fmtDateTime } from '@/components/api';
 import { uploadToShipment } from '@/components/CommercialPanels';
@@ -81,7 +82,7 @@ export function CostSheet({ fileId }: { fileId: string }) {
         <label className="f"><span>Department *</span><select value={n.department} onChange={(e) => setN({ ...n, department: e.target.value })}>{d.departments.map(([k, name]: string[]) => <option key={k} value={k}>{name}</option>)}</select></label>
         <label className="f span2"><span>Charge *</span><input value={n.description} onChange={(e) => setN({ ...n, description: e.target.value })} placeholder="e.g. Waiting charges at port" /></label>
         <label className="f"><span>Amount *</span><input type="number" value={n.amount} onChange={(e) => setN({ ...n, amount: e.target.value })} /></label>
-        <label className="f"><span>Currency</span><select value={n.currency} onChange={(e) => setN({ ...n, currency: e.target.value })}>{['AED', 'USD', 'EUR', 'INR', 'CNY'].map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label className="f"><span>Currency</span><select value={n.currency} onChange={(e) => setN({ ...n, currency: e.target.value })}>{CURRENCY_CODES.map((c) => <option key={c}>{c}</option>)}</select></label>
         {n.currency !== 'AED' && <label className="f"><span>Rate to AED (empty = Settings)</span><input type="number" value={n.exchange_rate} onChange={(e) => setN({ ...n, exchange_rate: e.target.value })} /></label>}
         <label className="f span2"><span>Reason *</span><input value={n.reason} onChange={(e) => setN({ ...n, reason: e.target.value })} /></label>
         <label className="f span2"><span>Proof (invoice / vendor confirmation)</span><input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>

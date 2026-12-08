@@ -79,7 +79,7 @@ export async function notifyGroup(db: Db, actor: Actor | null, fileId: string, e
 // ------------------------------------------------------------ the Notifications page
 export async function notificationsPage(actor: Actor, p: Record<string, string>) {
   const params: unknown[] = [actor.id];
-  let w = 'n.user_id = $1';
+  let w = 'n.user_id = $1' + ` and not exists (select 1 from job_files dl where dl.id = n.job_file_id and dl.deleted_at is not null) and not exists (select 1 from quotations dq where dq.id = n.quotation_id and dq.deleted_at is not null)`;   // 8 Dec: none for a deleted record
   if (p.unread === '1') w += ' and n.read_at is null';
   if (p.event && EVENTS.some(([k]) => k === p.event)) { params.push(p.event); w += ` and n.event = $${params.length}`; }
   const page = Math.max(1, Number(p.page) || 1);

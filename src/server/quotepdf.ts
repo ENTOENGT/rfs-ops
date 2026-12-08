@@ -20,8 +20,8 @@ const money = (n: unknown) => Number(n ?? 0).toLocaleString('en-US', { minimumFr
 export const DIGITAL_NOTE = 'This is a digitally printed document. No signature is required.';
 const fmtDate = (v: unknown) => { const d = v ? new Date(String(v).slice(0, 10) + 'T00:00:00') : null; return d && !isNaN(+d) ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; };
 
-export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Promise<{ bytes: Uint8Array; filename: string; quote_no: string }> {
-  const d: any = await customerCopy(actor, id, 'pdf', pick);
+export async function quotationPdf(actor: Actor, id: string, pick?: unknown, preview = false): Promise<{ bytes: Uint8Array; filename: string; quote_no: string }> {
+  const d: any = await customerCopy(actor, id, 'pdf', pick, preview);
   // 4 Dec: the signature picture of the person who made the quotation (the same one as on their emails)
   const sig = await one(`select s.mime, s.data, s.width, s.height from user_signatures s join quotations x on x.created_by = s.user_id where x.id = $1`, [id]);
   const pdf = await PDFDocument.create();
@@ -89,6 +89,13 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown): Pr
   } else text('QUOTATION', M, 18, bold, NAVY);
   y -= 10;
   page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 1.2, color: NAVY }); y -= 18;
+  // 8 Dec (point 4): a draft preview / a quotation past its validity says so plainly at the top
+  if (d.stamp) {
+    const st = safe(bold, String(d.stamp)), red = rgb(0.75, 0.15, 0.15);
+    page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 22, borderColor: red, borderWidth: 1.2, color: rgb(1, 0.95, 0.95) });
+    page.drawText(st, { x: (W - bold.widthOfTextAtSize(st, 11)) / 2, y: y + 1, size: 11, font: bold, color: red });
+    y -= 30;
+  }
 
   // ---- customer (left) and quotation facts (right)
   const top = y;

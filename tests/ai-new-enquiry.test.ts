@@ -52,7 +52,10 @@ before(async () => {
     if (u.includes('/messages/delta')) return json({ value: inbox[tok], '@odata.deltaLink': 'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=Z' });
     if (u.includes('/me/messages/e1?')) return json({ body: { content: BODY } });
     if (u.includes('/me/messages/e4?')) return json({ body: { content: 'Hi, new shipment: 5 pallets of tiles from Chennai to Jebel Ali, CIF, 4,000 kg. Omar' } });
-    if (u.endsWith('/me/sendMail')) { if (failSend) return new Response('{"error":{"message":"Mailbox busy"}}', { status: 503 }); sends.push(JSON.parse(init.body).message); return new Response(null, { status: 202 }); }
+    // 8 Dec: a new email is made as a draft, then sent (so its own id is known)
+    if (u.endsWith('/me/messages') && init.method === 'POST') { if (failSend) return new Response('{"error":{"message":"Mailbox busy"}}', { status: 503 }); const m = JSON.parse(init.body); sends.push(m); const k = sends.length;
+      return new Response(JSON.stringify({ id: `NEW-${k}`, internetMessageId: `<sent-${k}@rfs.test>`, conversationId: `CONV-${k}` }), { status: 201, headers: { 'Content-Type': 'application/json' } }); }
+    if (/\/me\/messages\/NEW-\d+\/send$/.test(u)) return new Response(null, { status: 202 });
     return new Response('{}', { status: 404 });
   }) as typeof fetch);
   setAiNetwork((async (_url: any, init: any) => {

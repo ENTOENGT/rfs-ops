@@ -17,12 +17,14 @@ let failNext = false;
 const fake = (async (url: any, init: any = {}) => {
   const u = String(url);
   const json = (j: any, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
-  if (u.endsWith('/v1.0/me/sendMail')) {
+  // 8 Dec: a new email is made as a draft, then sent (so its own id is known)
+  if (u.endsWith('/v1.0/me/messages') && init.method === 'POST') {
     assert.equal(init.headers.Authorization, 'Bearer access-sally');
     if (failNext) { failNext = false; return json({ error: { message: 'Mailbox is full' } }, 403); }
-    sent.push(JSON.parse(String(init.body)));
-    return new Response(null, { status: 202 });
+    sent.push({ message: JSON.parse(String(init.body)) });
+    return json({ id: `NEW-${sent.length}`, internetMessageId: `<sent-${sent.length}@rfs.test>`, conversationId: `CONV-${sent.length}` }, 201);
   }
+  if (/\/me\/messages\/NEW-\d+\/send$/.test(u)) return new Response(null, { status: 202 });
   // 27 Nov: replying in the same thread — find the earlier email, make the reply, put our text on top, send
   if (u.includes('/me/messages?$filter=')) { calls.push('find'); return json({ value: decodeURIComponent(u).includes("'<cust-1@desert.ae>'") ? [{ id: 'MSG-1' }] : [] }); }
   if (u.endsWith('/me/messages/MSG-1/createReply')) { calls.push('createReply'); return json({ id: 'DRAFT-1', subject: 'RE: Enquiry', body: { content: '<div>Omar: earlier mail</div>' } }); }
@@ -68,7 +70,7 @@ test('sent from my Outlook: the edited text goes out, and it is noted as sent on
   const r = await emailSend(sales, { kind: 'job_file', id: fileId, update: d.update, to: ['Omar@Desert.ae', 'not-an-email'], subject: d.subject, body: 'Dear Omar,\nChanged by me.' });
   assert.deepEqual(r.to, ['omar@desert.ae']);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].saveToSentItems, true);
+  // 8 Dec: made as a draft and sent — Outlook keeps a sent draft in Sent Items by itself
   assert.equal(sent[0].message.subject, d.subject);
   assert.equal(sent[0].message.body.content, 'Dear Omar,\nChanged by me.');
   assert.deepEqual(sent[0].message.toRecipients, [{ emailAddress: { address: 'omar@desert.ae' } }]);
@@ -105,14 +107,16 @@ test('27 Nov: a customer email replies in the customer\'s own thread (one trail 
   calls.length = 0; const before = sent.length;
   const d: any = await emailDraft(sales, { kind: 'job_file', id: fileId });
   await emailSend(sales, { kind: 'job_file', id: fileId, update: d.update, to: ['omar@desert.ae'], subject: d.subject, body: 'Dear Omar,\nIn the same thread.' });
-  assert.deepEqual(calls, ['find', 'createReply', 'patch', 'send']);
+  // 8 Dec: our own earlier emails on this enquiry are tried first (newest first), then the customer's — the first found is answered
+  assert.deepEqual(calls.filter((x) => x !== 'find'), ['createReply', 'patch', 'send']);
+  assert.ok(calls.indexOf('find') === 0);
   assert.equal(sent.length, before, 'not a new email');
   assert.match(patched[0].body.content, /In the same thread[\s\S]*Omar: earlier mail/, 'our text on top, the earlier mails below');
   assert.deepEqual(patched[0].toRecipients.map((r: any) => r.emailAddress.address), ['omar@desert.ae']);
-  // the agent has not written yet: their first email is a new one
+  // the vendor's own conversation: only emails with this vendor are tried — never the customer's (here none is in the mailbox → a new email)
   calls.length = 0;
   const v: any = await emailDraft(sales, { kind: 'vendor_request', id: reqId });
   await emailSend(sales, { kind: 'vendor_request', id: reqId, to: ['raj@msc.example'], subject: v.subject, body: v.body });
-  assert.deepEqual(calls, [], 'no earlier email from this vendor');
+  assert.ok(calls.every((x) => x === 'find'), 'looked for earlier emails with this vendor only');
   assert.equal(sent.length, before + 1);
 });

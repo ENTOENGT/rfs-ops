@@ -11,6 +11,7 @@
  *     main contact, in To, and the Salesman as main owner), the enquiry is opened, and the email — in every inbox it came
  *     to — is filed on it. All in one go: nothing half-made.
  */
+import { isCurrency } from '../lib/currency';
 import { fromSignature } from '../lib/addressRules';
 import { portChoices } from '../lib/portChoices';
 import { Actor } from './auth';
@@ -145,7 +146,7 @@ const EXTRACT = {
     cargo_ready_date: { type: 'string', description: 'YYYY-MM-DD if given as a real date; empty otherwise.' }, hazardous: { type: 'string', enum: ['yes', 'no', 'unknown'] },
     stackable: { type: 'string', enum: ['yes', 'no', 'unknown'] }, insurance: { type: 'string', enum: ['yes', 'no', 'unknown'], description: 'Does the customer want cargo / marine insurance?' },
     cargo_value: { type: 'number', description: 'Invoice / cargo value as a number (e.g. 195635.14), if given.' },
-    cargo_value_currency: { type: 'string', description: 'Currency of that value: AED, USD, EUR, INR or CNY.' },
+    cargo_value_currency: { type: 'string', description: 'Currency of that value: AED, USD, EUR, GBP, INR or CNY.' },
     asked_services: { type: 'object', description: 'What the CUSTOMER asks us to do, from their own words (not what the Incoterm implies). "door to door" = pickup and delivery yes; "port to port" = pickup and delivery no; "we will clear ourselves" = clearance no. unknown when not said.',
       properties: { origin_pickup: { type: 'string', enum: ['yes', 'no', 'unknown'] }, export_clearance: { type: 'string', enum: ['yes', 'no', 'unknown'] }, freight: { type: 'string', enum: ['yes', 'no', 'unknown'] }, import_clearance: { type: 'string', enum: ['yes', 'no', 'unknown'] }, delivery: { type: 'string', enum: ['yes', 'no', 'unknown'] } } },
     cargo_ready_now: { type: 'boolean', description: 'true when they say the cargo is ready now (ready for collection / cargo ready / available for pickup) without a later date.' },
@@ -366,7 +367,7 @@ For a port or airport, write exactly what the customer wrote (e.g. "Dubai"): nev
     cargo_lines: lines.length ? lines : undefined, hs_codes: hsCodes,
     packages: lines.length ? undefined : packagesFrom(cargo) ?? undefined,   // 27 Nov: "40 pallets (20 per container)" with no sizes
     cargo_value: Number(x.cargo_value) > 0 ? Math.round(Number(x.cargo_value) * 100) / 100 : null,
-    cargo_value_currency: Number(x.cargo_value) > 0 && ['AED', 'USD', 'EUR', 'INR', 'CNY'].includes(String(x.cargo_value_currency ?? '').toUpperCase()) ? String(x.cargo_value_currency).toUpperCase() : null,
+    cargo_value_currency: Number(x.cargo_value) > 0 && isCurrency(x.cargo_value_currency) ? String(x.cargo_value_currency).toUpperCase() : null,
     enquiry_details: Object.keys(details).length ? details : undefined,
     summary: String(x.summary ?? '').slice(0, 300), mode_unknown: !mode,
     attachments_read: att.names, attachments_notes: att.notes, v: DRAFT_VERSION,
@@ -471,8 +472,11 @@ export async function sendAck(actor: Actor, fileId: string) {
     await tx(async (c) => {
       const won = await c.query('update job_files set ack_sent_at = now(), ack_error = null where id = $1 and ack_sent_at is null', [fileId]);
       if (!won.rowCount) return;                                          // sent at the same moment by a second click: kept once
-      await c.query(`insert into email_messages (job_file_id, direction, status, template_key, from_addr, from_name, to_addrs, subject, sent_at, body_excerpt, source, created_by, created_by_name)
-        values ($1, 'out', 'sent', 'enquiry_ack', $2, $3, $4, $5, now(), $6, 'button', $7, $3)`, [fileId, sent.from, actor.full_name, sent.to.join(', '), subject, text.slice(0, 2000), actor.id]);
+      // 8 Dec (point 6): its own id kept, so the next customer email continues this conversation
+      await c.query(`insert into email_messages (job_file_id, direction, status, template_key, from_addr, from_name, to_addrs, subject, sent_at, body_excerpt, source, created_by, created_by_name,
+          cc_addrs, message_id, conversation_id, in_reply_to)
+        values ($1, 'out', 'sent', 'enquiry_ack', $2, $3, $4, $5, now(), $6, 'button', $7, $3, $8, $9, $10, $11) on conflict (job_file_id, message_id) where message_id is not null do nothing`,
+        [fileId, sent.from, actor.full_name, sent.to.join(', '), subject, text.slice(0, 2000), actor.id, sent.cc.join(', ') || null, sent.message_id ?? null, sent.conversation_id ?? null, sent.in_reply_to ?? null]);
       await event(c, actor, fileId, { kind: 'note', title: 'Acknowledgement sent to the customer (automatic)', new_value: `To ${sent.to.join(', ')} — "${subject}"` });
     });
     return { sent: true, to: src.from_addr };

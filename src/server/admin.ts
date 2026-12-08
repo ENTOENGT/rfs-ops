@@ -50,7 +50,8 @@ export async function lookups(actor: Actor) {
     document_types: await q('select code, name from document_types where is_active and ($1 or not is_commercial) order by name',
       [actor.fin.sellingView && actor.has('documents.view_commercial')]),
     currency: await getSetting('currency', 'AED'),
-    // multi-currency: AED value of 1 USD / EUR / INR / CNY (Settings)
+    extra_currencies: await getSetting('extra_currencies', []),   // 8 Dec: added in Settings
+    // multi-currency: AED value of 1 USD / EUR / INR / CNY / GBP (Settings)
     fx: Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)])),
     timezone: await getSetting('timezone', 'Asia/Dubai'),
     // Commercials (Part E): who can be Salesman / Coordinator on an enquiry
@@ -82,7 +83,7 @@ export async function listNotifications(actor: Actor) {
   try { const { runProReminders } = await import('./pro'); await runProReminders(); } catch (e) { console.error('PRO reminders', e); }
   try { const { runCaseEscalations } = await import('./cases'); await runCaseEscalations(); } catch (e) { console.error('Case escalations', e); }
   const rows = await q(`select id, type, event, title, actor_name, job_id, run_id, pro_id, job_file_id, quotation_id, case_id, vendor_request_id, read_at, created_at from notifications
-    where user_id = $1 order by created_at desc limit 50`, [actor.id]);
+    where user_id = $1 and not exists (select 1 from job_files dl where dl.id = notifications.job_file_id and dl.deleted_at is not null) and not exists (select 1 from quotations dq where dq.id = notifications.quotation_id and dq.deleted_at is not null) order by created_at desc limit 50`, [actor.id]);   // 8 Dec: none for a deleted record
   return { unread: rows.filter((r) => !r.read_at).length, rows };
 }
 export async function markNotificationsRead(actor: Actor, ids?: string[]) {

@@ -20,7 +20,7 @@ import { aiConfig, askWithTool } from './ai';
 import { readAttachments } from './attachments';
 import { emailText } from './agent';
 import { event, loadFile } from './jobfiles';
-import { isCurrency } from '../lib/currency';
+import { isCurrency, currencyList } from '../lib/currency';
 import { CHARGE_SECTIONS, PRE_CONFIRM } from '../lib/commercialRules';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -47,6 +47,10 @@ export async function matchVendorRequest(db: Db, fileId: string, m: { from_addr?
   const booked = (r: any) => (r?.service === 'rate' ? reqs.find((b) => b.service === 'booking' && b.rate_request_id === r.id) ?? r : r);
   const pick = (rs: any[]) => rs.find((r) => r.status === 'requested') ?? rs.find((r) => r.status === 'quoted') ?? rs[0] ?? null;
   const best = (rs: any[]) => booked(pick(rs.some((r) => r.service === 'booking') ? rs.filter((r) => r.service === 'booking') : rs));
+  // 8 Dec (point 6): a reply in the conversation of an email we sent for a rate request belongs to that request
+  const conv = (m as any).conversation_id ? await one(`select vendor_request_id from email_messages where job_file_id = $1 and direction = 'out'
+    and conversation_id = $2 and vendor_request_id is not null order by created_at desc limit 1`, [fileId, (m as any).conversation_id], db) : null;
+  if (conv && reqs.some((r) => r.id === conv.vendor_request_id)) return booked(reqs.find((r) => r.id === conv.vendor_request_id))?.id ?? null;
   // our reference in the subject or the text
   const nos = new Set(`${m.subject ?? ''} ${m.body_excerpt ?? ''}`.toUpperCase().match(/VR-\d+/g) ?? []);
   const byNo = reqs.filter((r) => nos.has(String(r.request_no).toUpperCase()));
@@ -110,7 +114,7 @@ const TOOL = {
     properties: {
       has_rate: { type: 'boolean', description: 'true only when the email or its attachments give a price for this request.' },
       no_rate_reason: { type: 'string', description: 'When there is no price: what they said instead, in a few words (e.g. "will revert tomorrow", "no space").' },
-      total: { type: 'number', description: 'The total price for the whole shipment as asked (all containers / the full weight), digits only. When they give an all-in price, this is the all-in price.' },
+      total: { type: 'number', description: 'ONLY a total / all-in figure the vendor WROTE in the email, copied exactly, digits only. Never work one out (never multiply a per-kg / per-container rate, never add lines): leave it out when they wrote none — the system adds up the charge lines.' },
       currency: { type: 'string', description: '3-letter currency code of the total, e.g. USD, AED, EUR.' },
       charges: { type: 'array', description: 'The breakup lines when the vendor lists them. Only the parts — never the all-in / total line itself as one more line.', items: { type: 'object', properties: {
         section: { type: 'string', enum: CHARGE_SECTIONS.map(([k]) => k), description: 'origin = at the loading side: pickup / transportation / trucking to the port, export customs, origin THC, origin documents. freight = sea / air freight and its surcharges (BAF, CAF, PSS, fuel). destination = at the arrival side: DO, destination THC, import customs, delivery. other = only what fits none of these.' },
@@ -132,12 +136,12 @@ const TOOL = {
       options: { type: 'array', description: 'ONLY when they offer two or more different choices for this shipment (two lines, direct and via, two loading ports, two services): every choice, the first one included, in their order. Leave out when there is one offer.',
         items: { type: 'object', properties: {
           label: { type: 'string', description: 'What makes this choice different, in a few words, e.g. "MSC direct", "CMA CGM via Colombo", "from Mundra". The customer sees it: never the agent\'s own company name or prices' },
-          total: { type: 'number' }, currency: { type: 'string' }, carrier: { type: 'string' }, routing: { type: 'string' },
+          total: { type: 'number', description: 'Only a total the vendor wrote for this option — never worked out; leave it out otherwise' }, currency: { type: 'string' }, carrier: { type: 'string' }, routing: { type: 'string' },
           transit_days: { type: 'integer' }, free_days: { type: 'integer' }, etd: { type: 'string', description: 'YYYY-MM-DD' }, valid_until: { type: 'string', description: 'YYYY-MM-DD' },
           port_of_loading: { type: 'string', description: 'The port / airport of loading of this choice, when the vendor names it' }, port_of_discharge: { type: 'string', description: 'Only when it discharges at another port than asked' },
           charges: { type: 'array', items: { type: 'object', properties: { section: { type: 'string', enum: CHARGE_SECTIONS.map(([k]) => k) }, description: { type: 'string' }, basis: { type: 'string' },
             quantity: { type: 'number' }, amount: { type: 'number' }, currency: { type: 'string' } }, required: ['section', 'description', 'amount', 'currency'] } },
-        }, required: ['label', 'total', 'currency'] } },
+        }, required: ['label', 'currency'] } },
     },
     required: ['has_rate', 'summary'],
   },
@@ -148,7 +152,7 @@ const TERMINAL = /\b(dp\s*world|ad\s*ports?|abu\s*dhabi\s*ports?|khalifa\s*port|
 export const lineOnly = (v: string | null) => (v && TERMINAL.test(v) ? null : v);
 
 /** Raised when the reading changes: suggestions read the old way (not yet saved) are read again. */
-const QUOTE_V = 3;                                                  // 3: the port of loading and origin (7 Dec)
+const QUOTE_V = 4;                                                  // 4: totals only as written, never worked out by the AI (8 Dec)
 const NOT_SAID = /^\s*(not\s+(stated|mentioned|given|specified|provided|included)|n\/?a|none|nil|-+)\b/i;
 /** "Not stated in reply" and the like are no answer; "Direct (no transhipment stated)" → "Direct". */
 export const blank = (v: string | null) => { if (!v || NOT_SAID.test(v)) return null; const s = v.replace(/\s*\([^)]*\b(not|no)\b[^)]*\bstated\)/i, '').trim(); return s || null; };
@@ -181,6 +185,13 @@ export function settleTotal(total: number | null, currency: string | null, charg
   const allIn = lines.findIndex((l, i) => val(l) === cent(total) && sum(lines.filter((_, j) => j !== i)) === cent(total));
   if (allIn >= 0) return { total, currency: cur, lines: lines.filter((_, j) => j !== allIn), note: null };
   return { total, currency: cur, lines: [], note: `The charge lines add up to ${cur} ${(sum(lines) / 100).toLocaleString('en-US')}, not the ${cur} ${total.toLocaleString('en-US')} quoted — check the breakup` };
+}
+
+/** Is this amount written in the text (as 4500, 4,500, 4500.00 or 4.500,00 is not covered)? */
+export function writtenIn(text: string, n: number) {
+  const [i, d = ''] = String(n).split('.');
+  const re = new RegExp(`(^|[^\\d.,])${i.replace(/\B(?=(\d{3})+$)/g, ',?')}${d ? `\\.${d}0*` : '(\\.0+)?'}(?![\\d]|[.,]\\d)`);
+  return re.test(text);
 }
 
 const num = (v: unknown) => { const n = Number(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null; };
@@ -219,9 +230,10 @@ ${body || '(no text)'}`
     `You read an agent's or carrier's reply to a rate request from Reliance Freight Systems, a freight forwarder in Dubai, UAE.
 Pick out the price they offer for this shipment. Use only what the email and attachments say; never guess a price or fill from general knowledge.
 Our own request text is often quoted below their reply: prices only count when the VENDOR wrote them. Dates as YYYY-MM-DD (today is ${today()}; with no year, use the next such date).
-If they give several options (two carriers, direct and via, two loading ports…): the main fields are the FIRST option they list, and options lists every option (the first one too), each with its own total and charge lines.
+Copy numbers EXACTLY as the vendor wrote them. Never calculate: no multiplying, no adding. A total is only a total / all-in figure the vendor wrote; when they wrote none, leave total out — the system adds up the charge lines. For a per-kg / per-CBM / per-container charge, the quantity is the shipment's weight / volume / container count given above.
+If they give several options (two carriers, direct and via, two loading ports…): the main fields are the FIRST option they list, and options lists every option (the first one too), each with its own charge lines (and its total only when they wrote one).
 "All in 4500, breakup: 500 + 75 + 3925" → total 4500 and three charge lines (the all-in line is NOT a charge line).
-Charges that apply to every option (e.g. origin charges listed once above several airline / carrier options) go into EVERY option's charge lines, and each option's total includes them.
+Charges that apply to every option (e.g. origin charges listed once above several airline / carrier options) go into EVERY option's charge lines.
 Keep every charge in the currency the vendor wrote it in (EUR stays EUR, AED stays AED) — never convert.
 Leave a field out when the email does not say it — never write "not stated", "N/A" or similar.`,
     att.blocks.length ? [...att.blocks, { type: 'text', text }] : text, TOOL, 1500, 9000);
@@ -232,9 +244,15 @@ Leave a field out when the email does not say it — never write "not stated", "
     quantity: num(l?.quantity) ?? 1, amount: num(l?.amount), currency: String(l?.currency ?? '').trim().toUpperCase().slice(0, 3) || null,
   })).filter((l: any) => l.amount !== null);
   const charges = chargesOf(x?.charges);
+  // 8 Dec: a total that is nowhere in the email was worked out by the AI (and often wrong) — then the lines are added up instead.
+  // shortcut: a PDF / picture attachment can't be searched here, so its totals are trusted as read.
+  const plain = `${body}\n${att.text}`;
+  // (an all-in total the AI also listed as one of the lines counts as written: settleTotal drops that line)
+  const asWritten = (n: number | null, ls: any[]) => (n !== null && ls.length && !att.blocks.length && !writtenIn(plain, n)
+    && !ls.some((l) => Math.round(l.quantity * l.amount * 100) === Math.round(n * 100)) ? null : n);
   // 6 Dec: a vendor's lines in other currencies are what we pay — the BUYING rate for this shipment's direction
   const fx = fxFor(Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)])), f?.direction, 'buy');
-  const t = settleTotal(num(x?.total), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges, fx);
+  const t = settleTotal(asWritten(num(x?.total), charges), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges, fx);
   const { total, currency } = t;
   const hasRate = !!x?.has_rate && total !== null;
   // our own numbers are not their reference; "not stated" is no answer
@@ -251,7 +269,7 @@ Leave a field out when the email does not say it — never write "not stated", "
   if (hasRate && Array.isArray(x?.options) && x.options.length >= 2) {
     const opts = x.options.slice(0, 6).map((o: any) => {
       const oc = chargesOf(o?.charges);
-      const ot = settleTotal(num(o?.total), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc, fx);
+      const ot = settleTotal(asWritten(num(o?.total), oc), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc, fx);
       return ot.total === null ? null : { label: txt(o?.label, 120) ?? 'Option', quoted_cost: ot.total, currency: ot.currency, currency_ok: isCurrency(ot.currency),
         charges: isCurrency(ot.currency) ? ot.lines : [], charges_seen: oc, note: ot.note,
         carrier: lineOnly(blank(txt(o?.carrier, 120))), routing: blank(txt(o?.routing, 300)), transit_days: int(o?.transit_days, 365), free_days: int(o?.free_days, 365),
@@ -401,10 +419,10 @@ export async function applyQuote(actor: Actor, id: string, b: any) {
   // what the person checked on the screen (they may have corrected the AI)
   const v = { ...base, ...(b?.rate ?? {}) };
   if (num(v.quoted_cost) === null) throw bad('Enter the rate');
-  if (!isCurrency(v.currency)) throw bad('Rate currency: AED, USD, EUR, INR or CNY');
+  if (!isCurrency(v.currency)) throw bad(`Rate currency: ${currencyList()}`);
   const fields = fieldsOf(v, Array.isArray(base.charges) ? base.charges : [], !!b?.use_charges);
   const extra: number[] = [...new Set<number>((Array.isArray(b?.extra) ? b.extra : []).filter((i: unknown) => Number.isInteger(i) && opts[i as number] && i !== mainNo))];
-  for (const i of extra) if (!isCurrency(opts[i].currency)) throw bad(`${opts[i].label}: the rate currency must be AED, USD, EUR, INR or CNY`);
+  for (const i of extra) if (!isCurrency(opts[i].currency)) throw bad(`${opts[i].label}: the rate currency must be ${currencyList()}`);
   const { vendorRequestAction } = await import('./vendorreqs');
   const added: string[] = [];
   await tx(async (c) => {
@@ -476,7 +494,7 @@ export async function addLeftOption(actor: Actor, id: string, b: any) {
     if (!Number.isInteger(i) || !opts[i]) throw bad('Choose the option to add');
     const used = await usedOptions(s, c);
     if (used.has(i)) throw bad(`${opts[i].label} is already on this enquiry`);
-    if (!isCurrency(opts[i].currency)) throw bad(`${opts[i].label}: the rate currency must be AED, USD, EUR, INR or CNY`);
+    if (!isCurrency(opts[i].currency)) throw bad(`${opts[i].label}: the rate currency must be ${currencyList()}`);
     const f = await loadFile(actor, s.job_file_id, c, true);
     const { canEdit } = await import('./jobfiles');
     if (!canEdit(actor, f)) throw forbidden('You cannot add options to this enquiry');

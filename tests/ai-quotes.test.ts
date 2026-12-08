@@ -84,7 +84,7 @@ test('a reply without a price: noted, the request keeps waiting', async () => {
 test('Save rate (corrected by the person): the request is Quoted, with the details and the charge lines', async () => {
   const box: any = await quoteBox(admin, fileId);
   const s = box.open[0];
-  await assert.rejects(applyQuote(admin, s.id, { rate: { currency: 'GBP' } }), /currency/);
+  await assert.rejects(applyQuote(admin, s.id, { rate: { currency: 'XYZ' } }), /currency/);
   await applyQuote(admin, s.id, { rate: { transit_days: '7' }, use_charges: true });
   const r = await one('select status, quoted_cost::float c, currency, transit_days, free_days, carrier, vendor_reference, rate_valid_until::text v from vendor_requests where id = $1', [reqA.id]);
   assert.deepEqual([r.status, r.c, r.currency, r.transit_days, r.free_days, r.carrier, r.vendor_reference, r.v], ['quoted', 1050, 'USD', 7, 14, 'MSC', 'Q-778', '2026-12-15']);
@@ -128,7 +128,7 @@ test('21 Nov: "all in 4500" with its breakup → 4500, the three parts as lines;
     exclusions: 'Not stated in reply', summary: 'USD 4,500 all in', charges: [L('Ocean freight (all-in breakup)', 4500), L('Transportation', 500), L('Customs', 75), L('Ocean freight', 3925)] };
   const m = await file(mail({ from_addr: 'quotes@nhavalog.in', subject: `RE: ${reqB.request_no}` }));
   const s: any = (await readQuote(admin, m.id)).suggestion;
-  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 3]);
+  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 4]);
 });
 
 test('a suggestion read the old way (not saved yet) is read again', async () => {

@@ -34,7 +34,10 @@ before(async () => {
     values ($1, 'ms', $2, $3, $4, now() + interval '1 hour', $5)`, [cora.id, cora.email, ol.seal('r'), ol.seal('a'), ol.SCOPES]);
   ol.setNetwork((async (url: any, init: any = {}) => {
     const u = String(url);
-    if (u.endsWith('/me/sendMail')) { sends.push(JSON.parse(init.body).message); return new Response(null, { status: 202 }); }
+    // 8 Dec: a new email is made as a draft, then sent (so its own id is known)
+    if (u.endsWith('/me/messages') && init.method === 'POST') { const m = JSON.parse(init.body); sends.push(m); const k = sends.length;
+      return new Response(JSON.stringify({ id: `NEW-${k}`, internetMessageId: `<sent-${k}@rfs.test>`, conversationId: `CONV-${k}` }), { status: 201, headers: { 'Content-Type': 'application/json' } }); }
+    if (/\/me\/messages\/NEW-\d+\/send$/.test(u)) return new Response(null, { status: 202 });
     return new Response('{"value":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch);
   fileId = (await createJobFile(cora, { customer_id: cust, salesman_id: sam.id, division: 'imports', mode: 'sea_fcl', status: 'enquiry', incoterm: 'FOB',
@@ -67,8 +70,11 @@ test('rate request sent → 2 working hours without a reply → the owners are t
   const sent: any = await emailSend(cora, { kind: 'vendor_request', id: reqId, to: ['rates@hhfreight.de'], cc: [], subject: d.subject, body: d.body, new_thread: true });
   assert.deepEqual(sent.to, ['rates@hhfreight.de'], 'the send answers with who it went to — the tick shows from that');
   assert.ok((await one('select chase_from from vendor_requests where id = $1', [reqId])).chase_from, 'the clock started');
-  // not due yet: a reminder cannot be made
-  await assert.rejects(emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' }), /not due yet/);
+  // 8 Dec (point 2): a person may send a reminder before the automatic one is due — it does not touch the automatic sequence
+  const early: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });
+  assert.match(early.body, /kind reminder of our rate request VR-\d+ \(reminder 1\)/);
+  await emailSend(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder', to: ['rates@hhfreight.de'], cc: [], subject: early.subject, body: early.body, new_thread: true });
+  assert.equal((await one('select reminders_sent from vendor_requests where id = $1', [reqId])).reminders_sent, 0, 'the automatic count is untouched');
   // Monday 09:00 sent; 11:01 → due
   await q(`update vendor_requests set chase_from = '2026-12-07T09:00:00+04:00' where id = $1`, [reqId]);
   await q('delete from notifications');
@@ -81,10 +87,11 @@ test('rate request sent → 2 working hours without a reply → the owners are t
   // reminder 1: same subject (same conversation), says which reminder
   const r1: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });
   assert.equal(r1.subject, d.subject);
-  assert.match(r1.body, /kind reminder of our rate request VR-\d+ \(reminder 1 of 2\)/);
+  assert.match(r1.body, /kind reminder of our rate request VR-\d+ \(reminder 2\)/, 'numbered with every reminder this agent got');
   await emailSend(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder', to: ['rates@hhfreight.de'], cc: [], subject: r1.subject, body: r1.body, new_thread: true });
   assert.equal((await one('select reminders_sent from vendor_requests where id = $1', [reqId])).reminders_sent, 1);
-  await assert.rejects(emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' }), /not due yet/, 'no second reminder at once');
+  const again: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });   // by hand, any time
+  assert.match(again.body, /\(reminder 3\)/);
   // 3 working hours after reminder 1 (Friday 16:00 → Monday 10:00 = 3 h)
   await q(`update vendor_requests set chase_from = '2026-12-11T16:00:00+04:00' where id = $1`, [reqId]);
   assert.equal((await runAgentChase(new Date('2026-12-14T09:30:00+04:00'))).told, 0, '2 h 30 m');
@@ -93,7 +100,8 @@ test('rate request sent → 2 working hours without a reply → the owners are t
   await emailSend(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder', to: ['rates@hhfreight.de'], cc: [], subject: r2.subject, body: r2.body, new_thread: true });
   await q(`update vendor_requests set chase_from = now() - interval '30 days' where id = $1`, [reqId]);
   assert.equal((await runAgentChase()).told, 0, 'after reminder 2: nothing more');
-  await assert.rejects(emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' }), /Two reminders were sent already/);
+  assert.ok(await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' }), 'a person can still send one by hand');
+  assert.equal((await one('select reminders_sent from vendor_requests where id = $1', [reqId])).reminders_sent, 2, 'the automatic sequence stopped at 2');
 });
 
 test('the agent answers (any email) → the reminders end; "Stop reminders" ends them too', async () => {

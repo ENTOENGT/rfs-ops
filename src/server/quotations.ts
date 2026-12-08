@@ -17,7 +17,7 @@ import { ApiError, bad, Db, forbidden, getSetting, notFound, one, q, tx } from '
 import { fromFils, toFils } from '../lib/finance';
 import { SERVICE_TYPES, DIRECTIONS, CHARGE_UNITS, Q_STATUSES, qStatusName, qStatusColor, label, detailText, viaOf } from '../lib/jobfileRules';
 import { createJobFile } from './jobfiles';
-import { fxRate, fxFor, isCurrency } from '../lib/currency';
+import { fxRate, fxFor, isCurrency, currencyList } from '../lib/currency';
 import { customerRounded } from '../lib/quoteRound';
 import { ratesText, sectionsOf } from '../lib/quoteView';
 import { scopeConflicts } from '../lib/opsRules';
@@ -230,6 +230,10 @@ export async function getQuotation(actor: Actor, id: string) {
   const pending = x.status === 'pending_approval';
   const salesmanTurn = pending && !!x.salesman_id && !x.salesman_decision;
   const [details, answers] = await Promise.all([optionDetails(x, lines, routes), answersFor(id)]);
+  // 8 Dec (point 3): follow-ups with the customer — the last one sent, how many, and the next one planned
+  const fu = await one(`select max(coalesce(sent_at, created_at)) last_at, count(*)::int n from email_messages where quotation_id = $1 and direction = 'out'
+    and template_key = 'quotation_followup' and status = 'sent'`, [id]);
+  const followup = { last_at: fu?.last_at ?? null, count: fu?.n ?? 0, next_on: x.next_followup_on ?? null, note: x.followup_note ?? null };
   const scopeFlags = x.job_file_id ? scopeConflicts({ incoterm: extra.file_incoterm, direction: x.direction, needs_clearance: extra.file_clearance, needs_transport: extra.file_transport },
     { freight: lines.some((l) => l.section !== 'local' && l.vendor_request_id) }) : [];
   const revised_options = await changedOptions(id, x.version_no ?? 1, lines);   // 4 Dec (point 10)
@@ -237,7 +241,8 @@ export async function getQuotation(actor: Actor, id: string) {
   const customer_targets = actor.fin.sellingView ? await customerTargets(x, lines) : [];   // 6 Dec: never below what the customer asked
   // the button says "Approve" when the quotation is inside the cap (no one else has to approve it)
   const ap = x.status === 'draft' && lines.length ? await approvalNeed(actor, x, quoteTotals(lines)) : null;
-  return { ...v, events, versions, responses, revised_options, customer_targets, needs_approval: ap ? ap.needSalesman || ap.needManager : undefined, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
+  const live = ['approved', 'sent'].includes(x.status) && v.status !== 'expired';
+  return { ...v, followup, events, versions, responses, revised_options, customer_targets, needs_approval: ap ? ap.needSalesman || ap.needManager : undefined, min_margin_pct: minMargin, approval_value_aed: Number(await getSetting('quote_salesman_value_aed', 100000)), round_off: rounded ? { total: rounded.round_off, by_route: rounded.by_route } : undefined, vendor_rates: vendorRates, rate_warnings: rateWarnings, routes, options, details, details_saved: x.details ?? {}, scope_flags: scopeFlags, answers,
     approvals: { salesman: x.salesman_id ? (x.salesman_decision ?? (pending ? 'waiting' : null)) : null,
       manager: x.needs_manager ? (x.approved_by && pending ? 'approved' : pending ? 'waiting' : null) : null },
     can: { edit: editable, submit: x.status === 'draft' && actor.has('quotes.edit'),
@@ -251,7 +256,13 @@ export async function getQuotation(actor: Actor, id: string) {
       decline: ['approved', 'sent'].includes(x.status) && actor.has('quotes.edit'),
       cancel: ['draft', 'pending_approval', 'approved', 'sent'].includes(x.status) && actor.has('quotes.cancel'),
       copy: actor.has('quotes.create'),
-      customer_copy: ['approved', 'sent', 'accepted'].includes(x.status) && (x.status === 'accepted' || v.status !== 'expired') && actor.fin.sellingView } };
+      // 8 Dec (point 4): the customer copy can be viewed / downloaded even after the validity ended (for reference); only
+      // emailing it needs a live quotation. A draft can be previewed (marked DRAFT) before approval.
+      customer_copy: ['approved', 'sent', 'accepted'].includes(x.status) && actor.fin.sellingView,
+      email: (live || x.status === 'accepted') && actor.fin.sellingView,
+      preview: ['draft', 'pending_approval'].includes(x.status) && actor.fin.sellingView,
+      follow_up: live && actor.has('quotes.edit') && actor.fin.sellingView,
+      delete: actor.isSuperAdmin && x.status !== 'accepted' } };
 }
 
 // ------------------------------------------------------------ create / edit
@@ -265,7 +276,7 @@ const HEAD: Record<string, (v: unknown) => unknown> = {
   valid_until: (v) => { if (!DATE.test(String(v ?? ''))) throw bad('Choose the date the rates are valid until'); return v; },
   scope: (v) => txt(v, 3000), exclusions: (v) => txt(v, 3000), terms: (v) => txt(v, 3000),
   additional_remarks: (v) => txt(v, 3000), payment_terms: (v) => txt(v, 3000),
-  currency: (v) => { const c = String(v ?? '').toUpperCase(); if (!isCurrency(c)) throw bad('Quotation currency: AED, USD, EUR, INR or CNY'); return c; },
+  currency: (v) => { const c = String(v ?? '').toUpperCase(); if (!isCurrency(c)) throw bad(`Quotation currency: ${currencyList()}`); return c; },
   show_consolidated: (v) => !(v === false || v === 'false'),     // point 9: one total in the quotation's currency as well
 };
 const TERM_KEYS = ['scope', 'exclusions', 'terms', 'additional_remarks', 'payment_terms'];
@@ -763,6 +774,15 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await set('sent', ', sent_at = now()'); await evt(c, actor, id, 'Marked as sent to the customer', txt(b.note, 300));
         if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         break;
+      case 'set_followup': {                                             // 8 Dec (point 3): plan the next follow-up (or clear it)
+        need('quotes.edit'); from('approved', 'sent');
+        const on = b.date ? String(b.date).slice(0, 10) : null;
+        if (on && (!/^\d{4}-\d{2}-\d{2}$/.test(on) || on < today())) throw bad('Choose a follow-up date from today on');
+        const note = b.note ? String(b.note).trim().slice(0, 300) || null : null;
+        await c.query('update quotations set next_followup_on = $2, followup_note = $3, followup_told_on = null where id = $1', [id, on, note]);
+        await evt(c, actor, id, on ? 'Follow-up planned' : 'Follow-up date cleared', on ? `${on}${note ? ` — ${note}` : ''}` : null);
+        break;
+      }
       case 'pick_options': {
         // 4 Dec: the options that go to the customer with this version — saved, so preview, download, print and email all match
         if (!actor.fin.sellingView) throw forbidden();
@@ -972,13 +992,16 @@ export async function sendableOptions(actor: Actor, id: string, raw?: unknown) {
  * Only an approved (or sent / accepted) quotation that has not expired can go out, so a low-margin draft can't be sent by mistake.
  * 4 Dec: each line in its own currency with a total per currency (point 9); only the options picked to go out (point 10).
  */
-export async function customerCopy(actor: Actor, id: string, how: 'print' | 'excel' | 'pdf' = 'print', pick?: unknown) {
+export async function customerCopy(actor: Actor, id: string, how: 'print' | 'excel' | 'pdf' = 'print', pick?: unknown, preview = false) {
   if (!actor.fin.sellingView) throw forbidden('You need to see selling prices to print a quotation');
   const x = await load(actor, id);
-  if (!CUSTOMER_READY.includes(x.status))
+  // 8 Dec (point 4): a draft can be previewed (stamped DRAFT); an approved one whose validity ended can still be viewed (stamped).
+  // Emailing stays for live quotations only (can.email).
+  const draftPreview = preview && ['draft', 'pending_approval'].includes(x.status);
+  if (!CUSTOMER_READY.includes(x.status) && !draftPreview)
     throw new ApiError(409, 'QUOTE_NOT_READY', `Only an approved quotation can go to the customer. This one is "${qStatusName(x.status)}".`);
-  if (x.status !== 'accepted' && x.valid_until < today())
-    throw new ApiError(409, 'QUOTE_EXPIRED', 'The rates have expired. Change the validity date and approve again before sending.');
+  const stamp = draftPreview ? 'DRAFT — not approved yet. Not for the customer.'
+    : x.status !== 'accepted' && x.valid_until < today() ? `Validity ended on ${x.valid_until} — for reference only` : null;
   const { customerView } = await import('../lib/quoteView');
   const [extra, raw] = await Promise.all([
     one(`select c.name customer_name, c.address customer_address, c.trn customer_trn, c.contact_person customer_contact, u.full_name prepared_by, u.email prepared_by_email
@@ -1010,7 +1033,7 @@ export async function customerCopy(actor: Actor, id: string, how: 'print' | 'exc
   return {
     company, quote_no: x.quote_no, version_no: x.version_no ?? 1,
     revision: (x.version_no ?? 1) > 1 ? { no: x.version_no - 1, date: new Date(rev?.at ?? x.updated_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }) } : null, date: new Date(x.approved_at ?? x.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }),
-    valid_until: x.valid_until, currency: x.currency, status: x.status,
+    valid_until: x.valid_until, currency: x.currency, status: x.status, stamp,
     customer: { name: extra.customer_name, address: extra.customer_address, trn: extra.customer_trn, contact: extra.customer_contact },
     enquiry_reference: x.enquiry_reference, service_name: label(SERVICE_TYPES, x.service_type), direction_name: label(DIRECTIONS, x.direction),
     origin: x.origin, destination: x.destination, via, cargo_description: x.cargo_description, packages: x.packages,

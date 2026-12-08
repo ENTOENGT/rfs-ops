@@ -9,7 +9,7 @@
  * Any email from the agent, a rate saved by hand, a cancelled request, a confirmed / lost enquiry, or "Stop reminders" ends it.
  * Working hours: UAE, Monday to Friday, 09:00–18:00 Dubai time (the UAE weekend is Saturday and Sunday).
  */
-import { ApiError, Db, one, pool, q } from './db';
+import { Db, one, pool, q } from './db';
 import { PRE_CONFIRM } from '../lib/commercialRules';
 
 const DUBAI_OFFSET = 4 * 60;                               // minutes; the UAE has no summer time
@@ -68,14 +68,27 @@ export async function chaseSent(db: Db, requestId: string, reminder: boolean) {
   else await db.query(`update vendor_requests set chase_from = coalesce(chase_from, now()) where id = $1 and service = 'rate'`, [requestId]);
 }
 
-/** May reminder n be sent now? (Only when it is due — never twice, never a third.) */
-export async function reminderAllowed(requestId: string, db?: Db) {
+/**
+ * 8 Dec (point 2): a reminder sent by a person is never blocked by the automatic 2h / 3h schedule. Returns its number (every
+ * reminder to this agent on this request, by hand or due, counts) and whether it is the due automatic one — only that one
+ * moves the automatic sequence on; a reminder sent earlier by hand leaves the schedule as it is.
+ */
+export async function reminderFor(requestId: string, db?: Db) {
   const r = await one(`select r.status, r.chase_from, r.reminders_sent, r.reminder_due_told, r.reminders_off,
-      exists (select 1 from email_messages e where e.vendor_request_id = r.id and e.direction = 'in') replied
+      exists (select 1 from email_messages e where e.vendor_request_id = r.id and e.direction = 'in') replied,
+      (select count(*)::int from email_messages e where e.vendor_request_id = r.id and e.direction = 'out' and e.template_key = 'agent_reminder' and e.status = 'sent') sent_before
     from vendor_requests r where r.id = $1`, [requestId], db);
-  const st = r ? chaseState(r) : 'off';
-  if (st === 'done') throw new ApiError(409, 'REMINDERS_DONE', 'Two reminders were sent already — no more reminders for this request');
-  if (st !== 'due') throw new ApiError(409, 'REMINDER_NOT_DUE', r?.replied ? 'The agent has answered — no reminder needed' : r?.reminders_off ? 'Reminders are stopped for this request'
-    : r?.status !== 'requested' ? 'This request is no longer waiting for a rate' : 'A reminder is not due yet');
-  return r.reminders_sent + 1;
+  return { no: (r?.sent_before ?? 0) + 1, due: !!r && chaseState(r) === 'due' };
+}
+
+/** 8 Dec (point 3): a quotation follow-up planned for today (or missed) — the people handling the enquiry are told once. */
+export async function runQuoteFollowups() {
+  const rows = await q(`update quotations x set followup_told_on = (now() at time zone 'Asia/Dubai')::date
+     where x.next_followup_on <= (now() at time zone 'Asia/Dubai')::date and x.followup_told_on is null and x.status in ('approved', 'sent')
+       and x.deleted_at is null and x.job_file_id is not null
+     returning x.id, x.quote_no, x.job_file_id, x.followup_note`);
+  const { notifyGroup } = await import('./notify');
+  for (const r of rows) await notifyGroup(pool(), null, r.job_file_id, 'reminder_due', `Follow up quotation ${r.quote_no} with the customer${r.followup_note ? ` — ${r.followup_note}` : ''}`,
+    { quotationId: r.id, by: 'RFS CRM' });
+  return { told: rows.length };
 }

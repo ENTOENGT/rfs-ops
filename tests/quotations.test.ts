@@ -210,14 +210,14 @@ test('Customer copy (print / Excel): only once approved, selling only — never 
   assert.ok(!cells.some((v) => /cost|margin/i.test(v) || v === '1000' || v === '350.5'), 'Excel has no cost or margin');
   const ev = (await qt.getQuotation(sales, x.id)).events.map((e: any) => e.title);
   assert.ok(ev.includes('Customer copy opened for print / PDF') && ev.includes('Customer copy downloaded (Excel)'));
-  // nobody without selling view gets a copy, and expired rates can't go out
+  // nobody without selling view gets a copy; an expired one stays readable, stamped "for reference only" (8 Dec brief)
   await rejects(qt.customerCopy(cs, x.id), 'FORBIDDEN');
   await q('update quotations set valid_until = $2 where id = $1', [x.id, D(-1)]);
-  await rejects(qt.customerCopy(sales, x.id), 'QUOTE_EXPIRED');
+  assert.match((await qt.customerCopy(sales, x.id)).stamp ?? '', /for reference only/);
 });
 
 // ---------------------------------------------------------------- multi-currency (migration 023)
-test('quotations can be in AED, USD, EUR, INR or CNY; exchange rates live in Settings', async () => {
+test('quotations can be in AED, USD, EUR, INR, CNY or GBP; exchange rates live in Settings', async () => {
   const { fxRate } = await import('../src/lib/currency');
   assert.equal(fxRate('USD', 'AED', { USD: 3.6725 }), 3.6725);
   assert.equal(fxRate('AED', 'USD', { USD: 3.6725 }), 0.272294);
@@ -226,11 +226,11 @@ test('quotations can be in AED, USD, EUR, INR or CNY; exchange rates live in Set
   const usd = await qt.createQuotation(sales, quote({ currency: 'usd' }));
   assert.equal((await qt.getQuotation(sales, usd.id)).currency, 'USD');
   assert.equal((await qt.getQuotation(sales, (await qt.createQuotation(sales, quote())).id)).currency, 'AED', 'default: the company currency');
-  await rejects(qt.createQuotation(sales, quote({ currency: 'GBP' })), 'VALIDATION', /AED, USD, EUR, INR or CNY/);
+  await rejects(qt.createQuotation(sales, quote({ currency: 'XYZ' })), 'VALIDATION', /AED, USD, EUR, INR, CNY or GBP/);
   const e = await qt.updateQuotation(sales, usd.id, { currency: 'CNY' });
   assert.equal(e.currency, 'CNY');
   await saveSettings(admin, { fx_EUR: '4.05', fx_CNY: '', currency: 'AED' });
   assert.equal(Number((await one("select value from settings where key = 'fx_EUR'")).value), 4.05);
   await rejects(saveSettings(admin, { fx_INR: '-1' }), 'VALIDATION', /INR rate/);
-  await rejects(saveSettings(admin, { currency: 'GBP' }), 'VALIDATION');
+  await rejects(saveSettings(admin, { currency: 'XYZ' }), 'VALIDATION');
 });

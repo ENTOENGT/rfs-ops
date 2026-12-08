@@ -22,7 +22,7 @@ import { jobNoProblem } from '../lib/requestRules';
 import { DIRECTIONS, MODES, JF_STATUSES, INCOTERMS, jfStatusName, jfStatusColor, label, milestonePlan, qStatusName, qStatusColor } from '../lib/jobfileRules';
 import { normContainer } from './pro';
 import { stageName, stageColor, nextAction, divisionName, directionOfDivision, PRE_CONFIRM, STAGE_ORDER } from '../lib/commercialRules';
-import { isCurrency } from '../lib/currency';
+import { isCurrency, currencyList } from '../lib/currency';
 import { FIELD_LABEL, incotermMissing, incotermRequired } from '../lib/incotermRules';
 import { CargoLine, cargoTotals, dimsRequired, lineCbm, lineProblem } from '../lib/cargoRules';
 
@@ -159,7 +159,7 @@ const FIELDS: Record<string, { label: string; parse: (v: unknown) => unknown }> 
   named_place: { label: 'Handover place', parse: (v) => txt(v, 300) },
   delivery_address: { label: 'Delivery address', parse: (v) => txt(v, 500) }, delivery_contact: { label: 'Delivery contact', parse: (v) => txt(v, 160) },
   cargo_value: { label: 'Cargo value', parse: (v) => num(v, 'Cargo value') },
-  cargo_value_currency: { label: 'Cargo value currency', parse: (v) => { const c = String(txt(v, 3) ?? '').toUpperCase(); if (c && !isCurrency(c)) throw bad('Cargo value currency: AED, USD, EUR, INR or CNY'); return c || null; } },
+  cargo_value_currency: { label: 'Cargo value currency', parse: (v) => { const c = String(txt(v, 3) ?? '').toUpperCase(); if (c && !isCurrency(c)) throw bad(`Cargo value currency: ${currencyList()}`); return c || null; } },
   etd: { label: 'ETD', parse: (v) => day(v, 'ETD') }, eta: { label: 'ETA', parse: (v) => day(v, 'ETA') },
   atd: { label: 'Actual departure', parse: (v) => day(v, 'Actual departure') }, ata: { label: 'Actual arrival', parse: (v) => day(v, 'Actual arrival') },
   packages: { label: 'Packages', parse: (v) => num(v, 'Packages', true) },

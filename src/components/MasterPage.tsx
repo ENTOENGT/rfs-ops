@@ -114,6 +114,21 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q, entity, page, JSON.stringify(flt)]);
   useEffect(() => { setPage(1); }, [q]);
   const pages = data ? Math.max(1, Math.ceil(data.total / size)) : 1;
+  // 8 Dec (point 1): the list as it is filtered now (all pages) — Excel or CSV
+  const [exporting, setExporting] = useState('');
+  const exportAs = async (format: 'xlsx' | 'csv') => {
+    setExporting(format); setMsg(null);
+    try {
+      const res = await fetch(`/api/masters/${entity}?${new URLSearchParams({ q, format, ...Object.fromEntries(Object.entries(flt).filter(([, v]) => v)) })}`, { credentials: 'same-origin' });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error?.message ?? 'The export could not be made'); }
+      const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `${d.title}.${format}`);
+      const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const n = Number(res.headers.get('x-row-count') ?? 0);
+      setMsg({ t: 'ok', m: `Exported ${n.toLocaleString()} ${n === 1 ? d.singular : d.title.toLowerCase()}${Object.values(flt).some(Boolean) || q ? ' (with your filters)' : ''} — ${name}` });
+    } catch (e: any) { setMsg({ t: 'err', m: e.message }); }
+    setExporting('');
+  };
   const remove = async (r: any) => {
     if (!confirm(`Remove ${r[d.fields[0].key]}? It stays on past jobs.`)) return;
     try { await api(`/api/masters/${entity}/${r.id}`, { method: 'DELETE' }); setMsg({ t: 'ok', m: 'Removed' }); load(); reloadLookups(); }
@@ -154,6 +169,10 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
         {entity === 'vendors' && <label className="check small"><input type="checkbox" checked={flt.preferred === '1'} onChange={(e) => setF1('preferred', e.target.checked ? '1' : '')} /> Preferred agents</label>}
         <select aria-label="Active" value={flt.active ?? ''} onChange={(e) => setF1('active', e.target.value)}><option value="">Active and inactive</option><option value="1">Active only</option><option value="0">Inactive only</option></select>
         {(Object.values(flt).some(Boolean) || q) && <button type="button" className="linkish small" onClick={() => { setFlt({}); setQ(''); setPage(1); }}>Clear filters</button>}
+        <span className="spacer" />
+        <span className="small muted">Export{Object.values(flt).some(Boolean) || q ? ' what is shown' : ''}:</span>
+        <button type="button" className="btn small" disabled={!!exporting} onClick={() => exportAs('xlsx')}>{exporting === 'xlsx' ? 'Exporting…' : 'Excel'}</button>
+        <button type="button" className="btn small" disabled={!!exporting} onClick={() => exportAs('csv')}>{exporting === 'csv' ? 'Exporting…' : 'CSV'}</button>
       </div>}
       {msg && <div className={`msg ${msg.t}`}>{msg.m}</div>}
       <div className="panel flush"><div className="table-wrap"><table className="t">

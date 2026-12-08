@@ -62,7 +62,7 @@ async function checkRefs(d: MasterDef, values: Record<string, unknown>) {
 // migration 047: "x.manage" = everything; "x.create" / "x.edit" / "x.delete" / "x.view" = that action only
 const may = (a: Actor, d: MasterDef, act: 'view' | 'create' | 'edit' | 'delete') => a.isSuperAdmin || canDo(a.has, d.perm, act);
 
-export async function listMaster(actor: Actor, key: string, p: Record<string, string>) {
+export async function listMaster(actor: Actor, key: string, p: Record<string, string>, maxRows = 500) {
   const d = def(key);
   if (!actor.has('jobs.view') && !may(actor, d, 'view')) throw forbidden();
   if (d.costly && !may(actor, d, 'view') && !actor.fin.buyingView) throw forbidden();
@@ -94,7 +94,7 @@ export async function listMaster(actor: Actor, key: string, p: Record<string, st
     if (vend && p.mode?.trim()) where += ` and exists (select 1 from agent_coverage a where a.vendor_id = e.id and (cardinality(a.modes) = 0 or ${add(p.mode.trim())} = any(a.modes)))`;
     if (vend && p.preferred === '1') where += ' and exists (select 1 from agent_coverage a where a.vendor_id = e.id and a.priority = 1)';
   }
-  const size = Math.min(Math.max(Number(p.page_size) || 50, 1), 500);
+  const size = Math.min(Math.max(Number(p.page_size) || 50, 1), maxRows);
   const page = Math.max(Number(p.page) || 1, 1);
   const cols = ['e.id', ...d.fields.map((f) => `e.${f.key}`), d.joinCols].filter(Boolean).join(', ');
   const rows = await q(`select ${cols}, count(*) over() _total from ${d.table} e ${d.joins ?? ''} ${where}
@@ -230,4 +230,44 @@ export async function deleteMaster(actor: Actor, key: string, id: string) {
     await audit(c, actor, { entity_type: d.key, entity_id: id, action: `${cap(d.singular)} removed` });
   });
   return { ok: true };
+}
+
+/**
+ * 8 Dec (point 1): Customers / Vendors to Excel or CSV — exactly the rows the page shows with its filters and search (all
+ * pages), under the same access rules (a Salesman gets only their own customers). One row per record.
+ */
+export async function exportMaster(actor: Actor, key: string, p: Record<string, string>, format: string) {
+  if (key !== 'customers' && key !== 'vendors') throw bad('Only customers and vendors can be exported');
+  const d = def(key);
+  const list = await listMaster(actor, key, { ...p, page: '1', page_size: '20000' }, 20000);
+  const ids = list.rows.map((r: any) => r.id);
+  // who handles each customer / where each vendor works — the people and coverage, as text
+  const extra = new Map<string, string>(
+    key === 'customers' ? (await q(`select s.customer_id id, string_agg(u.full_name || case when s.is_main then ' (main)' else '' end, ', ' order by s.is_main desc, u.full_name) t
+        from customer_salesmen s join users u on u.id = s.user_id where s.removed_at is null and s.customer_id = any($1) group by s.customer_id`, [ids])).map((r: any) => [r.id, r.t])
+    : (await q(`select a.vendor_id id, string_agg(distinct coalesce(a.country_code, a.port_code, rg.name, '') || case when cardinality(a.modes) > 0 then ' (' || array_to_string(a.modes, '/') || ')' else '' end
+          || case when a.priority = 1 then ' ★' else '' end, ', ') t
+        from agent_coverage a left join regions rg on rg.id = a.region_id where a.vendor_id = any($1) group by a.vendor_id`, [ids])).map((r: any) => [r.id, r.t]));
+  await (await import('./ports')).ensurePortsLoaded();                     // the country names (loaded once)
+  const countries = new Map<string, string>((await q('select code, name from countries')).map((r: any) => [r.code, r.name]));
+  const fields = d.fields.filter((f) => !['longtext'].includes(f.type) || ['address', 'remarks'].includes(f.key));
+  const head = [...fields.map((f) => f.label), key === 'customers' ? 'Salesman' : 'Covers (★ preferred)'];
+  const cell = (f: any, v: any) => v === null || v === undefined ? '' : f.type === 'bool' ? (v ? 'Active' : 'Inactive') : f.type === 'country' ? countries.get(v) ?? v
+    : f.options ? (f.options.find((o: any) => o.value === v)?.label ?? v) : Array.isArray(v) ? v.join(', ') : String(v);
+  const rows = list.rows.map((r: any) => [...fields.map((f) => cell(f, r[f.key])), extra.get(r.id) ?? '']);
+  const base = `${d.title} ${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' })}`;
+  if (format === 'csv') {
+    const esc = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const text = [head, ...rows].map((r) => r.map((v) => esc(String(v))).join(',')).join('\r\n');
+    return { body: Buffer.from('\ufeff' + text, 'utf8'), type: 'text/csv; charset=utf-8', name: `${base}.csv`, count: rows.length };
+  }
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook(); wb.creator = 'RFS CRM';
+  const ws = wb.addWorksheet(d.title, { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.addRow(head).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A5F' } };
+  for (const r of rows) ws.addRow(r);
+  ws.columns.forEach((c, i) => { c.width = Math.min(60, Math.max(12, head[i].length + 2, ...rows.slice(0, 500).map((r) => String(r[i] ?? '').length + 2))); });
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: head.length } };
+  return { body: Buffer.from(await wb.xlsx.writeBuffer()), type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', name: `${base}.xlsx`, count: rows.length };
 }

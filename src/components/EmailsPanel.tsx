@@ -18,6 +18,7 @@ export function EmailsPanel({ d, onSaved }: { d: any; onSaved?: () => void }) {
   const [msg, setMsg] = useState<{ ok?: string; err?: string }>({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [thread, setThread] = useState('all');
   const load = () => api(`/api/job-files/${d.id}/emails`).then(setE).catch((x) => setMsg({ err: x.message }));
   useEffect(() => { load(); }, [d.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!e) return null;
@@ -44,22 +45,32 @@ export function EmailsPanel({ d, onSaved }: { d: any; onSaved?: () => void }) {
   };
   const openDoc = (docId: string) => window.open(`/api/jf-files/${docId}`, '_blank');
   const copy = async () => { try { await navigator.clipboard.writeText(e.thread_subject); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* select by hand */ } };
+  const key = (m: any) => (m.thread_vendor_id ? `v:${m.thread_vendor_id}` : 'customer');
+  const threads: [string, string, number][] = [];
+  for (const m of e?.rows ?? []) { const k = key(m), t = threads.find((x) => x[0] === k); if (t) t[2]++; else threads.push([k, m.thread_vendor ?? 'Customer', 1]); }
+  threads.sort((a, b) => (a[0] === 'customer' ? -1 : b[0] === 'customer' ? 1 : a[1].localeCompare(b[1])));
+  const shown = thread === 'all' ? e?.rows ?? [] : [...(e?.rows ?? [])].filter((m: any) => key(m) === thread).reverse();
   return (
     <div className="panel"><h2>Emails</h2>
       <p className="small" style={{ marginTop: 0 }}>Email subject for this shipment: <b className="mono">{e.thread_subject}</b>{' '}
         <button className="linkish" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></p>
       {msg.err && <div className="msg err small">{msg.err}</div>}{msg.ok && <div className="msg ok small">{msg.ok}</div>}
       {e.rows.length === 0 && <p className="muted small">No emails yet. Emails made with the Email button appear here, and you can add any email saved from Outlook.</p>}
-      {e.rows.map((m: any) => <div key={m.id} className="email-row" style={{ borderTop: '1px solid var(--line-soft)', padding: '8px 0' }}>
+      {/* 8 Dec (point 6F): the customer's conversation and each vendor's, kept apart; one picked shows oldest first, like a thread */}
+      {threads.length > 1 && <div className="chips" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0 8px' }}>
+        {[['all', `All (${e.rows.length})`], ...threads.map(([k, n, c]) => [k, `${n} (${c})`])].map(([k, n]) =>
+          <button key={k} type="button" className={`btn small${thread === k ? ' primary' : ''}`} onClick={() => setThread(k)}>{n}</button>)}</div>}
+      {shown.map((m: any) => <div key={m.id} className="email-row" style={{ borderTop: '1px solid var(--line-soft)', padding: '8px 0' }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
           <span className={`badge ${m.direction === 'in' ? '' : 'outline'}`} style={m.direction === 'in' ? { background: '#2B6CB0' } : undefined}>
-            {m.direction === 'in' ? 'Received' : m.status === 'prepared' ? 'Prepared' : 'Sent'}</span>
+            {m.direction === 'in' ? 'Received' : m.status === 'prepared' ? 'Prepared' : m.status === 'failed' ? 'Not sent' : 'Sent'}</span>
+          {thread === 'all' && <span className="muted small">{m.thread_vendor ? `Vendor: ${m.thread_vendor}` : 'Customer'}</span>}
           <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{m.subject ?? '(no subject)'}</b>
           <span className="spacer" /><span className="muted small">{fmtDateTime(m.sent_at ?? m.created_at)}</span>
         </div>
         <div className="small muted">{m.direction === 'in' ? `From ${m.from_name ? `${m.from_name} <${m.from_addr}>` : m.from_addr ?? '—'}` : `By ${m.from_name ?? m.created_by_name}`}
           {m.to_addrs && ` · to ${m.to_addrs}`}{m.cc_addrs && ` · cc ${m.cc_addrs}`}
-          {m.template_key && ` · ${emailTemplateName(m.template_key)}`}{m.request_no && ` · ${m.request_no}`}{m.quote_no && ` · ${m.quote_no}`}</div>
+          {m.template_key && ` · ${emailTemplateName(m.template_key)}`}{m.request_no && ` · ${m.request_no}`}{m.quote_no && ` · ${m.quote_no}${m.quote_version > 1 ? ` (rev. ${m.quote_version - 1})` : ''}`}</div>
         <div className="small" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 2 }}>
           {m.body_excerpt && <button className="linkish" onClick={() => setOpenId(openId === m.id ? null : m.id)}>{openId === m.id ? 'Hide text' : 'Show text'}</button>}
           {m.document_id && <button className="linkish" onClick={() => openDoc(m.document_id)}>Open email file</button>}

@@ -10,7 +10,7 @@ import { checkJobNo, getJob, usersWithPermission } from './jobs';
 import { canMove } from './transitions';
 import { jobNoProblem, phoneProblem } from '../lib/requestRules';
 import { jobScope } from './scope';
-import { isCurrency } from '../lib/currency';
+import { isCurrency, currencyList, newCurrencyOk, setExtraCurrencies } from '../lib/currency';
 import { parseTracking } from '../lib/tracking';
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -372,7 +372,7 @@ const SETTINGS: Record<string, (v: any) => unknown> = {
     return list;
   },
   company_name: (v) => { const s = String(v ?? '').trim(); if (!s || s.length > 120) throw bad('Company name is required'); return s; },
-  currency: (v) => { const s = String(v ?? '').trim().toUpperCase(); if (!isCurrency(s)) throw bad('Currency: AED, USD, EUR, INR or CNY'); return s; },
+  currency: (v) => { const s = String(v ?? '').trim().toUpperCase(); if (!isCurrency(s)) throw bad(`Currency: ${currencyList()}`); return s; },
   vat_rate: (v) => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 100) throw bad('VAT rate must be between 0 and 100'); return n; },
   job_number_prefix: (v) => { const s = String(v ?? '').trim(); if (!/^[A-Za-z0-9-_/]{1,10}$/.test(s)) throw bad('Job prefix: up to 10 letters, numbers or - _ /'); return s; },
   timezone: (v) => { const s = String(v ?? ''); try { new Intl.DateTimeFormat('en', { timeZone: s }); } catch { throw bad('Unknown timezone'); } return s; },
@@ -393,25 +393,43 @@ const SETTINGS: Record<string, (v: any) => unknown> = {
   company_trn: (v) => { const s = String(v ?? '').trim(); if (s.length > 30) throw bad('TRN: up to 30 characters'); return s; },
   quote_vat_note: (v) => { const s = String(v ?? '').trim(); if (s.length > 300) throw bad('VAT note: up to 300 characters'); return s; },
   // multi-currency: 1 unit = x AED (blank = not set; then people type the rate themselves)
-  ...Object.fromEntries(['USD', 'EUR', 'INR', 'CNY'].map((c) => [`fx_${c}`, (v: any) => {
-    if (v === '' || v === null || v === undefined) return null;
-    const n = Number(v); if (!Number.isFinite(n) || n <= 0 || n > 100000) throw bad(`${c} rate: a number more than 0 (how many AED for 1 ${c})`); return n; }])),
-  // 6 Dec: buying and selling rates for imports and exports (blank = the general rate above)
-  ...Object.fromEntries((['import', 'export'] as const).flatMap((d) => (['buy', 'sell'] as const).flatMap((sd) => ['USD', 'EUR', 'INR', 'CNY'].map((c) => [`fx_${d}_${sd}_${c}`, (v: any) => {
-    if (v === '' || v === null || v === undefined) return null;
-    const n = Number(v); if (!Number.isFinite(n) || n <= 0 || n > 100000) throw bad(`${d === 'import' ? 'Import' : 'Export'} ${sd === 'buy' ? 'buying' : 'selling'} ${c} rate: a number more than 0 (AED for 1 ${c})`); return n; }])))),
+  // 8 Dec: currencies added by the company — [[code, name], …]; built-in ones are always there
+  extra_currencies: (v) => {
+    const l = (Array.isArray(v) ? v : []).map((x: any) => [String(x?.[0] ?? x?.code ?? '').trim().toUpperCase(), String(x?.[1] ?? x?.name ?? '').trim()]);
+    for (const [c, n] of l) {
+      if (!newCurrencyOk(c)) throw bad(`Currency code "${c}": 3 letters (like SAR or JPY), not one already in the list`);
+      if (!n || n.length > 40) throw bad(`${c}: give the currency's name (up to 40 characters)`);
+    }
+    if (new Set(l.map(([c]) => c)).size !== l.length) throw bad('A currency is in the list twice');
+    if (l.length > 30) throw bad('Up to 30 added currencies');
+    return l;
+  },
   quote_validity_days: (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 365) throw bad('Quotation validity must be 1–365 days'); return n; },
 };
+/** Exchange rates, 1 unit = x AED (blank = not set): fx_USD, and 6 Dec buying / selling for imports / exports, fx_import_buy_USD … (blank = the general rate). */
+function fxKey(k: string) {
+  const m = /^fx_(?:(import|export)_(buy|sell)_)?([A-Z]{3})$/.exec(k);
+  if (!m || m[3] === 'AED' || !isCurrency(m[3])) return null;
+  const [, d, sd, c] = m;
+  return (v: any) => {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0 || n > 100000) throw bad(`${d ? `${d === 'import' ? 'Import' : 'Export'} ${sd === 'buy' ? 'buying' : 'selling'} ` : ''}${c} rate: a number more than 0 (how many AED for 1 ${c})`);
+    return n;
+  };
+}
 export async function getSettings(actor: Actor) {
   requirePerm(actor, 'settings.manage');
-  const rows = await q('select key, value from settings where key = any($1)', [Object.keys(SETTINGS)]);
+  const rows = await q(`select key, value from settings where key = any($1) or key like 'fx\\_%'`, [Object.keys(SETTINGS)]);
   const statuses = await q('select code, name, color, stage, sort_order, is_system, is_active from job_statuses order by sort_order');
   const transitions = await q('select from_code, to_code from status_transitions');
   return { settings: Object.fromEntries(rows.map((r) => [r.key, r.value])), statuses, transitions };
 }
 export async function saveSettings(actor: Actor, b: any) {
   requirePerm(actor, 'settings.manage');
-  const vals = Object.entries(b ?? {}).filter(([k]) => SETTINGS[k]).map(([k, v]) => [k, SETTINGS[k](v)] as const);
+  // the added currencies first, so their exchange rates in the same save are accepted
+  if (b?.extra_currencies !== undefined) setExtraCurrencies(SETTINGS.extra_currencies(b.extra_currencies));
+  const vals = Object.entries(b ?? {}).filter(([k]) => SETTINGS[k] || fxKey(k)).map(([k, v]) => [k, (SETTINGS[k] ?? fxKey(k)!)(v)] as const);
   await tx(async (c) => {
     for (const [k, v] of vals) {
       const old = await one('select value from settings where key = $1', [k], c);
