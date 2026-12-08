@@ -560,7 +560,7 @@ async function createQuotationRow(actor: Actor, b: any) {
     if (vals.job_file_id) {
       const { event } = await import('./jobfiles');
       await event(c, actor, vals.job_file_id as string, { kind: 'link', title: `Quotation ${x.quote_no} prepared` });
-      await cm.setStage(c, actor, vals.job_file_id as string, 'quotation_draft', { back: true });
+      await cm.quoteStage(c, actor, vals.job_file_id as string);
     }
     const warnings = await cheaperWarnings(lines, c);
     for (const w of warnings) await evt(c, actor, x.id, 'Dearer vendor rate used', w);
@@ -612,7 +612,7 @@ export async function updateQuotation(actor: Actor, id: string, b: any) {
     if (x.status !== 'draft') {
       await c.query(`update quotations set status = 'draft', approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
         salesman_decided_at = null, needs_manager = false where id = $1`, [id]);
-      if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
+      if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
       await evt(c, actor, id, 'Changed — back to draft', 'Send it for approval again before it goes to the customer');
     } else await evt(c, actor, id, 'Quotation changed');
     await refreshSearch(c, id);
@@ -690,7 +690,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
           await evt(c, actor, id, 'Sent for approval', [needSalesman && 'to the Salesman', needManager && 'to a manager'].filter(Boolean).join(' and ') + ` (${why})` + lossNote);
           if (needSalesman) await notify(c, x.salesman_id, 'quote.approval', `Quotation ${x.quote_no} needs your approval${lossNote ? ' (LOSS)' : ''}`, id);
           if (needManager) await notifyApprovers(c, actor, x);
-          if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'pending_approval'); }
+          if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         } else {
           await set('approved', ', approved_by = $3, approved_at = now()', [actor.id]);
           await evt(c, actor, id, low ? `Approved (made by an approver; ${why})` + lossNote : `Approved — inside the approval cap (margin ${min}% or more, AED ${sMax.toLocaleString('en-US')} or less)`);
@@ -712,25 +712,24 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await c.query('update quotations set salesman_decision = $2, salesman_decided_by = $3, salesman_decided_at = now(), salesman_note = $4 where id = $1', [id, decision, actor.id, reason]);
         if (x.job_file_id) await (await import('./notify')).notifyGroup(c, actor, x.job_file_id, decision === 'approved' ? 'quotation_approved' : decision === 'returned' ? 'quotation_returned' : 'quotation_rejected',
           `${x.quote_no} by the Salesman${reason ? `: ${reason}` : ''}`, { quotationId: id, also: [x.created_by] });
-        const { setStage } = await import('./commercial');
         if (decision === 'approved') {
           if (!x.needs_manager || x.approved_by) {
             await set('approved', x.approved_by ? '' : ', approved_by = $3, approved_at = now()', x.approved_by ? [] : [actor.id]);
             await evt(c, actor, id, 'Approved by the Salesman' + by, reason);
             await snapshot(c, actor, x, 'approved');
             await notify(c, x.created_by, 'quote.approved', `Quotation ${x.quote_no} approved — send it to the customer`, id);
-            if (x.job_file_id) await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true });
+            if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
           } else await evt(c, actor, id, 'Approved by the Salesman' + by + ' — waiting for a manager (low margin)', reason);
         } else if (decision === 'returned') {
           await set('draft', ', decline_reason = $3, approved_by = null, approved_at = null', [reason]);
           await evt(c, actor, id, 'Returned for revision by the Salesman' + by, reason);
           await notify(c, x.created_by, 'quote.returned', `Quotation ${x.quote_no} returned for revision`, id);
-          if (x.job_file_id) await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true });
+          if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         } else {
           await set('cancelled', ', decline_reason = $3', [`Rejected by the Salesman: ${reason}`]);
           await evt(c, actor, id, 'Rejected by the Salesman' + by, reason);
           await notify(c, x.created_by, 'quote.rejected', `Quotation ${x.quote_no} was rejected by the Salesman`, id);
-          if (x.job_file_id) await setStage(c, actor, x.job_file_id, 'rates_received', { back: true });
+          if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         }
         break;
       }
@@ -747,7 +746,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         if (x.job_file_id) await (await import('./notify')).notifyGroup(c, actor, x.job_file_id, 'quotation_approved', x.quote_no, { quotationId: id, also: [x.created_by] });
         await snapshot(c, actor, x, 'approved');
         await c.query('insert into notifications (user_id, type, title, quotation_id) values ($1,$2,$3,$4)', [x.created_by, 'quote.approved', `Quotation ${x.quote_no} approved`, id]);
-        if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
+        if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         break;
       case 'reject_approval': {
         need('quotes.approve'); from('pending_approval');
@@ -755,14 +754,14 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await set('draft', ', decline_reason = $3, salesman_decision = null, salesman_decided_by = null, salesman_decided_at = null, approved_by = null, approved_at = null', [reason]);
         await evt(c, actor, id, 'Not approved — back to draft', reason);
         if (x.job_file_id) await (await import('./notify')).notifyGroup(c, actor, x.job_file_id, 'quotation_returned', `${x.quote_no} not approved by a manager: ${reason}`, { quotationId: id, also: [x.created_by] });
-        if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
+        if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         await c.query('insert into notifications (user_id, type, title, quotation_id) values ($1,$2,$3,$4)', [x.created_by, 'quote.rejected', `Quotation ${x.quote_no} was not approved`, id]);
         break;
       }
       case 'send': need('quotes.edit'); from('approved');
         if (expired) throw new ApiError(409, 'QUOTE_EXPIRED', 'The rates have expired. Change the validity date and approve again.');
         await set('sent', ', sent_at = now()'); await evt(c, actor, id, 'Marked as sent to the customer', txt(b.note, 300));
-        if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'sent_to_customer', { back: true }); }
+        if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         break;
       case 'pick_options': {
         // 4 Dec: the options that go to the customer with this version — saved, so preview, download, print and email all match
@@ -787,7 +786,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
           salesman_decided_at = null, needs_manager = false, sent_at = null`);
         await evt(c, actor, id, `Revised — version ${x.version_no + 1} opened`, reason);
         if (x.job_file_id) await (await import('./notify')).notifyGroup(c, actor, x.job_file_id, 'quotation_revised', `${x.quote_no} version ${x.version_no + 1}: ${reason}`, { quotationId: id });
-        if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
+        if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         break;
       }
       case 'match_target': {
@@ -808,7 +807,7 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
         await set('draft', `, version_no = version_no + 1, approved_by = null, approved_at = null, salesman_decision = null, salesman_decided_by = null,
           salesman_decided_at = null, needs_manager = false, sent_at = null`);
         await evt(c, actor, id, `Customer's target matched — revision ${x.version_no} (version ${x.version_no + 1})`, `${m.line}: ${m.from} → ${m.to} (${m.cut < 0 ? `raised by ${x.currency} ${-m.cut}` : `${x.currency} ${m.cut} off our margin`})`);
-        if (x.job_file_id) { const { setStage } = await import('./commercial'); await setStage(c, actor, x.job_file_id, 'quotation_draft', { back: true }); }
+        if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);
         break;
       }
       case 'response': {
@@ -889,7 +888,9 @@ export async function quotationAction(actor: Actor, id: string, b: any) {
       case 'cancel': {
         need('quotes.cancel'); from('draft', 'pending_approval', 'approved', 'sent');
         const reason = txt(b.reason, 500); if (!reason) throw bad('Give a reason');
-        await set('cancelled', ', decline_reason = $3', [reason]); await evt(c, actor, id, 'Cancelled', reason); break;
+        await set('cancelled', ', decline_reason = $3', [reason]); await evt(c, actor, id, 'Cancelled', reason);
+        if (x.job_file_id) await (await import('./commercial')).quoteStage(c, actor, x.job_file_id);   // 8 Dec: the other quotations decide
+        break;
       }
       default: throw bad('Unknown action');
     }

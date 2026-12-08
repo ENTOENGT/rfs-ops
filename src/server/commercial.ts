@@ -72,6 +72,19 @@ export async function setStage(db: Db, actor: Actor | null, fileId: string, to: 
   if (to === 'customer_confirmed') await (await import('./handlers')).assignCsOnConfirm(db, actor, fileId);
 }
 
+/**
+ * 8 Dec: the enquiry's stage follows its MOST ADVANCED live quotation. A new, reworked, rejected or cancelled quotation never
+ * pulls the enquiry back while another one is still with the customer (sent) or waiting for approval.
+ */
+export async function quoteStage(db: Db, actor: Actor | null, fileId: string) {
+  const r = await one(`select bool_or(status = 'sent') sent, bool_or(status = 'pending_approval') pend, count(*)::int n from quotations
+    where job_file_id = $1 and deleted_at is null and status in ('draft', 'pending_approval', 'approved', 'sent')`, [fileId], db);
+  const cur = (await one('select stage from job_files where id = $1', [fileId], db))?.stage;
+  const to = r.sent ? 'sent_to_customer' : r.pend ? 'pending_approval' : r.n ? 'quotation_draft'
+    : ['quotation_draft', 'pending_approval', 'sent_to_customer'].includes(cur) ? 'rates_received' : null;   // none left: back to the rates
+  if (to) await setStage(db, actor, fileId, to, { back: true });
+}
+
 // ------------------------------------------------------------ customers: who may use which
 export const restrictedCustomers = (a: Actor) =>
   !a.isSuperAdmin && !a.has('customers.view_all') && ['sales', 'coordinator', 'agent_coordinator'].includes(a.role_code);

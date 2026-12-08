@@ -1,12 +1,9 @@
-RFS CRM - update 11 (the 17-point brief of 7 Dec)
+RFS CRM - update 12 (8 Dec): the pipeline no longer goes back when a quotation is cancelled
 
-Upload rfs-commit9-10.zip first if you have not yet. Then:
+Upload rfs-commit11.zip first if you have not yet. Then:
 
-Step 1. Supabase -> SQL Editor: paste the whole RUN-IN-SUPABASE.sql (in this zip), press Run.
-        It must say "Success". (It adds columns and one new table; nothing is deleted.)
-Step 2. Upload the other files to GitHub in ONE commit (same folders as in this zip).
-Step 3. Wait for Netlify to finish the deploy.
-Step 4. Settings -> Cargo size limits: the starting figures are marked "not verified".
-        Check them against your shipping lines' / airlines' spec sheets and set the date.
-Step 5. Customers and Vendors: add Country and City to the agents and customers you use most,
-        so the country picker and the filters find them.
+Step 1. Upload the files to GitHub in ONE commit (same folders as in this zip).
+Step 2. Wait for Netlify to finish the deploy.
+Step 3. Supabase -> SQL Editor: paste RUN-IN-SUPABASE.sql, press Run. It must say "Success".
+        This moves enquiries that were wrongly pulled back (like ENQ-IMP-26-00001) to the right stage again,
+        and writes "Stage corrected" in their history. Nothing is deleted.
