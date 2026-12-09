@@ -35,7 +35,7 @@ test('1. Agent rate request email: agent address, Job No., route, our reference,
   const d = await emailDraft(sales, { kind: 'vendor_request', id: reqId });
   assert.deepEqual(d.recipients.map((r) => [r.email, r.picked]), [['raj@msc.example', true]]);
   // Part G1: one subject for the whole shipment, Enquiry Ref first
-  assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali$/);
+  assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali( – Our ref\. VR-\d+)?$/);
   assert.equal(d.template?.key, 'liner_rate_request', 'a shipping line gets the liner template');
   assert.match(d.body, /^Dear Raj,/);
   // 7 Dec (point 7): the ports on their own lines, with every other cargo detail
@@ -57,7 +57,7 @@ test('2. Quotation email: only when approved; selling prices only — the cost n
   await qt.quotationAction(sales, quoteId, { action: 'submit' });
   const d = await emailDraft(sales, { kind: 'quotation', id: quoteId });
   assert.deepEqual(d.recipients.map((r) => [r.email, r.picked]), [['omar@desert.ae', true], ['accounts@desert.ae', false], ['info@desert.ae', false]]);
-  assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali$/);
+  assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali( – Our ref\. VR-\d+)?$/);
   assert.match(d.body, /^Dear Omar,/);
   assert.ok(d.body.includes('• Ocean freight – AED 1,250.00 per container × 2 = AED 2,500.00'));  // 23 Nov: neater lines
   assert.ok(d.body.includes('Total: AED 2,500.00 (excluding VAT)'));
@@ -72,7 +72,7 @@ test('3. Job File update to the customer: chosen update, shipment details, missi
   await updateJobFile(sales, fileId, { carrier: 'MSC', vessel_flight: 'MSC AURORA', voyage: '123W', mbl_mawb: 'MSCU123', eta: D(12), etd: D(1) });
   const d = await emailDraft(sales, { kind: 'job_file', id: fileId, update: 'departed' });
   assert.equal(d.update, 'shipment_update:departed');
-  assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali$/);
+  assert.match(d.subject, /^\[ENQ-IMP-\d{2}-\d{5}\] \[SI-EM-1\] Shipment Update – Ningbo to Jebel Ali( – Our ref\. VR-\d+)?$/);
   for (const s of ['Your shipment has departed', 'Carrier / vessel: MSC · MSC AURORA · voy. 123W', 'BL no.: MSCU123', 'ETA:']) assert.ok(d.body.includes(s), s);
   const docs = await emailDraft(sales, { kind: 'job_file', id: fileId, update: 'documents_needed' });
   const missing = (await getJobFile(sales, fileId)).checklist.filter((c: any) => c.status === 'missing');

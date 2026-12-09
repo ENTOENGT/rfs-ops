@@ -11,6 +11,7 @@
  *
  * History: every prepared email and every saved .eml / .msg file is listed on the shipment's Emails tab.
  */
+import { partyFor, threadFor, threadOfEmail, Thread } from './threads';
 import { randomUUID } from 'crypto';
 import { Actor } from './auth';
 import { ApiError, bad, Db, forbidden, getSetting, one, q, tx, notFound } from './db';
@@ -31,7 +32,8 @@ export type Draft = { reminder_due?: boolean; file_notes?: string[]; upload_file
   /** 23 Nov: parts of the text sent as an HTML table instead (the quotation's charges) */ blocks?: { text: string; html: string }[];
   /** point 8 (1 Dec): the customer's documents offered with a rate request — the person unticks what should not go */ files?: { id: string; name: string; doc_type: string }[];
   /** 4 Dec (point 10): a quotation's route options — which were revised, which go out */ route_options?: any[]; picked?: string[]; version_no?: number;
-  /** 5 Dec: the missing details this email asks the customer for */ asked?: { key: string; label: string }[] };
+  /** 5 Dec: the missing details this email asks the customer for */ asked?: { key: string; label: string }[];
+  /** 9 Dec: the conversation this email continues (its subject is kept), or null for a new one */ thread?: { with: string; subject: string; count: number } | null };
 
 /**
  * Point 8: the shipment documents that came from the customer (attached to their emails, or saved as invoice / packing list /
@@ -298,7 +300,8 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
     // 8 Dec (point 2): a person may send a reminder at any time; only the due one moves the automatic 2h / 3h sequence on
     reminder = key === 'agent_reminder' ? await (await import('./chase')).reminderFor(r.id) : null;
     const vals = { ...(await shipmentVals(f, true)), VendorName: r.vendor_name, RequestNumber: r.request_no, ReminderNumber: reminder ? String(reminder.no) : null,
-      ThreadSubject: threadSubject(f) + (many && opt ? ` – ${routeLabel(opt)}` : ''),
+      // 9 Dec: each agent's conversation has its own subject from the start — the shipment's, plus our ref. of THIS rate request
+      ThreadSubject: threadSubject(f) + (many && opt ? ` – ${routeLabel(opt)}` : '') + ` – Our ref. ${r.request_no}`,
       RequestDetails: [many && optText ? `Please quote for this option only:\n${optText}` : null, r.description, `Our request no. ${r.request_no}`].filter(Boolean).join('\n\n'),
       RouteOption: opt ? routeLabel(opt) : null, CorrectionNotes: bl?.correction_notes ?? null, BLNumber: bl?.bl_no ?? f.mbl_mawb ?? f.hbl_hawb,
       NeededBy: r.needed_by ? `We need your ${r.service === 'rate' ? 'rate' : 'reply'} by ${D(r.needed_by)}.` : '',
@@ -597,8 +600,12 @@ export async function emailDraft(actor: Actor, p: Record<string, string>): Promi
   const fileId = ['job_file', 'enquiry_missing'].includes(p.kind) ? p.id
     : p.kind === 'clarify_customer' ? (await one('select job_file_id from scope_issues where id = $1', [p.id]))?.job_file_id ?? null
     : p.kind === 'quotation' ? (await one('select job_file_id from quotations where id = $1', [p.id]))?.job_file_id ?? null : null;
+  // 9 Dec: the conversation it continues — with whom, and its subject kept ("RE: " + the original), shown before sending
+  const t = await threadForSend(p.kind, p.id, d.recipients.filter((r) => r.picked && r.place !== 'cc').map((r) => r.email)).catch(() => null);
+  const thread = t ? { with: t.party === 'customer' ? 'the customer' : t.party === 'agent' ? (await one('select name from vendors where id = $1', [t.vendor_id]))?.name ?? 'the agent' : 'these people',
+    subject: `RE: ${t.subject}`, count: t.references.length } : null;
   // 7 Dec (point 8): files added by hand in the email box are saved on this enquiry
-  return { ...d, file_id: fileId, upload_file_id: await draftFileId(p.kind, p.id) };
+  return { ...d, ...(thread ? { subject: thread.subject } : {}), thread, file_id: fileId, upload_file_id: await draftFileId(p.kind, p.id) };
 }
 /**
  * 7 Dec (point 9): reply to an email on an enquiry from inside the CRM — usually the agent asking for something we did not send.
@@ -660,33 +667,21 @@ export async function emailPrepared(actor: Actor, b: any) {
  * before the agent answers, a second quotation option, a revision or a follow-up all stay in one thread. Kept apart:
  * the customer's conversation, and one per vendor (never mixed). The sender's mailbox is searched for these, newest first.
  */
-export async function threadMessages(kind: string, id: string): Promise<string[]> {
-  if (kind === 'reply') {                                                // 7 Dec: that email's own conversation
-    const e = await one('select message_id, job_file_id, vendor_request_id, conversation_id from email_messages where id = $1', [id]);
-    if (!e?.message_id) return [];
-    const same = e.conversation_id ? await q(`select message_id from email_messages where job_file_id = $1 and conversation_id = $2 and message_id is not null
-      and status in ('sent', 'received') order by coalesce(sent_at, created_at) desc limit 5`, [e.job_file_id, e.conversation_id]) : [];
-    return [...new Set([e.message_id, ...same.map((x: any) => x.message_id)])];   // that very email first: Reply answers what was clicked
-  }
-  const ids = (rows: any[]) => rows.map((x) => x.message_id as string);
-  const vendorKinds = ['vendor_request', 'vendor_missing', 'clarify_vendor'];
-  if (vendorKinds.includes(kind)) {
-    const vr = kind === 'clarify_vendor' ? (await one('select vendor_request_id id from scope_issues where id = $1', [id]))?.id : id;
-    const r = vr ? await one('select job_file_id, vendor_id from vendor_requests where id = $1', [vr]) : null;
-    if (!r?.job_file_id) return [];
-    return ids(await q(`select e.message_id from email_messages e join vendor_requests x on x.id = e.vendor_request_id
-      where e.job_file_id = $1 and x.vendor_id = $2 and e.message_id is not null and e.status in ('sent', 'received')
-      order by coalesce(e.sent_at, e.created_at) desc limit 5`, [r.job_file_id, r.vendor_id]));
-  }
-  const fileId = ['job_file', 'enquiry_missing'].includes(kind) ? id
-    : kind === 'quotation' ? (await one('select job_file_id from quotations where id = $1', [id]))?.job_file_id
-    : kind === 'clarify_customer' ? (await one('select job_file_id from scope_issues where id = $1', [id]))?.job_file_id : null;
-  if (!fileId) return [];
-  // the customer's conversation: never an email from, or to, a vendor
-  return ids(await q(`select e.message_id from email_messages e where e.job_file_id = $1 and e.vendor_request_id is null and e.message_id is not null
-      and e.status in ('sent', 'received')
-      and not exists (select 1 from vendors v where v.email is not null and v.email <> '' and (lower(v.email) = lower(e.from_addr) or lower(coalesce(e.to_addrs, '')) like '%' || lower(v.email) || '%'))
-      order by coalesce(e.sent_at, e.created_at) desc limit 5`, [fileId]));
+/**
+ * 9 Dec: the conversation this email continues — the one with the party it is sent TO on this enquiry: the customer, one agent
+ * (never another agent's, never the customer's), or the same other people. A reply continues the email clicked.
+ */
+export async function threadForSend(kind: string, id: string, to: string[]): Promise<Thread | null> {
+  if (kind === 'reply') return threadOfEmail(id);
+  let fileId: string | null = null, vr: string | null = null;
+  if (kind === 'vendor_request' || kind === 'vendor_missing') vr = id;
+  else if (kind === 'clarify_vendor') vr = (await one('select vendor_request_id from scope_issues where id = $1', [id]))?.vendor_request_id ?? null;
+  if (vr) fileId = (await one('select job_file_id from vendor_requests where id = $1', [vr]))?.job_file_id ?? null;
+  else if (kind === 'job_file' || kind === 'enquiry_missing') fileId = id;
+  else if (kind === 'quotation') fileId = (await one('select job_file_id from quotations where id = $1', [id]))?.job_file_id ?? null;
+  else if (kind === 'clarify_customer') fileId = (await one('select job_file_id from scope_issues where id = $1', [id]))?.job_file_id ?? null;
+  if (!fileId) return null;
+  return threadFor(fileId, await partyFor(fileId, to, vr), to);
 }
 
 /** The files that go with an email: the quotation PDF (unless unticked), a stored file, and the customer documents left ticked. */
@@ -738,8 +733,12 @@ export async function emailEml(actor: Actor, b: any) {
   const enc = (t: string) => (/^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.from(t).toString('base64')}?=`);
   const b64 = (buf: Buffer | string) => Buffer.from(buf).toString('base64').replace(/.{76}/g, '$&\r\n');
   const mix = `mix_${Date.now().toString(36)}`, alt = `alt_${Date.now().toString(36)}`;
+  // 9 Dec: opened in the email program, it still answers the thread (its subject, In-Reply-To and References)
+  const t = b.new_thread ? null : await threadForSend(b.kind, b.id, list(b.to)).catch(() => null);
   const head = [`To: ${list(b.to).join(', ')}`, ...(list(b.cc).length ? [`Cc: ${list(b.cc).join(', ')}`] : []),
-    `Subject: ${enc(String(b.subject ?? draft.subject).replace(/[\r\n]+/g, ' '))}`, 'X-Unsent: 1', 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${mix}"`];
+    `Subject: ${enc((t ? `RE: ${t.subject}` : String(b.subject ?? draft.subject)).replace(/[\r\n]+/g, ' '))}`,
+    ...(t ? [`In-Reply-To: ${t.earlier[0]}`, `References: ${[...new Set([...t.references, t.earlier[0]])].slice(-10).join(' ')}`] : []),
+    'X-Unsent: 1', 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${mix}"`];
   const parts = [`--${mix}`, `Content-Type: multipart/alternative; boundary="${alt}"`, '',
     `--${alt}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64(text),
     `--${alt}`, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', b64(`<html><body>${html}</body></html>`), `--${alt}--`,
@@ -758,7 +757,7 @@ export async function emailSend(actor: Actor, b: any) {
   try {
     sent = await sendMail(actor.id, { to: Array.isArray(b.to) ? b.to : [], cc: Array.isArray(b.cc) ? b.cc : [],
       subject: String(b.subject ?? draft.subject), body: text, html: draft.blocks ? toHtml(text, draft.blocks) : undefined, attachments,
-      thread: b.new_thread ? null : await threadMessages(b.kind, b.id) });
+      thread: b.new_thread ? null : await threadForSend(b.kind, b.id, Array.isArray(b.to) ? b.to.map(String) : []) });
   } catch (e: any) {
     // 26 Nov: a failed send is kept too, so the rates table shows "Failed" (not "Sent", not "Not sent")
     const to = (Array.isArray(b.to) ? b.to : []).map(String), cc = (Array.isArray(b.cc) ? b.cc : []).map(String);
@@ -872,12 +871,11 @@ export async function listEmails(actor: Actor, fileId: string) {
   await loadFile(actor, fileId);
   if (!canSeeEmails(actor)) throw forbidden();
   // 8 Dec (point 6F): each email belongs to one conversation — the customer's, or one per vendor (by its rate request, else by the address)
+  // 9 Dec: by who the email is with, as stored (migration 063) — the customer, one agent, or other people
   const rows = await q(`select e.*, d.file_name document_name, vr.request_no, x.quote_no, x.version_no quote_version,
-      coalesce(v.id, va.id) thread_vendor_id, coalesce(v.name, va.name) thread_vendor
+      e.party_vendor_id thread_vendor_id, pv.name thread_vendor
     from email_messages e left join jf_documents d on d.id = e.document_id
-      left join vendor_requests vr on vr.id = e.vendor_request_id left join vendors v on v.id = vr.vendor_id left join quotations x on x.id = e.quotation_id
-      left join lateral (select w.id, w.name from vendors w where e.vendor_request_id is null and w.email is not null and w.email <> ''
-        and (lower(w.email) = lower(e.from_addr) or (e.direction = 'out' and lower(coalesce(e.to_addrs, '')) like '%' || lower(w.email) || '%')) limit 1) va on true
+      left join vendor_requests vr on vr.id = e.vendor_request_id left join vendors pv on pv.id = e.party_vendor_id left join quotations x on x.id = e.quotation_id
     where e.job_file_id = $1 order by coalesce(e.sent_at, e.created_at) desc`, [fileId]);
   const att = rows.length ? await q(`select id, email_id, file_name, size_bytes from jf_documents where email_id = any($1) and deleted_at is null order by file_name`, [rows.map((r) => r.id)]) : [];
   const f = await shipment(fileId);

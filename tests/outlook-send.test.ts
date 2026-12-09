@@ -13,14 +13,14 @@ import * as ol from '../src/server/outlook';
 
 let admin: Actor, sales: Actor, other: Actor, customer: string, vendor: string, fileId: string, reqId: string;
 const sent: any[] = [];
-let failNext = false;
+let failNext = 0;
 const fake = (async (url: any, init: any = {}) => {
   const u = String(url);
   const json = (j: any, status = 200) => new Response(JSON.stringify(j), { status, headers: { 'Content-Type': 'application/json' } });
   // 8 Dec: a new email is made as a draft, then sent (so its own id is known)
   if (u.endsWith('/v1.0/me/messages') && init.method === 'POST') {
     assert.equal(init.headers.Authorization, 'Bearer access-sally');
-    if (failNext) { failNext = false; return json({ error: { message: 'Mailbox is full' } }, 403); }
+    if (failNext > 0) { failNext--; return json({ error: { message: 'Mailbox is full' } }, 403); }
     sent.push({ message: JSON.parse(String(init.body)) });
     return json({ id: `NEW-${sent.length}`, internetMessageId: `<sent-${sent.length}@rfs.test>`, conversationId: `CONV-${sent.length}` }, 201);
   }
@@ -90,7 +90,7 @@ test('to an agent: noted on the agent request too', async () => {
 test('no address, or Microsoft refuses: a clear message and nothing is noted as sent', async () => {
   const before = Number((await one(`select count(*) n from email_messages where status = 'sent'`))!.n);
   await assert.rejects(emailSend(sales, { kind: 'job_file', id: fileId, to: [], subject: 's', body: 'b' }), /at least one email address/);
-  failNext = true;
+  failNext = 2;   // 9 Dec: the reply built by hand in the customer's thread, then the plain email — both refused
   await assert.rejects(emailSend(sales, { kind: 'job_file', id: fileId, to: ['omar@desert.ae'], subject: 's', body: 'b' }), /Mailbox is full/);
   assert.equal(Number((await one(`select count(*) n from email_messages where status = 'sent'`))!.n), before);
 });

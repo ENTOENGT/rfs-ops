@@ -84,9 +84,9 @@ test('rate request sent → 2 working hours without a reply → the owners are t
   const n = await q(`select user_id, title from notifications where event = 'reminder_due' order by user_id`);
   assert.deepEqual(new Set(n.map((x: any) => x.user_id)), new Set([cora.id, sam.id]));
   assert.match(n[0].title, /Hamburg Freight GmbH has not answered VR-\d+ in 2 working hours — send reminder 1 of 2/);
-  // reminder 1: same subject (same conversation), says which reminder
+  // reminder 1: same subject (same conversation — 9 Dec: as a reply in the agent's thread), says which reminder
   const r1: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });
-  assert.equal(r1.subject, d.subject);
+  assert.equal(r1.subject, `RE: ${d.subject}`);
   assert.match(r1.body, /kind reminder of our rate request VR-\d+ \(reminder 2\)/, 'numbered with every reminder this agent got');
   await emailSend(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder', to: ['rates@hhfreight.de'], cc: [], subject: r1.subject, body: r1.body, new_thread: true });
   assert.equal((await one('select reminders_sent from vendor_requests where id = $1', [reqId])).reminders_sent, 1);
@@ -131,7 +131,7 @@ test('the agent asks for something → reply from the CRM: to the agent, the oth
   assert.equal(e.vendor_request_id, reqId, 'matched to the rate request');
   const d: any = await emailDraft(sam, { kind: 'reply', id: e.id });
   assert.deepEqual(d.recipients.map((x: any) => [x.email, x.place]), [['rates@hhfreight.de', 'to'], ['ops@hhfreight.de', 'cc'], [cora.email.toLowerCase(), 'cc']]);
-  assert.match(d.subject, /^RE: VR-\d+ rate request$/);
+  assert.match(d.subject, /^RE: \[ENQ-[^\]]+\] Shipment Enquiry .* – Our ref\. VR-\d+$/);   // 9 Dec: the agent thread's own subject
   assert.match(d.body, /^Dear Jan,/);
   assert.equal(d.upload_file_id, fileId, 'files can be added');
   await emailSend(cora, { kind: 'reply', id: e.id, to: ['rates@hhfreight.de'], cc: ['ops@hhfreight.de'], subject: d.subject, body: 'Dear Jan,\n\nWeight 12,000 kg, HS 8483.\n\nRegards', new_thread: true });

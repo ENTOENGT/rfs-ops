@@ -192,8 +192,10 @@ export async function canSend(userId: string) {
  */
 export async function sendMail(userId: string, m: { to: string[]; cc?: string[]; subject: string; body: string; html?: string;
   attachments?: { name: string; contentType: string; contentBytes: string }[]; replyTo?: string | null;
-  /** 8 Dec (point 6): the earlier emails of this conversation, newest first — the reply continues the first one found in this mailbox */
-  thread?: string[] | null }) {
+  /** 8 Dec (point 6): the earlier emails of this conversation, newest first — the reply continues the first one found in this mailbox.
+   *  9 Dec: or the whole thread (earlier ids, the References chain, its original subject, its last email) — when none of its emails
+   *  is in this mailbox, the reply is built by hand so it still continues the thread for the customer / agent. */
+  thread?: string[] | { earlier: string[]; references: string[]; subject: string; last?: { from: string | null; at: string | null; subject: string | null; text: string | null } | null } | null }) {
   if (!(await isPilot(userId))) throw forbidden('Outlook is only for the pilot users for now');
   const clean = (l?: string[]) => [...new Set((l ?? []).map((x) => String(x).trim().toLowerCase()).filter((x) => EMAIL_RE.test(x)))].slice(0, 20);
   const to = clean(m.to), cc = clean(m.cc).filter((x) => !to.includes(x));
@@ -213,10 +215,19 @@ export async function sendMail(userId: string, m: { to: string[]; cc?: string[];
       contentBytes: Buffer.from(sig.data).toString('base64'), isInline: true, contentId: 'rfs-signature' });
   }
   // 27 Nov / 8 Dec: a reply in the same Outlook conversation when one of its earlier emails is in this mailbox; else a new email
-  const earlier = [...new Set((m.thread ?? (m.replyTo ? [m.replyTo] : [])).filter(Boolean))].slice(0, 5);
-  const thread = earlier.length ? await replyInThread(userId, earlier, { to: to.map(addr), cc: cc.map(addr), html: html ?? (await import('./emails')).toHtml(String(m.body ?? '')), files }) : null;
+  const t = Array.isArray(m.thread) ? { earlier: m.thread, references: [...m.thread].reverse(), subject: null as string | null, last: null } : m.thread ?? null;
+  const earlier = [...new Set((t?.earlier ?? (m.replyTo ? [m.replyTo] : [])).filter(Boolean))].slice(0, 10);
+  const body = html ?? (await import('./emails')).toHtml(String(m.body ?? ''));
+  const thread = earlier.length ? await replyInThread(userId, earlier, { to: to.map(addr), cc: cc.map(addr), html: body, files }) : null;
   const from = (await one('select ms_email from outlook_connections where user_id = $1', [userId]))?.ms_email as string | null;
   if (thread) return { to, cc, subject: thread.subject ?? subject, from, threaded: true, message_id: thread.message_id, conversation_id: thread.conversation_id, in_reply_to: thread.in_reply_to };
+  // 9 Dec: the thread has emails, but none is in this person's mailbox (another colleague received / sent them) — the reply is
+  // built by hand: "RE: <original subject>", In-Reply-To the latest email, References the whole chain, the last email quoted below
+  if (earlier.length && t?.subject) {
+    const built = await replyByHand(userId, { from, to, cc, subject: `RE: ${t.subject}`, html: body, files, inReplyTo: earlier[0],
+      references: [...new Set([...(t.references ?? []), earlier[0]])].slice(-10), last: t.last ?? null }).catch(() => null);
+    if (built) return { to, cc, subject: `RE: ${t.subject}`, from, threaded: true, message_id: built.message_id, conversation_id: built.conversation_id, in_reply_to: earlier[0] };
+  }
   // 8 Dec: made as a draft, then sent — so the CRM knows this email's own id and the next email can continue its conversation
   const draft = await graph(userId, '/me/messages', { method: 'POST', body: JSON.stringify({
     subject, body: html ? { contentType: 'HTML', content: html.slice(0, 300_000) } : { contentType: 'Text', content: String(m.body ?? '').slice(0, 100_000) },
@@ -226,6 +237,45 @@ export async function sendMail(userId: string, m: { to: string[]; cc?: string[];
   if (!draft?.id) throw new ApiError(502, 'MS_GRAPH', 'Outlook did not accept the email. Try again in a minute.');
   await graph(userId, `/me/messages/${encodeURIComponent(draft.id)}/send`, { method: 'POST', body: '{}' });
   return { to, cc, subject, from, message_id: (draft.internetMessageId as string | undefined) ?? null, conversation_id: (draft.conversationId as string | undefined) ?? null, in_reply_to: null };
+}
+
+/**
+ * 9 Dec: a reply made by hand, for when the earlier email is not in this mailbox. The whole email is written out (MIME) with the
+ * headers that keep a thread together in every email program — In-Reply-To and References — and the thread's own subject.
+ * Made as a draft from that MIME (Outlook keeps the headers and tells us the new email's ids), then sent.
+ */
+async function replyByHand(userId: string, m: { from: string | null; to: string[]; cc: string[]; subject: string; html: string; files: any[]; inReplyTo: string;
+  references: string[]; last: { from: string | null; at: string | null; subject: string | null; text: string | null } | null }) {
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const quoted = m.last?.text ? `<br><hr style="border:none;border-top:1px solid #ccc"><p style="margin:0;font-size:12px;color:#555"><b>From:</b> ${esc(m.last.from ?? '')}<br>`
+    + `${m.last.at ? `<b>Sent:</b> ${esc(m.last.at)}<br>` : ''}<b>Subject:</b> ${esc(m.last.subject ?? '')}</p><div style="font-size:12px;color:#555;white-space:pre-wrap">${esc(m.last.text)}</div>` : '';
+  const mime = mimeOf({ ...m, html: `${m.html}${quoted}` });
+  const draft = await graph(userId, '/me/messages', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: Buffer.from(mime).toString('base64') });
+  if (!draft?.id) return null;
+  await graph(userId, `/me/messages/${encodeURIComponent(draft.id)}/send`, { method: 'POST', body: '{}' });
+  return { message_id: (draft.internetMessageId as string | undefined) ?? null, conversation_id: (draft.conversationId as string | undefined) ?? null };
+}
+
+/** One email written out as MIME: the HTML (with the signature picture inside it), the files attached, and the thread headers. */
+export function mimeOf(m: { from: string | null; to: string[]; cc: string[]; subject: string; html: string; files: any[]; inReplyTo?: string; references?: string[] }) {
+  const enc = (t: string) => (/^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${Buffer.from(t).toString('base64')}?=`);
+  const wrap = (b64: string) => b64.replace(/.{76}/g, '$&\r\n');
+  const id = Math.random().toString(36).slice(2), mix = `rfs_mix_${id}`, rel = `rfs_rel_${id}`;
+  const inline = m.files.filter((f) => f.isInline), attached = m.files.filter((f) => !f.isInline);
+  const name = (f: any) => enc(String(f.name ?? 'file').replace(/["\r\n]/g, ''));
+  const head = [...(m.from ? [`From: ${m.from}`] : []), `To: ${m.to.join(', ')}`, ...(m.cc.length ? [`Cc: ${m.cc.join(', ')}`] : []),
+    `Subject: ${enc(m.subject.replace(/[\r\n]+/g, ' '))}`, `Date: ${new Date().toUTCString()}`, 'MIME-Version: 1.0',
+    ...(m.inReplyTo ? [`In-Reply-To: ${m.inReplyTo}`] : []), ...(m.references?.length ? [`References: ${m.references.join(' ')}`] : []),
+    `Content-Type: multipart/mixed; boundary="${mix}"`];
+  const lines = [...head, '', `--${mix}`, `Content-Type: multipart/related; boundary="${rel}"`, '',
+    `--${rel}`, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap(Buffer.from(`<html><body>${m.html}</body></html>`).toString('base64')),
+    ...inline.flatMap((f) => [`--${rel}`, `Content-Type: ${f.contentType}; name="${name(f)}"`, 'Content-Transfer-Encoding: base64', `Content-ID: <${f.contentId}>`,
+      `Content-Disposition: inline; filename="${name(f)}"`, '', wrap(f.contentBytes)]),
+    `--${rel}--`,
+    ...attached.flatMap((f) => [`--${mix}`, `Content-Type: ${f.contentType}; name="${name(f)}"`, 'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${name(f)}"`, '', wrap(f.contentBytes)]),
+    `--${mix}--`, ''];
+  return lines.join('\r\n');
 }
 
 /**

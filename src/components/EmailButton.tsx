@@ -21,6 +21,7 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const [copied, setCopied] = useState(false);
   const [outlook, setOutlook] = useState<any>(null);
   const [sending, setSending] = useState(false);
+  const [newThread, setNewThread] = useState(false);              // 9 Dec: start a new conversation instead of continuing the one there
   const [sentTo, setSentTo] = useState<string[] | null>(null);
   const [attachPdf, setAttachPdf] = useState(true);              // 23 Nov: the quotation PDF goes with it
   const [off, setOff] = useState<string[]>([]);                   // point 8: customer documents the person unticked
@@ -91,7 +92,7 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   const ticks = canSend || rich;
   const send = async () => {
     setSending(true); setErr('');
-    try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
+    try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf, new_thread: newThread,
       attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)), extra_ids: extraIds() } }); setSentTo(r.to); onLogged?.({ status: 'sent', to: r.to }); }
     catch (e: any) { setErr(e.message); }
     setSending(false);
@@ -125,7 +126,13 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
           {d.recipients.some((r: any) => r.place === 'cc') && <div className="checks">{d.recipients.filter((r: any) => r.place === 'cc').map(row)}</div>}
           <input style={{ marginTop: 6 }} value={extraCc} onChange={(e) => setExtraCc(e.target.value)} placeholder="Other CC address(es), separated by commas" />
           {d.file_id && <span className="muted small">Addresses you type here stay on this shipment's later emails. × takes someone off for good.</span>}</div>
-        <label className="f"><span>Subject</span><input value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} /></label>
+        {/* 9 Dec: an email in an existing conversation keeps its subject; a new conversation can be started on purpose */}
+        {d.thread && !newThread
+          ? <div className="f"><span>Subject</span><div><b>{d.thread.subject}</b>
+              <div className="muted small">Continues the conversation with {d.thread.with} ({d.thread.count} email{d.thread.count === 1 ? '' : 's'} so far) — same thread, same subject.{' '}
+                <button type="button" className="linkish" onClick={() => setNewThread(true)}>Start a new conversation instead</button></div></div></div>
+          : <label className="f"><span>Subject</span><input value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} />
+              {d.thread && <span className="muted small">A new conversation. <button type="button" className="linkish" onClick={() => { setNewThread(false); setD({ ...d, subject: d.thread.subject }); }}>Continue the existing one</button></span>}</label>}
         <label className="f"><span>Message (you can change it here or in your email program)</span>
           <textarea rows={14} value={d.body} onChange={(e) => setD({ ...d, body: e.target.value })} style={{ fontFamily: 'inherit' }} /></label>
         {d.attach && <div className="attach-row">

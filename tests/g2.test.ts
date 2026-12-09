@@ -77,7 +77,7 @@ test('3–4. Separate rate requests per route; cheapest marked within each optio
   assert.deepEqual(low, [rate.shaCosco, rate.ngb].sort(), 'Shanghai: COSCO 1400; Ningbo: MSC 1100; Shenzhen has one rate');
   // the agent email names the exact option
   const e = await em.emailDraft(coord, { kind: 'vendor_request', id: rate.ngb });
-  assert.equal(e.subject, `[${enq}] Shipment Enquiry – Shanghai to Dubai – Option 2 · CNNGB → AEJEA`);
+  assert.match(e.subject, new RegExp(`^\\[${enq}\\] Shipment Enquiry – Shanghai to Dubai – Option 2 · CNNGB → AEJEA – Our ref\\. VR-\\d+$`));   // 9 Dec: + our ref.
   assert.match(e.body, /Please quote for this option only:\nRoute option: Option 2\nOrigin: Ningbo, China\nPort of loading: CNNGB/);
 });
 

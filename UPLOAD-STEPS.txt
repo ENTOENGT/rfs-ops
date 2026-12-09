@@ -1,16 +1,16 @@
-RFS CRM - update 19
-- Agent emails: one option per airline (common charges + that airline's extras + the agent's profit, with its minimum)
-- Carrier on the quotation is the airline / line, never the agent's own name
-- Local charges box on the quotation: change qty / cost, add your own charge; "Inside the all-in price" always works
-- Pictures in emails are read: screenshots pasted into the email (new enquiries, agent rates, customer replies)
+RFS CRM - update 20 (email threading)
+One continuous thread with the customer, one with each agent, never mixed, original subject kept.
 
-Before you start: update 18 must already be uploaded.
-No SQL this time.
+Before you start: update 19 must already be uploaded.
 
-1. GitHub > rfs-ops > Add file > Upload files:
-   drag in the folders "src" and "tests" from this zip.
-2. Commit message: "Update 19". Commit directly to main.
-3. Wait for Netlify to finish the deploy (about 3-5 minutes).
-4. Check:
-   - Operinter rate request: one option per airline (AF/KLM, Lufthansa, Qatar Airways, Iberia) after it is read again.
-   - Quotation Q-1005: the customer's screenshot reply is read again by itself.
+1. Supabase > SQL Editor: open RUN-IN-SUPABASE.sql, paste it all, press Run.
+   (Safe to run twice. It only adds two columns, a function and a trigger, and fills the new columns
+    for the emails already there - nothing is deleted. It can take a few seconds.)
+2. GitHub > rfs-ops > Add file > Upload files:
+   drag in the folders "db", "src" and "tests" from this zip
+   (not RUN-IN-SUPABASE.sql or this file).
+3. Commit message: "Update 20 - email threading". Commit directly to main.
+4. Wait for Netlify to finish the deploy (about 3-5 minutes).
+5. Live check (see the report "RFS CRM - Email threading fix"): one test enquiry from an outside
+   address, rate requests to two agent addresses you control, quotation sent by a colleague who did
+   not receive the enquiry. Each mailbox must show one conversation with its own subject.
