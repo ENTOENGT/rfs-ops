@@ -166,7 +166,7 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
   const canAsk = d.can.ask_vendor && PRE_CONFIRM.includes(d.stage ?? 'enquiry');
   // 25 Nov: offer any vendor's rate as its own option on the quotation (the label is what the customer sees)
   const ownOption = async (r: any) => {
-    const label = prompt(`Offer ${r.vendor_name}'s rate as its own option.\nShort name the customer sees (never the vendor's name), e.g. "MSC direct, 14 days":`,
+    const label = prompt(`Offer ${r.vendor_name}'s rate as its own option.\nShort name the customer sees (never the agent's name), e.g. "MSC direct, 14 days":`,
       [r.carrier, r.routing, r.transit_days ? `${r.transit_days} days` : null].filter(Boolean).join(', '));
     if (label === null) return;
     try { await api(`/api/job-files/${d.id}`, { body: { action: 'route', step: 'own_option', request_id: r.id, label } }); reload(); } catch (e: any) { alert(e.message); }
@@ -195,7 +195,7 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
             {d.can.ask_vendor && <SendAllRates requests={g} onDone={reload} />}
             {canAsk && <button className="linkish" onClick={() => setAsk({ sameAs: { id: g[0].id, asked: g.filter((r) => r.status !== 'cancelled').map((r) => r.vendor_id) } })}>+ Ask more</button>}</div>
           <div className="table-wrap"><table className="t"><thead><tr><th>Request</th><th>Agent / carrier</th><th>Source</th>{cost && <th className="num">Rate</th>}
-            <th>Transit</th><th>Free days</th><th>ETD</th><th>Routing</th><th>Valid until</th><th>Status</th><th>Email to vendor</th>{d.can.ask_vendor && <th />}</tr></thead>
+            <th>Transit</th><th>Free days</th><th>ETD</th><th>Routing</th><th>Valid until</th><th>Status</th><th>Email to agent</th>{d.can.ask_vendor && <th />}</tr></thead>
             <tbody>{g.map((r) => <tr key={r.id} className={r.lowest ? 'is-lowest' : ''}>
               <td><Link href={`/vendor-requests/${r.id}`}>{r.request_no}</Link>{r.rate_version > 1 && <div className="muted small">version {r.rate_version}</div>}</td>
               <td>{r.vendor_name}{r.carrier && <div className="muted small">{r.carrier}</div>}{r.lowest && <span className="lowest">Lowest</span>}</td>
@@ -327,14 +327,14 @@ function Availability({ d, act, reload }: { d: any; act: (b: any, done?: string)
   const ask = (label: string, cls = 'btn small primary') => <EmailButton kind="vendor_request" id={r.id} update="availability_check" className={cls} label={label} onLogged={reload} />;
   const box = (tone: string, children: React.ReactNode) => <div className={`msg ${tone}`} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{children}</div>;
   return (
-    <div style={{ marginBottom: 12 }} role="region" aria-label="Vendor availability">
+    <div style={{ marginBottom: 12 }} role="region" aria-label="Agent availability">
       {!a && <p className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '0 0 4px' }}>
         <span><b>{approved}.</b> Optional: ask {r.vendor_name} to confirm space and rate before you book.</span>{ask('Ask availability first', 'btn small')}</p>}
       {a?.status === 'sent' && !no && box('warn', <><span>Waiting for {a.vendor_name} to confirm availability — asked {fmtDateTime(a.sent_at)}. Their reply is read automatically.</span><span className="spacer" />
-        <button className="btn small" onClick={() => act({ action: 'availability', result: 'confirmed' }, 'Availability confirmed — go ahead with the booking')}>Vendor confirmed</button>
+        <button className="btn small" onClick={() => act({ action: 'availability', result: 'confirmed' }, 'Availability confirmed — go ahead with the booking')}>Agent confirmed</button>
         <button className="btn small" onClick={() => setNo({ reason: '', alternative: '' })}>Not available</button></>)}
       {no && <div className="grid g3" style={{ marginBottom: 8 }}>
-        <label className="f"><span>What the vendor said <em>*</em></span><input value={no.reason} placeholder="e.g. vessel full, rate no longer valid" onChange={(e) => setNo({ ...no, reason: e.target.value })} /></label>
+        <label className="f"><span>What the agent said <em>*</em></span><input value={no.reason} placeholder="e.g. vessel full, rate no longer valid" onChange={(e) => setNo({ ...no, reason: e.target.value })} /></label>
         <label className="f"><span>What they offer instead (optional)</span><input value={no.alternative} placeholder="e.g. next vessel 12 Dec, USD 50 more" onChange={(e) => setNo({ ...no, alternative: e.target.value })} /></label>
         <div style={{ display: 'flex', gap: 6, alignItems: 'end' }}><button className="btn small" onClick={() => setNo(null)}>Cancel</button>
           <button className="btn small primary" disabled={!no.reason.trim()} onClick={async () => { if (await act({ action: 'availability', result: 'unavailable', ...no }, 'Recorded — ask for the next sailing and tell the customer')) setNo(null); }}>Save</button></div>
@@ -343,7 +343,7 @@ function Availability({ d, act, reload }: { d: any; act: (b: any, done?: string)
       {a?.status === 'unavailable' && <>
         {box('warn', <span><b>Not available:</b> {a.reason}{a.alternative && <> · <b>Offered:</b> {a.alternative}</>}{a.answer_source === 'ai' && ' (read from their reply)'}. The customer's approved option is not changed.</span>)}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <EmailButton kind="vendor_request" id={r.id} update="availability_followup" className="btn small primary" label="Ask the vendor for the next sailing" />
+          <EmailButton kind="vendor_request" id={r.id} update="availability_followup" className="btn small primary" label="Ask the agent for the next sailing" />
           <EmailButton kind="job_file" id={d.id} update="shipment_update:space_unavailable" className="btn small" label="Tell the customer" />
           {ask('Ask availability again', 'btn small')}
         </div></>}
@@ -496,12 +496,12 @@ function VendorEmailStatus({ r }: { r: any }) {
 /** Point 17 (1 Dec): the vendor's invoice against the agreed rate — agreed, invoiced, difference; a person accepts, rejects or queries. */
 function VendorInvoices({ d, act }: { d: any; act: (b: any, done?: string) => Promise<unknown> }) {
   const decide = (id: string, decision: string) => {
-    const note = decision === 'accepted' ? '' : prompt(decision === 'rejected' ? 'Why is it rejected?' : 'What do you ask the vendor?');
+    const note = decision === 'accepted' ? '' : prompt(decision === 'rejected' ? 'Why is it rejected?' : 'What do you ask the agent?');
     if (decision !== 'accepted' && !note) return;
     act({ action: 'invoice-check', check_id: id, decision, note }, `Invoice ${decision}`);
   };
   return <div style={{ marginTop: 8 }}>{d.vendor_invoices.map((x: any) => <div key={x.id} className={Number(x.difference) || x.issues?.length ? 'msg warn small' : 'msg ok small'}>
-    <b>Vendor invoice</b>{x.invoice_no && ` ${x.invoice_no}`}{x.file_name && <> · <a href={`/api/jf-files/${x.document_id}`} target="_blank" rel="noreferrer">{x.file_name}</a></>}
+    <b>Agent invoice</b>{x.invoice_no && ` ${x.invoice_no}`}{x.file_name && <> · <a href={`/api/jf-files/${x.document_id}`} target="_blank" rel="noreferrer">{x.file_name}</a></>}
     <table className="t compact" style={{ margin: '4px 0' }}><tbody>
       <tr><td>Agreed</td><td className="num">{x.currency} {Number(x.agreed_total).toLocaleString()}</td></tr>
       <tr><td>Invoiced</td><td className="num">{x.invoiced_total === null ? '—' : `${x.currency} ${Number(x.invoiced_total).toLocaleString()}`}</td></tr>
@@ -529,7 +529,7 @@ function RateHistory({ fileId, onUsed }: { fileId: string; onUsed: () => void })
     catch (e: any) { setErr(e.message); }
   };
   const shown = all ? d.rates : d.rates.slice(0, 3);
-  return <div className="ai-box small" style={{ marginBottom: 10 }}><span className="ai-tag">AI</span> <b>Previous vendor rate available</b>
+  return <div className="ai-box small" style={{ marginBottom: 10 }}><span className="ai-tag">AI</span> <b>Previous agent rate available</b>
     <span className="muted"> — for a similar shipment. Check it before asking the agents again.</span>
     {err && <div className="msg err small">{err}</div>}
     {shown.map((r: any) => <div key={r.id} style={{ borderTop: '1px solid var(--line-soft)', padding: '6px 0' }}>

@@ -17,7 +17,7 @@ import { customerRounded } from '../lib/quoteRound';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const r2 = (n: number) => Math.round(n * 100) / 100;
-export const COST_DEPARTMENTS: [string, string][] = [['vendor', 'Agent / vendor'], ['other_party', 'Other parties (line, customs, third parties)'],
+export const COST_DEPARTMENTS: [string, string][] = [['vendor', 'Agent'], ['other_party', 'Other parties (line, customs, third parties)'],
   ['operations', 'Operations'], ['documentation', 'Documentation and clearance'], ['transport', 'Transportation']];
 const deptName = (k: string) => COST_DEPARTMENTS.find(([x]) => x === k)?.[1] ?? k;
 
@@ -73,8 +73,8 @@ export async function buildSheet(fileId: string, db?: Db) {
     decided_by: c.decided_by_name, decision_note: c.decision_note }));
   for (const i of invoices) if (i.status === 'accepted' && i.difference) {
     const kk = fxRate(i.currency, 'AED', fx) ?? 1;
-    additional.push({ id: `inv-${i.id}`, description: `Vendor invoice${i.invoice_no ? ` ${i.invoice_no}` : ''} above the agreed rate (accepted)`, department: 'vendor', amount: r2(i.difference * kk),
-      original: `${i.currency} ${i.difference}`, reason: 'Vendor invoice checked against the agreed rate', document: null, document_id: null, status: 'approved', recoverable: false,
+    additional.push({ id: `inv-${i.id}`, description: `Agent invoice${i.invoice_no ? ` ${i.invoice_no}` : ''} above the agreed rate (accepted)`, department: 'vendor', amount: r2(i.difference * kk),
+      original: `${i.currency} ${i.difference}`, reason: 'Agent invoice checked against the agreed rate', document: null, document_id: null, status: 'approved', recoverable: false,
       customer_status: 'not_applicable', sell_amount: null, by: null, at: null, decided_by: null, decision_note: null } as any);
   }
   const sum = (ls: { amount: number }[]) => r2(ls.reduce((t, l) => t + l.amount, 0));
@@ -97,9 +97,9 @@ export async function buildSheet(fileId: string, db?: Db) {
     if (!a.id.startsWith('inv-') && !a.document_id && a.status !== 'rejected') problems.push(`No supporting document: ${a.description}`);
     if (a.recoverable && a.status === 'approved' && a.customer_status === 'pending') problems.push(`Customer has not approved the extra charge: ${a.description}`);
   }
-  for (const i of invoices) if (['pending', 'queried'].includes(i.status)) problems.push(`Vendor invoice${i.invoice_no ? ` ${i.invoice_no}` : ''} not accepted or rejected yet`);
+  for (const i of invoices) if (['pending', 'queried'].includes(i.status)) problems.push(`Agent invoice${i.invoice_no ? ` ${i.invoice_no}` : ''} not accepted or rejected yet`);
   if (!invoices.length && !(await one(`select 1 from jf_documents where job_file_id = $1 and doc_type = 'vendor_invoice' and deleted_at is null`, [fileId], db)))
-    problems.push('No vendor invoice on the shipment yet');
+    problems.push('No agent invoice on the shipment yet');
   return {
     currency: 'AED', quotation: x ? { id: x.id, quote_no: x.quote_no, version: x.version_no, currency: x.currency, rate } : null,
     original: { lines: original, by_department: by(original), total: sum(original) },

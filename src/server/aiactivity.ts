@@ -23,7 +23,7 @@ export async function aiActivity(actor: Actor) {
        where ${mine} and s.created_at > now() - interval '2 days'
       union all
       select a.answered_at, 'availability', coalesce(f.job_no, f.shipping_ref, f.enquiry_ref), f.id,
-             case when a.status = 'confirmed' then 'Vendor confirmed availability' else 'Not available: ' || coalesce(a.reason, '') end, v.name
+             case when a.status = 'confirmed' then 'Agent confirmed availability' else 'Not available: ' || coalesce(a.reason, '') end, v.name
         from availability_checks a join job_files f on f.id = a.job_file_id left join vendor_requests r on r.id = a.vendor_request_id left join vendors v on v.id = r.vendor_id
        where a.answer_source = 'ai' and (f.salesman_id = $1 or f.coordinator_id = $1) and a.answered_at > now() - interval '2 days'
     ) x order by at desc limit 8`, [actor.id]);

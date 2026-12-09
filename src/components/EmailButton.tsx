@@ -136,7 +136,7 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
           {ticks && <a className="small" href={d.attach.href ? `${d.attach.href}?view=1` : `/api/quotations/${id}?format=pdf&view=1${optQ}`} target="_blank" rel="noreferrer">See the file</a>}
         </div>}
         {d.files?.length > 0 && <div className="attach-row" style={{ display: 'block' }}>
-          <div className="small"><b>📎 The customer's documents</b> {ticks ? '— untick what the vendor does not need:' : '— for "Open in my email", download and attach them:'}</div>
+          <div className="small"><b>📎 The customer's documents</b> {ticks ? '— untick what the agent does not need:' : '— for "Open in my email", download and attach them:'}</div>
           {d.files.map((f: any) => ticks
             ? <label key={f.id} className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" style={{ width: 'auto' }} checked={!off.includes(f.id)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== f.id) : [...off, f.id])} />

@@ -14,6 +14,7 @@
 import { Actor } from './auth';
 import { audit, bad, forbidden, notFound, one, q, tx } from './db';
 import { fxRate, fxFor } from '../lib/currency';
+import { chargeableKg } from '../lib/cargoRules';
 import { scopeConflicts } from '../lib/opsRules';
 import { canDo } from '../lib/permissions';
 
@@ -147,7 +148,7 @@ export async function calcLocal(actor: Actor, b: CalcIn) {
       carrier: f.carrier || rates.find((r: any) => r.carrier)?.carrier || '',
       dg: dgAns.startsWith('y') ? true : dgAns.startsWith('n') ? false : null,
       n20: conts?.n20 ?? 0, n40: conts?.n40 ?? 0, bls: 1, docs: 1,
-      kg: f.chargeable_weight_kg != null ? Number(f.chargeable_weight_kg) : f.gross_weight_kg != null ? Number(f.gross_weight_kg) : null,
+      kg: chargeableKg(f.mode, f.gross_weight_kg, f.volume_cbm, f.chargeable_weight_kg),   // 9 Dec: the highest of gross, volumetric, chargeable
       cargo_value: f.cargo_value != null ? Number(f.cargo_value) : null, cargo_value_currency: f.cargo_value_currency ?? null,
       needs_clearance: f.needs_clearance ?? null, needs_transport: f.needs_transport ?? null, delivery_address: f.delivery_address ?? null,
       containers_known: !!conts,

@@ -54,7 +54,7 @@ export function NegotiatePanel({ d, act }: { d: any; act: (b: any, done: string)
       {p && <>
         <table className="t compact" style={{ marginTop: 8 }}><tbody>
           <tr><td>Our selling now</td><td className="num">{n(p.now.sell)}</td><td className="muted small">margin {n(p.now.margin)} ({p.now.margin_pct ?? '—'}%)</td></tr>
-          <tr><td>Our cost (vendors)</td><td className="num">{n(p.now.cost)}</td><td /></tr>
+          <tr><td>Our cost (agents)</td><td className="num">{n(p.now.cost)}</td><td /></tr>
           <tr><td><b>Customer's target</b></td><td className="num"><b>{n(p.target)}</b></td><td className="muted small">{p.match.cut >= 0 ? `${n(p.match.cut)} below our price` : `${n(-p.match.cut)} ABOVE our price — quote their target, not lower`}</td></tr>
         </tbody></table>
         <p className="small"><b>{p.advice}</b></p>
@@ -64,8 +64,8 @@ export function NegotiatePanel({ d, act }: { d: any; act: (b: any, done: string)
             <div className="small muted">{p.match.approvals.length ? `Needs approval by ${p.match.approvals.join(' and ')}.` : 'No approval needed.'} A new version is made; the customer sees totals to the nearest 10.</div>
             {d.can.revise && <button className="btn small primary" style={{ marginTop: 6 }} disabled={busy} onClick={match}>Match the target</button>}
           </div>
-          <div className="panel" style={{ margin: 0 }}><h3 style={{ marginTop: 0 }}>2. Ask the vendor</h3>
-            {!p.vendor ? <p className="muted small">No vendor rate on this option.</p> : <>
+          <div className="panel" style={{ margin: 0 }}><h3 style={{ marginTop: 0 }}>2. Ask the agent</h3>
+            {!p.vendor ? <p className="muted small">No agent rate on this option.</p> : <>
               <div className="small">{p.vendor.vendor_name} ({p.vendor.request_no}) quoted <b>{fmtMoney(String(p.vendor.quoted), p.vendor.currency)}</b></div>
               {p.vendor.ask !== null ? <div className="small">To keep {p.min_margin_pct}% at the target, ask for <b>{fmtMoney(String(p.vendor.ask), p.vendor.currency)}</b> ({fmtMoney(String(p.vendor.off), p.vendor.currency)} off, {p.vendor.off_pct}%).
                 If they agree: cost {n(p.vendor.expected_cost)}, margin <b>{n(p.vendor.expected_margin)} ({p.vendor.expected_margin_pct}%)</b>.</div>
@@ -75,9 +75,9 @@ export function NegotiatePanel({ d, act }: { d: any; act: (b: any, done: string)
               <div style={{ display: 'flex', gap: 6, alignItems: 'end', marginTop: 6, flexWrap: 'wrap' }}>
                 <label className="f" style={{ margin: 0 }}><span>Ask for ({p.vendor.currency})</span><input type="number" value={ask} onChange={(e) => { setAsk(e.target.value); setSaved(null); }} /></label>
                 <button className="btn small" onClick={keepAsk} disabled={!ask}>Use this figure</button>
-                {(saved || p.vendor.asked) && <EmailButton kind="vendor_request" id={p.vendor.vendor_request_id} update="target_rate_request" className="btn small primary" label="Email the vendor" />}
+                {(saved || p.vendor.asked) && <EmailButton kind="vendor_request" id={p.vendor.vendor_request_id} update="target_rate_request" className="btn small primary" label="Email the agent" />}
               </div>
-              {p.vendor.others?.length > 0 && <><div className="small" style={{ marginTop: 8 }}><b>Other vendors on this enquiry</b></div>
+              {p.vendor.others?.length > 0 && <><div className="small" style={{ marginTop: 8 }}><b>Other agents on this enquiry</b></div>
                 <ul className="small" style={{ margin: '2px 0', paddingLeft: 18 }}>{p.vendor.others.map((o: any) => <li key={o.vendor_request_id}>
                   {o.vendor_name} ({o.request_no}) {fmtMoney(String(o.quoted), o.currency)} → margin at the target {n(o.margin)} ({o.margin_pct}%) {o.fits ? <b style={{ color: '#22543D' }}>fits</b> : <span className="muted">too low</span>}</li>)}</ul></>}
             </>}

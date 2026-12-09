@@ -101,8 +101,8 @@ export async function negotiationPlan(actor: Actor, id: string, p: { route_id?: 
     min_margin_pct: min, keep_cost: keepCost, reduction, match, vendor,
     advice: shown < target ? `Our price is ${d.currency} ${r2(target - shown).toLocaleString('en-US')} BELOW the customer's own target — quote their target, not lower (the better rate is our margin). Use "Raise to the customer's target".`
       : shown === target ? 'We are at the customer\'s target.'
-      : reduction <= 0 ? `You can match the target from our margin and still keep ${min}% — no need to ask the vendor.`
-      : !vendor ? 'Matching the target goes below the minimum margin, and there is no vendor rate on this option to negotiate.'
+      : reduction <= 0 ? `You can match the target from our margin and still keep ${min}% — no need to ask the agent.`
+      : !vendor ? 'Matching the target goes below the minimum margin, and there is no agent rate on this option to negotiate.'
       : `To match ${d.currency} ${target.toLocaleString('en-US')} and keep ${min}%, our cost must come down by ${d.currency} ${reduction.toLocaleString('en-US')}: ask ${vendor.vendor_name} for ${vendor.currency} ${vendor.ask?.toLocaleString('en-US')} (now ${vendor.currency} ${vendor.quoted.toLocaleString('en-US')}).` };
 }
 
@@ -144,12 +144,12 @@ export async function setVendorAsk(actor: Actor, b: any) {
   if (!actor.fin.buyingView || !(actor.isSuperAdmin || actor.has('vendors.requests'))) throw forbidden();
   if (!isUuid(b.vendor_request_id)) throw notFound('Rate request');
   const amount = Number(b.amount);
-  if (!Number.isFinite(amount) || amount <= 0) throw bad('Enter the rate to ask the vendor for');
+  if (!Number.isFinite(amount) || amount <= 0) throw bad('Enter the rate to ask the agent for');
   return tx(async (c) => {
     const r = await one('select id, currency, request_no, target_cost from vendor_requests where id = $1', [b.vendor_request_id], c);
     if (!r) throw notFound('Rate request');
     await c.query('update vendor_requests set target_cost = $2, target_currency = $3 where id = $1', [r.id, r2(amount), r.currency]);
-    await audit(c, actor, { entity_type: 'vendor_request', entity_id: r.id, action: 'Rate to ask the vendor for', field: 'target_cost',
+    await audit(c, actor, { entity_type: 'vendor_request', entity_id: r.id, action: 'Rate to ask the agent for', field: 'target_cost',
       old_value: r.target_cost === null ? null : String(r.target_cost), new_value: `${r.currency} ${r2(amount)}`, sensitivity: 'cost' });
     return { ok: true, amount: r2(amount), currency: r.currency };
   });

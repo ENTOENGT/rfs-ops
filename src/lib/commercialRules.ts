@@ -49,7 +49,7 @@ export const RESPONSES: [string, string][] = [['accepted', 'Accepted'], ['revisi
  */
 export type Progress = { steps: { name: string; state: 'done' | 'now' | 'todo'; sub?: string }[];
   next: { text: string; label?: string; tab?: string; href?: string }; pending: string[] };
-export const PROGRESS_STEPS = ['Enquiry created', 'Vendor rates', 'Compare rates', 'Prepare quotation', 'Send quotation', 'Customer approval',
+export const PROGRESS_STEPS = ['Enquiry created', 'Agent rates', 'Compare rates', 'Prepare quotation', 'Send quotation', 'Customer approval',
   'Confirm availability', 'Create booking', 'Operations handover'];
 export function progressOf(d: any, today: string = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' })): Progress {
   const st: string = d.stage ?? 'enquiry';
@@ -98,8 +98,8 @@ export function progressOf(d: any, today: string = new Date().toLocaleDateString
       : { text: `Sailed on ${String(d.atd).slice(0, 10)}. Waiting for the pre-alert (MBL / HBL / invoice) from the agent.`, label: 'Open pre-alert', tab: 'overview' };
   }
   else if (now === 7) next = st === 'booking_requested' ? { text: `Booking sent${d.booking ? ` to ${d.booking.vendor_name}` : ''}. Waiting for the confirmation.`, label: 'Open booking', tab: 'booking' }
-    : { text: 'Vendor confirmed availability.', label: 'Proceed to booking', tab: 'booking' };
-  else if (now === 6) next = av?.status === 'sent' ? { text: `Customer approved ${option}. Waiting for ${av.vendor_name ?? 'the vendor'} to confirm availability.`, label: 'Open booking', tab: 'booking' }
+    : { text: 'Agent confirmed availability.', label: 'Proceed to booking', tab: 'booking' };
+  else if (now === 6) next = av?.status === 'sent' ? { text: `Customer approved ${option}. Waiting for ${av.vendor_name ?? 'the agent'} to confirm availability.`, label: 'Open booking', tab: 'booking' }
     : av?.status === 'unavailable' ? { text: `The quoted space is not available${av.reason ? ` (${av.reason})` : ''}. Ask for the next sailing and tell the customer.`, label: 'Open booking', tab: 'booking' }
     // 27 Nov: asking availability first is optional — booking is the main step
     : { text: `Customer approved ${option}. Send the booking to the agent or carrier${d.approved_rate ? ' (or ask availability first)' : ''}.`, label: 'Proceed to booking', tab: 'booking' };
@@ -109,14 +109,14 @@ export function progressOf(d: any, today: string = new Date().toLocaleDateString
   else if (now === 3) next = q?.status === 'pending_approval' ? { text: `Quotation ${q.quote_no} is waiting for approval.`, label: 'Open quotation', href: quote }
     : q ? { text: `Finish quotation ${q.quote_no} and send it for approval.`, label: 'Open quotation', href: quote }
     : { text: 'Make the quotation.', label: 'Prepare quotation', tab: 'rates' };
-  else if (now === 2) next = { text: 'Vendor rates received. Ready to compare.', label: 'Compare vendor rates', tab: 'rates' };
+  else if (now === 2) next = { text: 'Agent rates received. Ready to compare.', label: 'Compare agent rates', tab: 'rates' };
   else if (st === 'cargo_awaited' && !rates.length) next = { text: 'Missing details asked from the customer. Waiting for their reply.', label: 'Open emails', tab: 'emails' };   // 5 Dec
-  else next = rates.length ? { text: `Waiting for vendor rates (${got} of ${rates.length} received).`, label: 'Open vendor rates', tab: 'rates' }
-    : { text: 'Ask agents or carriers for rates.', label: 'Request vendor rates', tab: 'rates' };   // 27 Nov: routing options only when quoting several routes
+  else next = rates.length ? { text: `Waiting for agent rates (${got} of ${rates.length} received).`, label: 'Open agent rates', tab: 'rates' }
+    : { text: 'Ask agents or carriers for rates.', label: 'Request agent rates', tab: 'rates' };   // 27 Nov: routing options only when quoting several routes
   const pending = [
     (d.enquiry_gaps ?? []).length ? `${d.enquiry_gaps.length} missing detail${d.enquiry_gaps.length > 1 ? 's' : ''} from the customer` : null,
     d.open_items?.clarifications ? `${d.open_items.clarifications} clarification${d.open_items.clarifications > 1 ? 's' : ''} open` : null,
-    now === 1 && rates.length > got ? `${rates.length - got} vendor rate${rates.length - got > 1 ? 's' : ''} awaited` : null,
+    now === 1 && rates.length > got ? `${rates.length - got} agent rate${rates.length - got > 1 ? 's' : ''} awaited` : null,
     d.open_items?.answers ? `${d.open_items.answers} customer answer${d.open_items.answers > 1 ? 's' : ''} to handle` : null,
   ].filter((x): x is string => !!x);
   return { steps, next, pending };

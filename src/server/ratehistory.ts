@@ -68,7 +68,7 @@ export function compareShipments(a: Shp, b: Shp) {
 }
 
 export async function similarRates(actor: Actor, fileId: string) {
-  if (!actor.fin.buyingView) throw forbidden('Only people who see costs see earlier vendor rates');
+  if (!actor.fin.buyingView) throw forbidden('Only people who see costs see earlier agent rates');
   const { loadFile } = await import('./jobfiles');
   await loadFile(actor, fileId);
   const me = await shipment(fileId);

@@ -28,17 +28,17 @@ export function VendorPicker({ allowed, picked, onPick }: { allowed: string[]; p
   const cname = (c: string | null) => dir?.countries.find((x) => x.code === c)?.name ?? c ?? '';
   const toggle = (id: string) => onPick(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   if (err) return <div className="msg err small">{err}</div>;
-  if (!dir) return <span className="muted small">Loading vendors…</span>;
+  if (!dir) return <span className="muted small">Loading agents…</span>;
   return <div className="vpick">
     <div className="vpick-bar">
       <select aria-label="Country" value={country} onChange={(e) => setCountry(e.target.value)}>
         <option value="">All countries</option>
         {dir.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
-      <input aria-label="Search vendor" placeholder="Search by name, contact or email" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input aria-label="Search agent" placeholder="Search by name, contact or email" value={search} onChange={(e) => setSearch(e.target.value)} />
       {looking && shown.length > 1 && <button type="button" className="linkish small" onClick={() => onPick([...new Set([...picked, ...shown.map((v) => v.id)])])}>Tick all {shown.length}</button>}
     </div>
-    {!looking && <p className="muted small" style={{ margin: '4px 0' }}>Choose a country or type a name to see the vendors.{chosen.length ? ' Ticked so far:' : ''}</p>}
-    {looking && !shown.length && <p className="muted small" style={{ margin: '4px 0' }}>No vendor {country ? `in or covering ${cname(country)}` : ''}{s ? ` matching "${search}"` : ''}. Set a vendor's country or coverage under Vendors.</p>}
+    {!looking && <p className="muted small" style={{ margin: '4px 0' }}>Choose a country or type a name to see the agents.{chosen.length ? ' Ticked so far:' : ''}</p>}
+    {looking && !shown.length && <p className="muted small" style={{ margin: '4px 0' }}>No agent {country ? `in or covering ${cname(country)}` : ''}{s ? ` matching "${search}"` : ''}. Set an agent's country or coverage under Agents.</p>}
     <div className="vpick-list">{list.map((v) => <label key={v.id} className={`vpick-row${picked.includes(v.id) ? ' on' : ''}`}>
       <input type="checkbox" checked={picked.includes(v.id)} onChange={() => toggle(v.id)} />
       <span className="vpick-main"><b>{v.preferred && <span title="Preferred agent" aria-label="Preferred agent">★ </span>}{v.name}</b>
@@ -46,6 +46,6 @@ export function VendorPicker({ allowed, picked, onPick }: { allowed: string[]; p
         <span className="small">{[v.contact_person, v.email || 'no email saved'].filter(Boolean).join(' · ')}</span>
         <span className="muted small">{[v.city, cname(v.country_code)].filter(Boolean).join(', ') || 'Country not set'}{country && v.country_code !== country ? ` · covers ${cname(country)}` : ''}</span></span>
     </label>)}</div>
-    {picked.length > 0 && <div className="muted small">{picked.length} vendor{picked.length === 1 ? '' : 's'} ticked</div>}
+    {picked.length > 0 && <div className="muted small">{picked.length} agent{picked.length === 1 ? '' : 's'} ticked</div>}
   </div>;
 }

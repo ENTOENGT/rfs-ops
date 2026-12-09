@@ -173,7 +173,7 @@ export async function getConsolidation(actor: Actor, id: string) {
 // ------------------------------------------------------------ create / edit
 const HEAD: Record<string, [string, number | 'date' | 'ref' | 'div' | 'dir' | 'ctype' | 'wh' | 'vendor' | 'container']> = {
   division: ['Division', 'div'], direction: ['Direction', 'dir'], origin: ['Origin', 120], destination: ['Destination', 120],
-  pol: ['Port of loading', 120], pod: ['Port of discharge', 120], carrier: ['Shipping line', 120], carrier_vendor_id: ['Shipping line / co-loader (vendor)', 'vendor'],
+  pol: ['Port of loading', 120], pod: ['Port of discharge', 120], carrier: ['Shipping line', 120], carrier_vendor_id: ['Shipping line / co-loader (agent)', 'vendor'],
   carrier_booking_id: ['Carrier booking ID', 60], container_type: ['Container type', 'ctype'], container_no: ['Container no.', 'container'],
   seal_no: ['Seal no.', 40], mbl_no: ['Master BL', 60], etd: ['ETD', 'date'], eta: ['ETA', 'date'], cutoff_date: ['Cut-off date', 'date'],
   receiving_deadline: ['Cargo receiving deadline', 'date'], stuffing_date: ['Stuffing date', 'date'], warehouse_id: ['Warehouse', 'wh'], remarks: ['Remarks', 2000],

@@ -117,6 +117,6 @@ test('27 Nov: a customer email replies in the customer\'s own thread (one trail 
   calls.length = 0;
   const v: any = await emailDraft(sales, { kind: 'vendor_request', id: reqId });
   await emailSend(sales, { kind: 'vendor_request', id: reqId, to: ['raj@msc.example'], subject: v.subject, body: v.body });
-  assert.ok(calls.every((x) => x === 'find'), 'looked for earlier emails with this vendor only');
+  assert.ok(calls.every((x) => x === 'find'), 'looked for earlier emails with this agent only');
   assert.equal(sent.length, before + 1);
 });

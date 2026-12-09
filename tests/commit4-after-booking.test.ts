@@ -104,7 +104,7 @@ test('point 17: the pre-alert documents against the booking — every difference
   assert.deepEqual(bad.missing, ['Port of loading', 'Port of discharge', 'Shipper', 'Volume (CBM)']);
 });
 
-test('point 17: the vendor invoice against the agreed rate — USD 10,000 agreed, 10,500 invoiced → +500 shown, never accepted by itself', async () => {
+test('point 17: the agent invoice against the agreed rate — USD 10,000 agreed, 10,500 invoiced → +500 shown, never accepted by itself', async () => {
   const c = invoiceCompare({ total: 10000, currency: 'USD', lines: [{ description: 'Ocean freight', amount: 9500, currency: 'USD' }, { description: 'Origin THC', amount: 500, currency: 'USD' }] },
     { currency: 'USD', lines: [{ description: 'Ocean freight', amount: 9500, currency: 'USD' }, { description: 'Origin THC', amount: 500, currency: 'USD' }, { description: 'Congestion surcharge', amount: 500, currency: 'USD' }] });
   assert.deepEqual([c.agreed_total, c.invoiced_total, c.difference], [10000, 10500, 500]);

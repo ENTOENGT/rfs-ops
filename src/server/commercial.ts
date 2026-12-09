@@ -252,7 +252,7 @@ export async function requestBooking(actor: Actor, fileId: string, b: any) {
     // Part G2: only a rate for the option the customer chose can be booked
     if (f.selected_route_id && r.route_id && r.route_id !== f.selected_route_id) throw bad('This rate is for a route option the customer did not choose');
     const open = f.booking_vendor_request_id && await one(`select request_no from vendor_requests where id = $1 and status not in ('cancelled')`, [f.booking_vendor_request_id], c);
-    if (open) throw new ApiError(409, 'BOOKING_OPEN', `Booking ${open.request_no} is already open. Cancel it first to book with another vendor.`);
+    if (open) throw new ApiError(409, 'BOOKING_OPEN', `Booking ${open.request_no} is already open. Cancel it first to book with another agent.`);
     // 27 Nov: the parties for the booking, as checked on the screen (shipper = where the cargo is collected)
     const party = (v: unknown) => (v === undefined ? undefined : txt(v, 600));
     const parties = { shipper: party(b.shipper), consignee: party(b.consignee), notify_party: party(b.notify_party) };

@@ -33,8 +33,8 @@ test('local charges only: view and change the rates, nothing else', async () => 
   await assert.rejects(listEmailTemplates(lc), /permission|forbidden|not allowed/i);
 });
 
-test('vendors: add but not remove; customers: change only', async () => {
-  const v = await person('Vendor Clerk', ['vendors.view', 'vendors.create']);
+test('agents: add but not remove; customers: change only', async () => {
+  const v = await person('Agent Clerk', ['vendors.view', 'vendors.create']);
   const id = (await createMaster(v, 'vendors', { name: 'Fine Agent', vendor_type: 'freight_agent', email: 'f@agent.ae' })).id;
   assert.ok((await listMaster(v, 'vendors', {})).rows.some((r: any) => r.id === id));
   await assert.rejects(updateMaster(v, 'vendors', id, { name: 'Renamed' }), /permission|forbidden|not allowed/i);

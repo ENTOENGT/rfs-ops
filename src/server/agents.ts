@@ -20,9 +20,9 @@ const canSee = (a: Actor) => canManageCoverage(a) || a.has('vendors.requests');
 
 export async function listCoverage(actor: Actor, vendorId: string) {
   if (!canSee(actor)) throw forbidden();
-  if (!isUuid(vendorId)) throw notFound('Vendor');
+  if (!isUuid(vendorId)) throw notFound('Agent');
   const v = await one('select id, name, email, vendor_type from vendors where id = $1 and deleted_at is null', [vendorId]);
-  if (!v) throw notFound('Vendor');
+  if (!v) throw notFound('Agent');
   await ensurePortsLoaded();
   const rows = await q(`select a.*, p.name port_name, pc.name port_country, c.name country_name, r.name region_name
       from agent_coverage a left join ports p on p.code = a.port_code left join countries pc on pc.code = p.country_code
@@ -32,10 +32,10 @@ export async function listCoverage(actor: Actor, vendorId: string) {
 }
 
 export async function saveCoverage(actor: Actor, vendorId: string, b: any) {
-  if (!canManageCoverage(actor)) throw forbidden('Only the Super Admin, the Commercials Manager or whoever manages vendors changes agent coverage');
-  if (!isUuid(vendorId)) throw notFound('Vendor');
+  if (!canManageCoverage(actor)) throw forbidden('Only the Super Admin, the Commercials Manager or whoever manages agents changes agent coverage');
+  if (!isUuid(vendorId)) throw notFound('Agent');
   const v = await one('select name from vendors where id = $1 and deleted_at is null', [vendorId]);
-  if (!v) throw notFound('Vendor');
+  if (!v) throw notFound('Agent');
   if (b.remove) {
     if (!isUuid(b.id)) throw notFound('Coverage');
     const r = await one('delete from agent_coverage where id = $1 and vendor_id = $2 returning id', [b.id, vendorId]);

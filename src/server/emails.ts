@@ -270,7 +270,7 @@ const optionsFor = (ctx: string) => EMAIL_TEMPLATES.filter((t) => t[2] === ctx).
 // ------------------------------------------------------------ vendor request
 async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draft> {
   const r = await getVendorRequest(actor, id);
-  if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send vendor requests');
+  if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send agent requests');
   const f = r.job_file_id ? await shipment(r.job_file_id) : null;
   // migration 038: the vendor's team for this request (Sea FCL team…) gets the email, its other addresses in CC
   const vendorTo: Recipient[] = r.team_email && EMAIL.test(r.team_email)
@@ -280,7 +280,7 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
   // 7 Dec (point 6): the enquiry's Salesman and Coordinator copied, so they follow every agent email (they can untick it)
   const recipients = r.job_file_id ? withCc(vendorTo, await ownersCc(r.job_file_id, actor.id)) : vendorTo;
   if (r.team_email) r.vendor_contact = r.team_contact || null;           // "Dear <team contact>" or "Dear <vendor> team"
-  const note = vendorTo.length ? undefined : `${r.vendor_name} has no email saved. Add it under Vendors, or type the address in your email program.`;
+  const note = vendorTo.length ? undefined : `${r.vendor_name} has no email saved. Add it under Agents, or type the address in your email program.`;
   const templated = ['rate', 'booking'].includes(r.service) && f;
   let reminder: { no: number; due: boolean } | null = null;
   if (templated) {
@@ -324,7 +324,7 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
         actor.fin.buyingView && r.quoted_cost ? `${money(r.quoted_cost, r.currency || 'USD')}` : null, r.rate_valid_until && `valid until ${D(r.rate_valid_until)}`].filter(Boolean).join(' · ')}`,
       Greeting: `Dear ${r.vendor_contact ? r.vendor_contact.split(' ')[0] : `${r.vendor_name} team`},`, Signature: await signature(actor) };
     const t = await fromTemplate(key!, f, vals);
-    const warn = key === 'target_rate_request' && !r.target_cost ? 'Work out the rate to ask for first: "Negotiate" on the quotation. The customer\'s target has our margin in it — never send it to the vendor.' : undefined;
+    const warn = key === 'target_rate_request' && !r.target_cost ? 'Work out the rate to ask for first: "Negotiate" on the quotation. The customer\'s target has our margin in it — never send it to the agent.' : undefined;
     const files = r.service === 'rate' && f ? await customerDocs(f.id) : [];
     const fileNotes = r.service === 'rate' && f ? await fileWarnings(f.id) : [];
     return { kind: 'vendor_request', id, recipients, ...t, note: note ?? warn, options, update: key, ...(files.length ? { files } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}),
@@ -518,9 +518,9 @@ async function clarifyDraft(actor: Actor, issueId: string, side: 'customer' | 'v
     return { kind: 'clarify_customer', id: issueId, recipients, subject: threadSubject({ ...f, ...g }), body,
       note: recipients.length ? undefined : 'This customer has no email saved — add one under Customers → contacts.' };
   }
-  if (!i.vendor_request_id) throw new ApiError(400, 'NO_VENDOR', 'This mismatch is not about one vendor');
+  if (!i.vendor_request_id) throw new ApiError(400, 'NO_VENDOR', 'This mismatch is not about one agent');
   const r: any = await getVendorRequest(actor, i.vendor_request_id);
-  if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send vendor requests');
+  if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send agent requests');
   const recipients = r.job_file_id ? withCc(vendorPeople(r), await ownersCc(r.job_file_id, actor.id)) : vendorPeople(r);   // 7 Dec (point 6)
   if (r.team_email) r.vendor_contact = r.team_contact || null;
   const body = [`Dear ${r.vendor_contact ? String(r.vendor_contact).split(' ')[0] : `${r.vendor_name} team`},`, '', `Thank you for your rate (${r.request_no}). Before we can use it, could you please clarify:`, '',
@@ -533,7 +533,7 @@ async function clarifyDraft(actor: Actor, issueId: string, side: 'customer' | 'v
 // Never the customer's name or our prices — only what the agent needs to complete the quote.
 async function vendorMissingDraft(actor: Actor, id: string): Promise<Draft> {
   const r: any = await getVendorRequest(actor, id);
-  if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send vendor requests');
+  if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send agent requests');
   const f = r.job_file_id ? await shipment(r.job_file_id) : null;
   const recipients = r.job_file_id ? withCc(vendorPeople(r), await ownersCc(r.job_file_id, actor.id)) : vendorPeople(r);   // the team (migration 038) + owners in CC (7 Dec)
   const gaps: { ask: string }[] = r.quote_gaps ?? [];
@@ -558,7 +558,7 @@ async function vendorMissingDraft(actor: Actor, id: string): Promise<Draft> {
     await signature(actor),
   ].join('\n');
   return { kind: 'vendor_missing', id, recipients, subject: f ? `${threadSubject(f)} – Our ref. ${r.request_no}` : `Rate request – Our ref. ${r.request_no}`, body,
-    note: recipients.length ? (gaps.length ? undefined : 'Nothing is missing on this rate.') : `${r.vendor_name} has no email saved. Add it under Vendors, or type the address in your email program.` };
+    note: recipients.length ? (gaps.length ? undefined : 'Nothing is missing on this rate.') : `${r.vendor_name} has no email saved. Add it under Agents, or type the address in your email program.` };
 }
 
 // ------------------------------------------------------------ old customer service case
@@ -819,12 +819,12 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
         vr = i.vendor_request_id;
         await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [vr, 'Clarification asked', detail, actor.id, actor.full_name]);
       }
-      await event(c, actor, fileId!, { kind: 'note', title: b.kind === 'clarify_customer' ? 'Mismatch: asked the customer' : 'Mismatch: asked the vendor', new_value: `${i.issue} — ${detail}`.slice(0, 500) });
+      await event(c, actor, fileId!, { kind: 'note', title: b.kind === 'clarify_customer' ? 'Mismatch: asked the customer' : 'Mismatch: asked the agent', new_value: `${i.issue} — ${detail}`.slice(0, 500) });
     } else if (b.kind === 'reply') {
       // 7 Dec (point 9): the reply is kept on the enquiry, with the rate request it belongs to
       const src = await one('select job_file_id, vendor_request_id from email_messages where id = $1', [b.id], c);
       fileId = src?.job_file_id ?? null; vr = src?.vendor_request_id ?? null;
-      if (vr) await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [vr, t('Reply prepared', 'Replied to the vendor'), detail, actor.id, actor.full_name]);
+      if (vr) await c.query('insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [vr, t('Reply prepared', 'Replied to the agent'), detail, actor.id, actor.full_name]);
       if (fileId) await event(c, actor, fileId, { kind: 'note', title: t('Reply prepared', vr ? 'Replied to the agent from RFS CRM' : 'Replied from RFS CRM'), new_value: detail });
     } else if (b.kind === 'case') {
       await c.query('insert into cs_case_events (case_id, title, details, user_id, user_name) values ($1,$2,$3,$4,$5)', [b.id, t('Email reply prepared', 'Email reply sent'), detail, actor.id, actor.full_name]);

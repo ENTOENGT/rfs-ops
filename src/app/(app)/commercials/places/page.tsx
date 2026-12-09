@@ -23,7 +23,7 @@ export default function Places() {
     <div className="page" style={{ maxWidth: 1000 }}>
       <div className="page-head"><h1>Ports &amp; regions</h1></div>
       <p className="muted" style={{ marginTop: -6 }}>Every seaport and airport in the UN list (about 25,000) is already in the port boxes. Regions are your own
-        groups of countries: give an agent a region under <b>Vendors → Coverage</b> and they are asked for every country in it.</p>
+        groups of countries: give an agent a region under <b>Agents → Coverage</b> and they are asked for every country in it.</p>
       {note && <div className={`msg ${note.t}`}>{note.m}</div>}
       <div className="panel">
         <div className="page-head" style={{ marginBottom: 6 }}><h2 style={{ margin: 0 }}>Regions</h2><span className="spacer" />

@@ -30,8 +30,8 @@ test('the sums: CBM per unit, chargeable weight for air, W/M for LCL', () => {
   assert.equal(lineCbm(line({ pieces: 1, length: 40, width: 40, height: 40, dim_unit: 'in' })), 1.049);
   const t = cargoTotals([line(), line({ package_type: 'Pallets', pieces: 2, length: 120, width: 100, height: 150, weight_kg: 800 })], 'air');
   assert.deepEqual([t.packages, t.weight, t.cbm, t.package_type], [12, 1000, 4.2, 'Mixed']);
-  assert.equal(t.chargeable_kg, 1000);                                                  // 4.2 × 167 = 701.4 < 1000 kg
-  assert.equal(cargoTotals([line({ weight_kg: 20 })], 'air').chargeable_kg, 100.2);     // 0.6 × 167
+  assert.equal(t.chargeable_kg, 1000);                                                  // 4.2 CBM ÷ 6000 = 700 kg < 1000 kg
+  assert.equal(cargoTotals([line({ weight_kg: 20 })], 'air').chargeable_kg, 100);       // 0.6 CBM ÷ 6000 = 100 kg
   assert.equal(cargoTotals([line({ weight_kg: 900 })], 'sea_lcl').wm, 0.9);              // 900 kg = 0.9 t > 0.6 CBM
   assert.match(lineProblem(line({ length: 0 }))!, /more than 0/);
   assert.match(lineProblem(line({ package_type: 'Other' }))!, /Type the package type/);

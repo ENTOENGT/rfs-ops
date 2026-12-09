@@ -20,7 +20,7 @@ export default function ErpBatch({ params }: { params: { id: string } }) {
         <p className="small muted" style={{ marginTop: 0 }}>Type the ERP's import or journal number to confirm every line. Reject single lines first if the ERP refused them — they become ready to send again.</p>
         <div style={{ display: 'flex', gap: 8 }}><input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="ERP reference" style={{ maxWidth: 260 }} />
           <button className="btn primary" disabled={!ref.trim()} onClick={() => act({ what: 'confirm', erp_reference: ref })}>Confirm in ERP</button></div></div>}
-      <div className="panel flush"><div className="table-wrap"><table className="t"><thead><tr><th>Reference</th><th>Type</th><th>Customer / vendor</th><th>Description</th>
+      <div className="panel flush"><div className="table-wrap"><table className="t"><thead><tr><th>Reference</th><th>Type</th><th>Customer / agent</th><th>Description</th>
         <th className="num">Selling</th><th className="num">Cost</th><th>Status</th><th /></tr></thead>
         <tbody>{d.items.map((i: any) => <tr key={i.id}><td className="small">{i.external_ref}</td><td className="small">{i.payload.type}</td><td>{i.payload.customer}</td>
           <td className="small">{i.payload.description}</td><td className="num">{i.payload.selling_amount ? fmtMoney(i.payload.selling_amount, '') : '—'}</td>

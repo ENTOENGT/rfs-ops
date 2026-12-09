@@ -58,10 +58,10 @@ export function NewVendorRequest({ jobNo, jobFileId, service = 'rate', sameAs, d
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return (
-    <div className="modal-bg"><div className="modal" role="dialog" aria-label="New vendor request"><ModalX onClose={() => onClose()} />
-      <h2>{sameAs ? 'Ask more vendors for the same rate' : multi ? 'Ask vendors for a rate' : 'New vendor request'}</h2>
+    <div className="modal-bg"><div className="modal" role="dialog" aria-label="New agent request"><ModalX onClose={() => onClose()} />
+      <h2>{sameAs ? 'Ask more agents for the same rate' : multi ? 'Ask agents for a rate' : 'New agent request'}</h2>
       {err && <div className="msg err">{err}</div>}
-      {vendors.length === 0 && <div className="msg warn">{sameAs ? 'Every vendor has already been asked.' : 'No vendors yet — add them under Vendors first.'}</div>}
+      {vendors.length === 0 && <div className="msg warn">{sameAs ? 'Every agent has already been asked.' : 'No agents yet — add them under Agents first.'}</div>}
       <div className="grid g2">
         {!sameAs && <label className="f"><span>Service <em>*</em></span><select value={nw.service} onChange={(e) => setNw({ ...nw, service: e.target.value })}>
           {VR_SERVICES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></label>}
@@ -73,32 +73,32 @@ export function NewVendorRequest({ jobNo, jobFileId, service = 'rate', sameAs, d
           <select value={nw.assigned_to ?? ''} onChange={(e) => setNw({ ...nw, assigned_to: e.target.value || undefined })}>
             <option value="">I contact the agents / carriers myself</option>
             {lk.agent_coordinators.map((u: any) => <option key={u.id} value={u.id}>Agent Coordinator: {u.name}</option>)}</select></label>}
-        {multi && !sameAs && sugg && <div className="f span2 agent-sugg"><span>Agents for this enquiry <span className="muted small">— from each agent's coverage (Vendors → Coverage)</span></span>
+        {multi && !sameAs && sugg && <div className="f span2 agent-sugg"><span>Agents for this enquiry <span className="muted small">— from each agent's coverage (Agents → Coverage)</span></span>
           {sugg.ends.length === 0 && <span className="muted small">Choose the origin / destination country or port on the enquiry to see the agents who cover it.</span>}
           {sugg.ends.map((e: any) => <div key={e.end} style={{ marginTop: 6 }}>
             <div className="small"><b>{e.label}</b>{e.agents.length > 0 && <> · <button type="button" className="linkish" onClick={() => setMany(e.agents.map((a: any) => a.vendor_id), true)}>tick all</button>
               <button type="button" className="linkish" onClick={() => setMany(e.agents.map((a: any) => a.vendor_id), false)}>untick all</button></>}</div>
-            {e.agents.length === 0 ? <span className="muted small">No agent covers {e.country_name} yet — add it under Vendors → Coverage.</span>
+            {e.agents.length === 0 ? <span className="muted small">No agent covers {e.country_name} yet — add it under Agents → Coverage.</span>
               : <div className="checks">{e.agents.map((a: any) => <label key={a.vendor_id} className="check"><input type="checkbox" checked={nw.vendor_ids.includes(a.vendor_id)} onChange={() => pick(a.vendor_id)} />
                 {a.name} <span className="muted small">{a.matched}{a.priority === 1 ? ' · preferred' : a.priority === 3 ? ' · backup' : ''}{a.email ? '' : ' · no email saved'}</span></label>)}</div>}
           </div>)}</div>}
-        {multi || sameAs ? <div className="f span2"><span>{sugg?.ends?.some((e: any) => e.agents.length) ? 'Other vendors' : 'Vendors'} <em>*</em> <span className="muted small">— by country or name; the same request goes to each one ticked</span></span>
+        {multi || sameAs ? <div className="f span2"><span>{sugg?.ends?.some((e: any) => e.agents.length) ? 'Other agents' : 'Agents'} <em>*</em> <span className="muted small">— by country or name; the same request goes to each one ticked</span></span>
           {/* 7 Dec (point 5): country first, then the agents there — no scrolling through every vendor */}
           <VendorPicker allowed={vendors.map((v: any) => v.id)} picked={nw.vendor_ids} onPick={(ids) => setNw({ ...nw, vendor_ids: ids })} /></div>
-          : <label className="f"><span>Vendor <em>*</em></span><select value={nw.vendor_id ?? ''} onChange={(e) => setNw({ ...nw, vendor_id: e.target.value })}><option value="">Choose vendor</option>
+          : <label className="f"><span>Agent <em>*</em></span><select value={nw.vendor_id ?? ''} onChange={(e) => setNw({ ...nw, vendor_id: e.target.value })}><option value="">Choose agent</option>
             {vendors.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>}
-        {oneVendor && teams?.rows.length > 0 && <label className="f"><span>Vendor team</span>
+        {oneVendor && teams?.rows.length > 0 && <label className="f"><span>Agent team</span>
           <select value={nw.team_id ?? ''} onChange={(e) => setNw({ ...nw, team_id: e.target.value })}>
-            <option value="">The vendor's own email</option>
+            <option value="">The agent's own email</option>
             {teams.rows.map((t: any) => <option key={t.id} value={t.id}>{t.name} — {t.email}{t.id === teams.suggested ? ' (fits this enquiry)' : ''}</option>)}</select></label>}
-        {multi && nw.vendor_ids.length > 1 && <p className="muted small span2" style={{ margin: 0 }}>Vendors with teams: the team for this mode and direction gets the request.</p>}
+        {multi && nw.vendor_ids.length > 1 && <p className="muted small span2" style={{ margin: 0 }}>Agents with teams: the team for this mode and direction gets the request.</p>}
         <label className="f"><span>{multi ? 'Reply needed by' : 'Needed by'}</span><input type="date" value={nw.needed_by ?? ''} onChange={(e) => setNw({ ...nw, needed_by: e.target.value })} /></label>
-        {!sameAs && cost && (!multi || nw.vendor_ids.length <= 1) && <label className="f"><span>Vendor price (if known)</span><input value={nw.quoted_cost ?? ''} onChange={(e) => setNw({ ...nw, quoted_cost: e.target.value })} inputMode="decimal" /></label>}
-        {!sameAs && <label className="f span2"><span>{multi ? 'What to quote (route, cargo, containers, dates)' : 'What the vendor must do'} <em>*</em></span>
+        {!sameAs && cost && (!multi || nw.vendor_ids.length <= 1) && <label className="f"><span>Agent price (if known)</span><input value={nw.quoted_cost ?? ''} onChange={(e) => setNw({ ...nw, quoted_cost: e.target.value })} inputMode="decimal" /></label>}
+        {!sameAs && <label className="f span2"><span>{multi ? 'What to quote (route, cargo, containers, dates)' : 'What the agent must do'} <em>*</em></span>
           <textarea rows={3} value={nw.description} onChange={(e) => setNw({ ...nw, description: e.target.value })} /></label>}
       </div>
       <div className="actions"><button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy} onClick={save}>{multi || sameAs ? `Send to ${nw.vendor_ids.length || ''} vendor${nw.vendor_ids.length === 1 ? '' : 's'}` : 'Create request'}</button></div>
+        <button className="btn primary" disabled={busy} onClick={save}>{multi || sameAs ? `Send to ${nw.vendor_ids.length || ''} agent${nw.vendor_ids.length === 1 ? '' : 's'}` : 'Create request'}</button></div>
     </div></div>
   );
 }

@@ -131,7 +131,7 @@ test('Overdue cases are escalated once; visibility follows department; report sh
 
 // ------------------------------------------------------------------ C. vendors
 let vendorId: string, reqId: string;
-test('Vendor requests: cost only for cost viewers; status flow; completion needs proof; performance report', async () => {
+test('Agent requests: cost only for cost viewers; status flow; completion needs proof; performance report', async () => {
   await rejects(createMaster(sub, 'vendors', { name: 'MSC', vendor_type: 'shipping_line' }), 'FORBIDDEN');
   vendorId = (await createMaster(mgr, 'vendors', { name: 'MSC', vendor_type: 'shipping_line' })).id;
   await rejects(createMaster(mgr, 'vendors', { name: ' msc ', vendor_type: 'shipping_line' }), 'DUPLICATE');
@@ -177,7 +177,7 @@ test('ERP export: only finished work, each record once, file has the fixed colum
   // two exports at the same moment can't both take the same record
   const csv = await erp.batchFile(erpAdmin, b.id, 'csv');
   const text = csv.body.toString('utf8');
-  assert.match(text, /^﻿External reference,Type,Date,Customer \/ vendor,Job No\.,Our reference,Description,Quantity,Unit,Selling amount \(ex VAT\),Cost amount,Currency/);
+  assert.match(text, /^﻿External reference,Type,Date,Customer \/ agent,Job No\.,Our reference,Description,Quantity,Unit,Selling amount \(ex VAT\),Cost amount,Currency/);
   assert.match(text, /RFSOPS-VR-VR-\d+/);
   const xl = await erp.batchFile(erpAdmin, b.id, 'xlsx');
   assert.ok(xl.body.length > 1000);
@@ -185,7 +185,7 @@ test('ERP export: only finished work, each record once, file has the fixed colum
   let g = await erp.getBatch(erpAdmin, b.id);
   const vline = g.items.find((i: any) => i.source_type === 'vendor');
   await rejects(erp.batchAction(erpAdmin, b.id, { what: 'reject', item_id: vline.id }), 'VALIDATION');
-  await erp.batchAction(erpAdmin, b.id, { what: 'reject', item_id: vline.id, reason: 'Vendor code missing in ERP' });
+  await erp.batchAction(erpAdmin, b.id, { what: 'reject', item_id: vline.id, reason: 'Agent code missing in ERP' });
   await rejects(erp.batchAction(erpAdmin, b.id, { what: 'confirm' }), 'VALIDATION');
   g = await erp.batchAction(erpAdmin, b.id, { what: 'confirm', erp_reference: 'JV-2026-1188' });
   assert.equal(g.status, 'partly_rejected');

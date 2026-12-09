@@ -137,6 +137,6 @@ test('the agent asks for something → reply from the CRM: to the agent, the oth
   await emailSend(cora, { kind: 'reply', id: e.id, to: ['rates@hhfreight.de'], cc: ['ops@hhfreight.de'], subject: d.subject, body: 'Dear Jan,\n\nWeight 12,000 kg, HS 8483.\n\nRegards', new_thread: true });
   const out = await one(`select vendor_request_id, subject, status from email_messages where job_file_id = $1 and direction = 'out' order by created_at desc limit 1`, [fileId]);
   assert.deepEqual([out.vendor_request_id, out.subject, out.status], [reqId, d.subject, 'sent']);
-  assert.ok(await one(`select 1 from vendor_request_events where request_id = $1 and title = 'Replied to the vendor'`, [reqId]));
+  assert.ok(await one(`select 1 from vendor_request_events where request_id = $1 and title = 'Replied to the agent'`, [reqId]));
   assert.ok(await one(`select 1 from job_file_events where job_file_id = $1 and title = 'Replied to the agent from RFS CRM'`, [fileId]));
 });

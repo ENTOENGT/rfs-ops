@@ -1,17 +1,16 @@
-RFS CRM - updates 13 + 14 + 15 together (use this instead of rfs-commit13, 14 and 15)
+RFS CRM - updates 16 + 17 together
+16: per-kg charges on the highest weight; a line total read as a rate is corrected; Save asks when amounts don't add up
+17: "Vendor" is now "Agent" everywhere on screen
 
-Before you start: update 12 (rfs-commit12.zip) must already be uploaded.
+Before you start: update 15 must already be uploaded (you have done this).
+No SQL this time.
 
-1. Supabase > SQL Editor: open RUN-IN-SUPABASE.sql, paste it all, press Run.
-   (Safe to run twice. It only adds columns - nothing is deleted.)
-2. GitHub > rfs-ops > Add file > Upload files:
-   drag in the folders "db", "src" and "tests" from this zip
-   (not RUN-IN-SUPABASE.sql or this file).
-3. Commit message: "Updates 13-15". Commit directly to main.
-4. Wait for Netlify to finish the deploy (about 3-5 minutes).
-5. Settings > "Currencies and exchange rates": check your rates are there, fill GBP.
-6. Quick checks:
-   - Customers page: Export Excel / Export CSV.
-   - A rate request waiting for a reply: "Send reminder" works any time.
-   - A sent quotation: Follow up button and follow-up date line.
-   - The Connoisseur enquiry (VR-1010): Etihad GBP 601.43, Oman Air GBP 526.28, each with its split-up.
+1. GitHub > rfs-ops > Add file > Upload files:
+   drag in the folders "src" and "tests" from this zip.
+2. Commit message: "Updates 16-17". Commit directly to main.
+3. Wait for Netlify to finish the deploy (about 3-5 minutes).
+4. Check:
+   - Menu: "Vendors" now reads "Agents", "Vendor requests" reads "Agent requests".
+   - A.J Worldwide (VR-1009): 2.90 per kg x 250 kg = 725 + 25 = GBP 750, no warning.
+   - Connoisseur (VR-1010): Etihad GBP 600.50, Oman Air GBP 525.50 (250 kg).
+     If you already pressed "Save rate" on one of them, correct that rate on the rate request.

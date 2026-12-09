@@ -28,7 +28,7 @@ export default function Erp() {
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 8 }}>{Object.entries(d.types).map(([k, n]: any) =>
           <label key={k} className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" style={{ width: 'auto' }} checked={types.includes(k)}
             onChange={(e) => setTypes(e.target.checked ? [...types, k] : types.filter((x) => x !== k))} />{n}</label>)}</div>
-        <div className="table-wrap"><table className="t"><thead><tr><th>Reference</th><th>Type</th><th>Date</th><th>Customer / vendor</th><th>Job No.</th><th>Description</th>
+        <div className="table-wrap"><table className="t"><thead><tr><th>Reference</th><th>Type</th><th>Date</th><th>Customer / agent</th><th>Job No.</th><th>Description</th>
           <th className="num">Qty</th><th className="num">Selling</th><th className="num">Cost</th></tr></thead>
           <tbody>{shown.slice(0, 200).map((i: any) => <tr key={i.external_ref}><td className="small">{i.external_ref}</td><td className="small">{i.type}</td><td>{fmtDate(i.date)}</td>
             <td>{i.customer}</td><td>{i.job_no || '—'}</td><td className="small">{i.description}</td><td className="num">{i.quantity} {i.unit}</td>

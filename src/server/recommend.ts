@@ -53,12 +53,12 @@ export async function recommendBox(actor: Actor, fileId: string) {
 
 const TOOL = {
   name: 'recommend_vendor',
-  description: 'Recommend the most suitable vendor rate for this enquiry, and list the mismatches to clear.',
+  description: 'Recommend the most suitable agent rate for this enquiry, and list the mismatches to clear.',
   input_schema: {
     type: 'object',
     properties: {
-      recommended: { type: 'string', description: 'The request no. (VR-…) of the recommended rate, or "none" when no vendor meets the requirements.' },
-      reason: { type: 'string', description: 'Two or three plain sentences: why this one, compared with the others (e.g. "Vendor A: competitive total, all requested services included, shorter transit. Vendor B is cheaper but excludes destination delivery.").' },
+      recommended: { type: 'string', description: 'The request no. (VR-…) of the recommended rate, or "none" when no agent meets the requirements.' },
+      reason: { type: 'string', description: 'Two or three plain sentences: why this one, compared with the others (e.g. "Agent A: competitive total, all requested services included, shorter transit. Agent B is cheaper but excludes destination delivery.").' },
       no_fit_reason: { type: 'string', description: 'When none fits: what is missing in all of them.' },
       vendors: { type: 'array', items: { type: 'object', properties: {
         request_no: { type: 'string' }, verdict: { type: 'string', enum: ['recommended', 'suitable', 'not_suitable'] },
@@ -66,12 +66,12 @@ const TOOL = {
         hidden_costs: { type: 'array', items: { type: 'string' }, description: 'Exclusions / "subject to" / extra charges likely to be added later.' },
         risks: { type: 'array', items: { type: 'string' }, description: 'Expired or short validity, long transit, few free days, transhipment, payment terms, limitations.' },
       }, required: ['request_no', 'verdict'] } },
-      issues: { type: 'array', description: 'Mismatches to clear before quoting: a contradiction between clauses, a requested service not quoted, a service quoted that the customer did not ask, a conflict between the customer requirement and the vendor terms, unclear responsibility for clearance / pickup / delivery.',
+      issues: { type: 'array', description: 'Mismatches to clear before quoting: a contradiction between clauses, a requested service not quoted, a service quoted that the customer did not ask, a conflict between the customer requirement and the agent terms, unclear responsibility for clearance / pickup / delivery.',
         items: { type: 'object', properties: {
           issue: { type: 'string', description: 'One sentence: what does not match.' },
           ask: { type: 'string', description: 'The question to send, written to the one who must answer (polite, one or two sentences).' },
-          target: { type: 'string', enum: ['customer', 'vendor', 'internal'], description: 'Who must answer: the customer, the vendor, or something we decide internally.' },
-          request_no: { type: 'string', description: 'The vendor\'s request no. when it is about one vendor.' },
+          target: { type: 'string', enum: ['customer', 'vendor', 'internal'], description: 'Who must answer: the customer, the agent, or something we decide internally.' },
+          request_no: { type: 'string', description: 'The agent\'s request no. when it is about one agent.' },
         }, required: ['issue', 'target'] } },
     },
     required: ['recommended', 'reason', 'vendors'],
@@ -81,10 +81,10 @@ const TOOL = {
 /** Compare the rates now (the AI), keep the result and its mismatches. */
 export async function runRecommend(actor: Actor, fileId: string) {
   if (!isUuid(fileId)) throw notFound('Job File');
-  if (!canUse(actor)) throw forbidden('Only people who see cost can compare vendor rates');
+  if (!canUse(actor)) throw forbidden('Only people who see cost can compare agent rates');
   await loadFile(actor, fileId);
   const rows = await ratesOf(fileId);
-  if (!rows.length) throw bad('No vendor rate has been received yet');
+  if (!rows.length) throw bad('No agent rate has been received yet');
   const key = keyOf(rows);
   const last = await one('select * from vendor_recommendations where job_file_id = $1 order by created_at desc limit 1', [fileId]);
   if (last && last.input_key === key) return recommendBox(actor, fileId);        // nothing changed since the last comparison
@@ -96,7 +96,7 @@ export async function runRecommend(actor: Actor, fileId: string) {
     scope ? `Under ${f.incoterm} our customer's side covers: ${[...scope].map((s) => SVC_LABEL[s]).join(', ') || 'nothing (the other party pays all)'}.` : '',
     `Our UAE services ticked: customs clearance ${f.needs_clearance ? 'yes' : 'no'}, transport (pickup / delivery) ${f.needs_transport ? 'yes' : 'no'}.`,
     // 27 Nov: vendors quote up to the port; the UAE side is ours, priced from our own local charges rate cards
-    ['import', 'export'].includes(f.direction) ? `IMPORTANT: Reliance Freight Systems does the UAE side itself (customs clearance, ${f.direction === 'import' ? 'delivery' : 'pickup'} and UAE port / local charges), priced from our own rate cards. Vendors quote only up to the port. A vendor NOT quoting UAE clearance, ${f.direction === 'import' ? 'delivery' : 'pickup'} or UAE local charges is normal: never list it as missing, a mismatch or an issue.` : '',
+    ['import', 'export'].includes(f.direction) ? `IMPORTANT: Reliance Freight Systems does the UAE side itself (customs clearance, ${f.direction === 'import' ? 'delivery' : 'pickup'} and UAE port / local charges), priced from our own rate cards. Agents quote only up to the port. An agent NOT quoting UAE clearance, ${f.direction === 'import' ? 'delivery' : 'pickup'} or UAE local charges is normal: never list it as missing, a mismatch or an issue.` : '',
     f.pickup_address ? `Pickup: ${f.pickup_address}` : '', f.delivery_address ? `Delivery: ${f.delivery_address}` : '',
     `Cargo: ${f.cargo_description ?? '?'}${f.gross_weight_kg ? `, ${f.gross_weight_kg} kg` : ''}${f.volume_cbm ? `, ${f.volume_cbm} CBM` : ''}`,
     details ? `Details: ${details}` : '', f.remarks ? `Customer remarks: ${f.remarks}` : '',
@@ -108,9 +108,9 @@ export async function runRecommend(actor: Actor, fileId: string) {
     r.inclusions ? `  Includes: ${r.inclusions}` : '', r.exclusions ? `  Excludes: ${r.exclusions}` : '', r.quote_details ? `  Their remarks: ${String(r.quote_details).slice(0, 600)}` : '',
   ].filter(Boolean).join('\n')).join('\n\n');
   const { input: x, model } = await askWithTool(
-    `You are an experienced freight forwarding operations executive at Reliance Freight Systems, Dubai. Compare the vendor rates for this enquiry and recommend the MOST SUITABLE one — not simply the cheapest — based on the complete quote and what the customer actually needs: total cost for the requested scope, services included vs needed, exclusions and likely extra costs, transit, free days, validity, routing, payment terms and limitations.
-If no vendor covers what the customer needs, say "none" and why. Flag every mismatch (contradicting clauses, a needed service not quoted, a service quoted but not asked, unclear responsibility for clearance / pickup / delivery, customer requirement vs vendor terms) as an issue with who must answer. Never assume in a way that could create cost or liability for us. Today is ${today()}. Amounts "≈ AED" are already converted: use them to compare.`,
-    `THE ENQUIRY\n${need}\n\nTHE VENDOR RATES\n${quotes}`, TOOL, 2000, 9500);
+    `You are an experienced freight forwarding operations executive at Reliance Freight Systems, Dubai. Compare the agent rates for this enquiry and recommend the MOST SUITABLE one — not simply the cheapest — based on the complete quote and what the customer actually needs: total cost for the requested scope, services included vs needed, exclusions and likely extra costs, transit, free days, validity, routing, payment terms and limitations.
+If no agent covers what the customer needs, say "none" and why. Flag every mismatch (contradicting clauses, a needed service not quoted, a service quoted but not asked, unclear responsibility for clearance / pickup / delivery, customer requirement vs agent terms) as an issue with who must answer. Never assume in a way that could create cost or liability for us. Today is ${today()}. Amounts "≈ AED" are already converted: use them to compare.`,
+    `THE ENQUIRY\n${need}\n\nTHE AGENT RATES\n${quotes}`, TOOL, 2000, 9500);
 
   const byNo = (no: unknown) => rows.find((r) => String(r.request_no).toUpperCase() === String(no ?? '').trim().toUpperCase());
   const rec = byNo(x?.recommended);
@@ -141,7 +141,7 @@ If no vendor covers what the customer needs, say "none" and why. Flag every mism
     }
     const asked = await one(`select count(*)::int n from scope_issues where job_file_id = $1 and status = 'open' and target in ('customer', 'vendor')`, [fileId], c);
     if (asked?.n) await (await import('./notify')).notifyGroup(c, null, fileId, 'query_raised', `${asked.n} question${asked.n > 1 ? 's' : ''} to ask the ${asked.n > 1 ? 'customer / agent' : 'customer or agent'} before quoting`, { by: 'AI' });   // 7 Dec (point 12)
-    await event(c, actor, fileId, { kind: 'note', title: rec ? `AI recommends ${rec.request_no} (${rec.vendor_name})` : 'AI: no vendor rate fits the requirements',
+    await event(c, actor, fileId, { kind: 'note', title: rec ? `AI recommends ${rec.request_no} (${rec.vendor_name})` : 'AI: no agent rate fits the requirements',
       new_value: String(result.reason || result.no_fit_reason || '').slice(0, 300) });
     return s;
   });
@@ -160,11 +160,11 @@ export async function issueAction(actor: Actor, id: string, b: any) {
   if (!status) throw bad('Unknown action');
   const note = String(b?.note ?? '').trim().slice(0, 500);
   if (status === 'resolved' && !note) throw bad('Say how it was solved');
-  if (status === 'asked_vendor' && !i.vendor_request_id) throw new ApiError(400, 'NO_VENDOR', 'This mismatch is not about one vendor');
+  if (status === 'asked_vendor' && !i.vendor_request_id) throw new ApiError(400, 'NO_VENDOR', 'This mismatch is not about one agent');
   await tx(async (c) => {
     await c.query(`update scope_issues set status = $2, note = $3, decided_by = $4, decided_at = now() where id = $1`, [id, status, note || i.note, actor.id]);
     await event(c, actor, i.job_file_id, { kind: 'note',
-      title: status === 'resolved' ? 'Mismatch solved internally' : status === 'asked_customer' ? 'Mismatch: asked the customer' : status === 'asked_vendor' ? 'Mismatch: asked the vendor' : 'Mismatch opened again',
+      title: status === 'resolved' ? 'Mismatch solved internally' : status === 'asked_customer' ? 'Mismatch: asked the customer' : status === 'asked_vendor' ? 'Mismatch: asked the agent' : 'Mismatch opened again',
       new_value: `${i.issue}${note ? ` — ${note}` : ''}`.slice(0, 500) });
   });
   return recommendBox(actor, i.job_file_id);

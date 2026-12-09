@@ -160,7 +160,7 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
         <select aria-label="Region" value={flt.region ?? ''} onChange={(e) => setF1('region', e.target.value)}><option value="">Region</option>
           {(data?.regions ?? []).map((r: any) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         <input aria-label="City" placeholder="City" value={flt.city ?? ''} onChange={(e) => setF1('city', e.target.value)} />
-        <select aria-label="Type" value={flt.type ?? ''} onChange={(e) => setF1('type', e.target.value)}><option value="">{entity === 'customers' ? 'Customer type' : 'Vendor type'}</option>
+        <select aria-label="Type" value={flt.type ?? ''} onChange={(e) => setF1('type', e.target.value)}><option value="">{entity === 'customers' ? 'Customer type' : 'Agent type'}</option>
           {(entity === 'customers' ? CUSTOMER_TYPES : VENDOR_TYPES).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
         {entity === 'customers' && <select aria-label="Salesman" value={flt.salesman ?? ''} onChange={(e) => setF1('salesman', e.target.value)}><option value="">Salesman</option>
           {(lk.salesmen ?? []).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}

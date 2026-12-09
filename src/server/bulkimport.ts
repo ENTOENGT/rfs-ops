@@ -15,14 +15,14 @@ import { ensurePortsLoaded } from './ports';
 import { canManageCoverage } from './agents';
 
 export const MAX_ROWS = 1000;
-const SHEETS = { customers: 'Customers', contacts: 'Customer contacts', vendors: 'Vendors', coverage: 'Vendor coverage', teams: 'Vendor teams' } as const;
+const SHEETS = { customers: 'Customers', contacts: 'Customer contacts', vendors: 'Agents', coverage: 'Agent coverage', teams: 'Agent teams' } as const;
 const COLS = {
   customers: ['Customer name*', 'Code', 'TRN', 'Main salesman (email)', 'Other salesmen (emails, commas)', 'Email', 'Contact person', 'Contact number', 'Address', 'Standing instructions', 'Remarks'],
   contacts: ['Customer name*', 'Contact name*', 'Role', 'Mobile', 'Email', 'Main contact (Yes/No)', 'On emails (To / CC / Not by default)', 'Remarks'],
-  vendors: ['Vendor name*', 'Type*', 'TRN', 'Contact person', 'Contact number', 'Email', 'Address', 'Remarks'],
+  vendors: ['Agent name*', 'Type*', 'TRN', 'Contact person', 'Contact number', 'Email', 'Address', 'Remarks'],
   // 23 Nov (migration 038): a vendor's departments — the rate request for that mode / direction goes to the team's email
-  teams: ['Vendor name*', 'Team name*', 'Email*', 'CC emails (commas)', 'Contact person', 'Phone', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Direction (Import, Export, Cross trade — empty = all)', 'Note'],
-  coverage: ['Vendor name*', 'Covers* (Port / Country / Region)', 'Where* (port code, country or region name)', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Side (Origin / Destination / Both)', 'Priority (Preferred / Normal / Backup)', 'Note'],
+  teams: ['Agent name*', 'Team name*', 'Email*', 'CC emails (commas)', 'Contact person', 'Phone', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Direction (Import, Export, Cross trade — empty = all)', 'Note'],
+  coverage: ['Agent name*', 'Covers* (Port / Country / Region)', 'Where* (port code, country or region name)', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Side (Origin / Destination / Both)', 'Priority (Preferred / Normal / Backup)', 'Note'],
 };
 const MODE_WORDS: Record<string, string> = { fcl: 'sea_fcl', 'sea fcl': 'sea_fcl', lcl: 'sea_lcl', 'sea lcl': 'sea_lcl', air: 'air', road: 'road', courier: 'courier' };
 const lc = (s: unknown) => String(s ?? '').trim().toLowerCase();
@@ -40,7 +40,7 @@ export async function template(actor: Actor) {
   const read = wb.addWorksheet('Read me');
   read.columns = [{ width: 110 }];
   for (const line of [
-    'RFS CRM — bulk upload of customers and vendors',
+    'RFS CRM — bulk upload of customers and agents',
     '',
     'Fill in the sheets you need and leave the others empty. Columns with * are required. Do not change the column headings.',
     'Then: Administration → Bulk upload → choose this file → Check. You see, row by row, what will happen. Nothing is saved until you press Import.',
@@ -50,10 +50,10 @@ export async function template(actor: Actor) {
     '   Its main salesman is set only if it has none yet.',
     'Customer contacts: one row per person. "Customer name" must be in the Customers sheet or already in RFS CRM.',
     '   On emails: To = always in To, CC = always in CC, Not by default = offered but not ticked. A contact whose email is already there is skipped.',
-    'Vendors: one row per vendor. Type: choose from the list (Shipping line, Airline, Freight agent, Overseas agent, …).',
-    'Vendor teams: a vendor\'s departments, one row per team (e.g. Sea FCL team, Air import team, Cross trade team). Rate requests for that',
-    '   mode / direction go to the team\'s email (its CC emails copied). A team already there for that vendor (same name) is updated, not added twice.',
-    'Vendor coverage: where each agent works — one row per port, country or region.',
+    'Agents: one row per agent. Type: choose from the list (Shipping line, Airline, Freight agent, Overseas agent, …).',
+    'Agent teams: an agent\'s departments, one row per team (e.g. Sea FCL team, Air import team, Cross trade team). Rate requests for that',
+    '   mode / direction go to the team\'s email (its CC emails copied). A team already there for that agent (same name) is updated, not added twice.',
+    'Agent coverage: where each agent works — one row per port, country or region.',
     '   Covers = Port → Where = the port code (e.g. DEHAM for Hamburg, INMAA for Chennai). Covers = Country → Where = the country name (e.g. Germany).',
     '   Covers = Region → Where = the region name from Commercials → Ports & regions (e.g. North Europe).',
     '',
@@ -66,7 +66,7 @@ export async function template(actor: Actor) {
   const regions = await q('select name from regions where is_active order by name');
   const cols: [string, string[]][] = [
     ['Salesmen (email)', salesmen.map((s) => s.email)], ['Salesman name', salesmen.map((s) => s.full_name)],
-    ['Vendor types', VENDOR_TYPES.map((o) => o.label)], ['Yes / No', ['Yes', 'No']], ['On emails', ['To', 'CC', 'Not by default']],
+    ['Agent types', VENDOR_TYPES.map((o) => o.label)], ['Yes / No', ['Yes', 'No']], ['On emails', ['To', 'CC', 'Not by default']],
     ['Covers', ['Port', 'Country', 'Region']], ['Side', ['Both', 'Origin', 'Destination']], ['Priority', ['Preferred', 'Normal', 'Backup']],
     ['Regions', regions.map((r) => r.name)],
   ];
@@ -108,10 +108,11 @@ async function readBook(buf: Buffer) {
   try { await wb.xlsx.load(buf as any); } catch { throw bad('This is not an Excel file (.xlsx). Download the template and fill that in.'); }
   const out: Record<keyof typeof SHEETS, { row: number; v: Record<string, string> }[]> = { customers: [], contacts: [], vendors: [], coverage: [], teams: [] };
   for (const key of Object.keys(SHEETS) as (keyof typeof SHEETS)[]) {
-    const ws = wb.getWorksheet(SHEETS[key]);
+    // 9 Dec: "Vendor" became "Agent" — a template downloaded before still reads
+    const ws = wb.getWorksheet(SHEETS[key]) ?? wb.getWorksheet(SHEETS[key].replace('Agent', 'Vendor'));
     if (!ws) continue;
     const head: string[] = [];
-    ws.getRow(1).eachCell({ includeEmpty: true }, (c, i) => { head[i] = lc(cellText(c.value)).replace(/\*/g, '').trim(); });
+    ws.getRow(1).eachCell({ includeEmpty: true }, (c, i) => { head[i] = lc(cellText(c.value)).replace(/\*/g, '').replace(/\bvendor\b/, 'agent').trim(); });
     const want = COLS[key].map((h) => lc(h).replace(/\*/g, '').trim());
     const pos = want.map((h) => head.indexOf(h));
     if (pos[0] < 0) throw bad(`The sheet "${SHEETS[key]}" has changed column headings. Download a fresh template.`);
@@ -249,7 +250,7 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
     for (const { row, v } of data.vendors) {
       const name = v[col('vendors', 0)];
       try {
-        if (!canVend) throw bad('You cannot add vendors');
+        if (!canVend) throw bad('You cannot add agents');
         const typeRaw = lc(v[col('vendors', 1)]);
         const type = VENDOR_TYPES.find((o) => o.value === typeRaw || lc(o.label) === typeRaw)?.value;
         if (!typeRaw) throw bad('Type is required');
@@ -258,7 +259,7 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
         for (const [i, k] of [[0, 'name'], [2, 'trn'], [3, 'contact_person'], [4, 'contact_number'], [5, 'email'], [6, 'address'], [7, 'remarks']] as [number, string][])
           vals[k] = parseField(field(vendDef, k), v[col('vendors', i)]);
         const k = String(name).trim().toUpperCase();
-        if (fileVend.has(k)) throw bad('This vendor is listed twice in the file');
+        if (fileVend.has(k)) throw bad('This agent is listed twice in the file');
         fileVend.set(k, true);
         const ex = vByName.get(k);
         if (ex) {
@@ -282,11 +283,11 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
     for (const { row, v } of data.coverage) {
       const vname = v[col('coverage', 0)], where = v[col('coverage', 2)];
       try {
-        if (!canManageCoverage(actor)) throw bad('Only the Super Admin, the Commercials Manager or whoever manages vendors sets coverage');
+        if (!canManageCoverage(actor)) throw bad('Only the Super Admin, the Commercials Manager or whoever manages agents sets coverage');
         const vk = String(vname).trim().toUpperCase();
-        if (!vk) throw bad('Vendor name is required');
+        if (!vk) throw bad('Agent name is required');
         const vendor = vByName.get(vk)?.id ?? (fileVend.has(vk) && plan.newVend.some((x) => String(x.name).trim().toUpperCase() === vk) ? `newv:${vk}` : null);
-        if (!vendor) throw bad(`"${vname}" is not in the Vendors sheet or in RFS CRM`);
+        if (!vendor) throw bad(`"${vname}" is not in the Agents sheet or in RFS CRM`);
         const scopeRaw = lc(v[col('coverage', 1)]);
         const scope = scopeRaw.startsWith('port') ? 'port' : scopeRaw.startsWith('country') ? 'country' : scopeRaw.startsWith('region') ? 'region' : null;
         if (!scope) throw bad('Covers: Port, Country or Region');
@@ -329,11 +330,11 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
     for (const { row, v } of data.teams) {
       const vname = v[col('teams', 0)], tname = String(v[col('teams', 1)] ?? '').trim();
       try {
-        if (!canManageCoverage(actor)) throw bad('Only the Super Admin, the Commercials Manager or whoever manages vendors sets vendor teams');
+        if (!canManageCoverage(actor)) throw bad('Only the Super Admin, the Commercials Manager or whoever manages agents sets agent teams');
         const vk = String(vname).trim().toUpperCase();
-        if (!vk) throw bad('Vendor name is required');
+        if (!vk) throw bad('Agent name is required');
         const vendor = vByName.get(vk)?.id ?? (fileVend.has(vk) && plan.newVend.some((x) => String(x.name).trim().toUpperCase() === vk) ? `newv:${vk}` : null);
-        if (!vendor) throw bad(`"${vname}" is not in the Vendors sheet or in RFS CRM`);
+        if (!vendor) throw bad(`"${vname}" is not in the Agents sheet or in RFS CRM`);
         if (!tname) throw bad('Team name is required');
         const email = lc(v[col('teams', 2)]);
         if (!EMAIL.test(email)) throw bad('Email: the team\'s email address');
@@ -399,7 +400,7 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
       else await c.query(`insert into vendor_teams (vendor_id, name, modes, directions, contact_person, email, cc_emails, phone, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [idOf(t.vendor), ...vals, actor.id]);
     }
     await audit(c, actor, { entity_type: 'setting', entity_id: null, action: 'Bulk upload', sensitivity: 'admin',
-      new_value: `customers +${plan.newCust.length} (filled ${plan.fillCust.length}), contacts +${plan.contacts.length}, salesmen +${plan.owners.length}, vendors +${plan.newVend.length} (filled ${plan.fillVend.length}), coverage +${plan.coverage.length}, teams ${plan.teams.length}; ${summary.problems} row(s) with problems skipped` });
+      new_value: `customers +${plan.newCust.length} (filled ${plan.fillCust.length}), contacts +${plan.contacts.length}, salesmen +${plan.owners.length}, agents +${plan.newVend.length} (filled ${plan.fillVend.length}), coverage +${plan.coverage.length}, teams ${plan.teams.length}; ${summary.problems} row(s) with problems skipped` });
   });
   return { imported: true, sheets, summary };
 }

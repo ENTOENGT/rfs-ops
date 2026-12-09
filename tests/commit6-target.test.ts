@@ -46,7 +46,7 @@ test('local charges switched to USD stay USD in the revised quotation; AED ones 
   assert.deepEqual(copy.lines.map((l: any) => `${l.description} ${l.currency}`), ['Ocean freight USD', 'THC USD', 'DPC AED']);
 });
 
-test('customer target → vendor comes down → the team is told, the quotation warns below the target, one click raises it to the target', async () => {
+test('customer target → agent comes down → the team is told, the quotation warns below the target, one click raises it to the target', async () => {
   const f = await file();
   const r = await vr.createVendorRequest(cora, { vendor_ids: [vendor], service: 'rate', job_file_id: f, description: '1x40HC VNSGN → Jebel Ali' });
   await vr.vendorRequestAction(cora, r.id, { status: 'quoted', currency: 'USD', quoted_cost: '2750', rate_valid_until: D(10) });
@@ -64,10 +64,10 @@ test('customer target → vendor comes down → the team is told, the quotation 
   await vr.vendorRequestAction(cora, r.id, { what: 'revise_rate', quoted_cost: '2500', note: 'Better rate for this customer' });
   const n = await one(`select title from notifications where user_id = $1 and event = 'quote_target' order by created_at desc limit 1`, [sam.id]);
   assert.ok(n, 'the Salesman is told');
-  assert.match(n.title, /vendor now USD 2500\.00 \(was 2750\.00\).*the customer asked for USD 2,950 — quote that, not lower/);
+  assert.match(n.title, /agent now USD 2500\.00 \(was 2750\.00\).*the customer asked for USD 2,950 — quote that, not lower/);
 
   // the coordinator revises with the new cost and the usual 10% margin: USD 2,777.78 — below the customer's own target
-  await qt.quotationAction(cora, id, { action: 'revise', reason: 'Better vendor rate' });
+  await qt.quotationAction(cora, id, { action: 'revise', reason: 'Better agent rate' });
   const x: any = await qt.getQuotation(cora, id);
   await qt.updateQuotation(cora, id, { lines: x.lines.map((l: any) => ({ ...l, cost_rate: '2500' })) });
   g = await qt.getQuotation(cora, id);

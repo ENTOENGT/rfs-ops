@@ -64,7 +64,7 @@ export function EmailsPanel({ d, onSaved }: { d: any; onSaved?: () => void }) {
         <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
           <span className={`badge ${m.direction === 'in' ? '' : 'outline'}`} style={m.direction === 'in' ? { background: '#2B6CB0' } : undefined}>
             {m.direction === 'in' ? 'Received' : m.status === 'prepared' ? 'Prepared' : m.status === 'failed' ? 'Not sent' : 'Sent'}</span>
-          {thread === 'all' && <span className="muted small">{m.thread_vendor ? `Vendor: ${m.thread_vendor}` : 'Customer'}</span>}
+          {thread === 'all' && <span className="muted small">{m.thread_vendor ? `Agent: ${m.thread_vendor}` : 'Customer'}</span>}
           <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{m.subject ?? '(no subject)'}</b>
           <span className="spacer" /><span className="muted small">{fmtDateTime(m.sent_at ?? m.created_at)}</span>
         </div>

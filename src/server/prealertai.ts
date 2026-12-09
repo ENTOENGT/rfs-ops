@@ -161,7 +161,7 @@ export async function readPrealertMail(actor: Actor, emailId: string) {
         { currency: cur, total: Number(inv.x?.invoice_total) || null, lines: lines.length ? lines : [{ description: 'Invoice total', amount: Number(inv.x?.invoice_total) || 0, currency: cur }] }, fx);
       await q(`insert into vendor_invoice_checks (job_file_id, vendor_request_id, document_id, invoice_no, currency, agreed_total, invoiced_total, difference, lines, issues)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [f.id, vr.id, inv.doc, String(inv.x?.invoice_no ?? '').slice(0, 60) || null, c.currency, c.agreed_total, c.invoiced_total, c.difference, JSON.stringify(c.lines), JSON.stringify(c.issues)]);
-      if (c.difference !== 0 || c.issues.length) await tell('invoice_difference', `Vendor invoice ${c.currency} ${c.invoiced_total ?? '?'} vs agreed ${c.agreed_total}${c.difference ? ` — difference ${c.difference > 0 ? '+' : ''}${c.difference}` : ''}${c.issues.length ? ` · ${c.issues.length} issue(s)` : ''} — review it`);
+      if (c.difference !== 0 || c.issues.length) await tell('invoice_difference', `Agent invoice ${c.currency} ${c.invoiced_total ?? '?'} vs agreed ${c.agreed_total}${c.difference ? ` — difference ${c.difference > 0 ? '+' : ''}${c.difference}` : ''}${c.issues.length ? ` · ${c.issues.length} issue(s)` : ''} — review it`);
       out.invoice = c;
     }
   }
@@ -188,7 +188,7 @@ export async function invoiceDecision(actor: Actor, fileId: string, b: any) {
     if (x.status !== 'pending' && x.status !== 'queried') throw new ApiError(409, 'DECIDED', 'Already decided');
     await c.query('update vendor_invoice_checks set status = $2, note = $3, decided_by = $4, decided_at = now() where id = $1', [x.id, what, note, actor.id]);
     const { jfEvent } = await import('./commercial');
-    await jfEvent(c, actor, fileId, { kind: 'edit', title: `Vendor invoice ${what}`, field: 'Vendor invoice', old_value: `agreed ${x.currency} ${x.agreed_total}`,
+    await jfEvent(c, actor, fileId, { kind: 'edit', title: `Agent invoice ${what}`, field: 'Agent invoice', old_value: `agreed ${x.currency} ${x.agreed_total}`,
       new_value: `invoiced ${x.currency} ${x.invoiced_total}${x.difference ? ` (${Number(x.difference) > 0 ? '+' : ''}${x.difference})` : ''}`, remarks: note });
   });
   return invoiceChecks(fileId);

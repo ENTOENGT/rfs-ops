@@ -46,7 +46,7 @@ test('the booking request: the line\'s reply is matched to it (even in the old r
   const f = await one('select booking_vendor_request_id b, stage from job_files where id = $1', [fileId]);
   assert.equal(f.stage, 'booking_requested');
   const e = await file(mail({ from_addr: 'ops@msc-agency.com', from_name: 'Ravi', subject: `RE: Rate request ${rate.request_no}` }));
-  assert.equal(e.vendor_request_id, f.b, 'once booked, the vendor\'s mail is about the booking');
+  assert.equal(e.vendor_request_id, f.b, 'once booked, the agent\'s mail is about the booking');
   await assert.rejects(readQuote(admin, e.id), /about the booking/);
   assert.deepEqual((await quoteBox(admin, fileId) as any).unread, [], 'the rate box does not offer it');
   const box: any = await bookingBox(cora, fileId);

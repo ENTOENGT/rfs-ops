@@ -78,7 +78,7 @@ before(async () => {
 
 // ------------------------------------------------------------ (6) threads
 let enq: Mail, reqA: string, reqB: string, qid: string;
-test('two vendors: each gets its own conversation; a reminder and a reply to its question stay in that vendor\'s conversation', async () => {
+test('two agents: each gets its own conversation; a reminder and a reply to its question stay in that agent\'s conversation', async () => {
   enq = await arrives('buy@desert.ae', 'Rate request Hamburg to Jebel Ali', 'CONV-CUST');
   reqA = (await vr.createVendorRequest(cora, { vendor_id: vA, service: 'rate', job_file_id: fileId, description: '1x40HC' })).id;
   reqB = (await vr.createVendorRequest(cora, { vendor_id: vB, service: 'rate', job_file_id: fileId, description: '1x40HC' })).id;
@@ -104,7 +104,7 @@ test('two vendors: each gets its own conversation; a reminder and a reply to its
   assert.ok(await one(`select 1 from email_messages where message_id = $1 and direction = 'out' and vendor_request_id = $2`, [a1.imid, reqA]));
 });
 
-test('customer: two quotations, a revision and a follow-up all continue the customer\'s conversation — never a vendor in it', async () => {
+test('customer: two quotations, a revision and a follow-up all continue the customer\'s conversation — never an agent in it', async () => {
   const mk = async () => {
     const id = (await qt.createQuotation(cora, { customer_id: cust, service_type: 'sea_fcl', job_file_id: fileId, currency: 'USD', valid_until: D(10),
       lines: [{ description: 'Ocean freight', charge_unit: 'shipment', quantity: '1', cost_rate: '2000', margin_type: 'percent', margin_value: '10' }] })).id;
@@ -127,7 +127,7 @@ test('customer: two quotations, a revision and a follow-up all continue the cust
   // follow-up
   await send({ kind: 'quotation', id: qid, update: 'quotation_followup' });
   assert.equal(last().conv, 'CONV-CUST');
-  assert.ok(log.filter((m) => m.conv === 'CONV-CUST').every((m) => m.to.every((t) => !/hhfreight|eurocargo/.test(t))), 'no vendor in the customer\'s conversation');
+  assert.ok(log.filter((m) => m.conv === 'CONV-CUST').every((m) => m.to.every((t) => !/hhfreight|eurocargo/.test(t))), 'no agent in the customer\'s conversation');
   // the timeline: one customer conversation, one per vendor
   const L: any = await listEmails(cora, fileId);
   const threads = new Set(L.rows.map((m: any) => m.thread_vendor ?? 'Customer'));
@@ -157,7 +157,7 @@ test('quotation follow-up: last and next dates, told once when due, cleared by t
 });
 
 // ------------------------------------------------------------ (2) reminder by hand, any time
-test('a vendor reminder by hand right after the request (not due) goes out; the automatic schedule is untouched', async () => {
+test('an agent reminder by hand right after the request (not due) goes out; the automatic schedule is untouched', async () => {
   const r = (await vr.createVendorRequest(cora, { vendor_id: vB, service: 'rate', job_file_id: fileId, description: 'LCL option' })).id;
   await send({ kind: 'vendor_request', id: r });
   await send({ kind: 'vendor_request', id: r, update: 'agent_reminder' });
@@ -233,7 +233,7 @@ test('Superadmin delete: shown with its links, refused for others and for confir
 });
 
 // ------------------------------------------------------------ (1) export
-test('export customers and vendors: Excel and CSV, with the filters, one row each, the Salesman only his own', async () => {
+test('export customers and agents: Excel and CSV, with the filters, one row each, the Salesman only his own', async () => {
   await createMaster(admin, 'customers', { name: 'Sharjah Traders', email: 'a@sh.ae', country_code: 'AE', city: 'Sharjah', customer_type: 'forwarder' });
   const mi = (await createMaster(admin, 'customers', { name: 'Mumbai Imports', email: 'a@mi.in', country_code: 'IN', city: 'Mumbai', customer_type: 'direct' })).id;
   const other = await mkUser(admin, 'Olga Other', 'sales');
@@ -252,5 +252,5 @@ test('export customers and vendors: Excel and CSV, with the filters, one row eac
   assert.equal(ws.getRow(2).getCell(1).value, 'Hamburg Freight');
   const mine = (await exportMaster(sam, 'customers', {}, 'csv')).body.toString('utf8');
   assert.ok(mine.includes('Desert Machines') && !mine.includes('Mumbai Imports'), 'a Salesman exports only the customers he may see (his own and unowned ones)');
-  await assert.rejects(exportMaster(admin, 'drivers', {}, 'csv'), /Only customers and vendors/);
+  await assert.rejects(exportMaster(admin, 'drivers', {}, 'csv'), /Only customers and agents/);
 });

@@ -62,8 +62,8 @@ test('points 22 / 23: agreed, extra and billable kept apart; Submit to Accounts 
     ['vendor', 'transport', 'documentation']);
   let s: any = (await costSheet(cora, fileId)).now;
   assert.deepEqual([s.original.total, s.selling.confirmed, s.totals.actual_cost, s.totals.gross_profit], [4122.5, 4950, 4122.5, 827.5]);
-  assert.ok(s.problems.includes('No vendor invoice on the shipment yet'));
-  await assert.rejects(costAction(cora, fileId, { action: 'submit' }), /No vendor invoice/);
+  assert.ok(s.problems.includes('No agent invoice on the shipment yet'));
+  await assert.rejects(costAction(cora, fileId, { action: 'submit' }), /No agent invoice/);
 
   // an extra cost: reason required; pending is not counted; approved is extra, not "agreed"
   await assert.rejects(costAction(cora, fileId, { action: 'add', department: 'operations', description: 'Port waiting', amount: 300, currency: 'AED' }), /Say why/);

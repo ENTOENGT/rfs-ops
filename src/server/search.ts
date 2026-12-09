@@ -53,7 +53,7 @@ export async function globalSearch(actor: Actor, p: Record<string, string>) {
   if (cust) groups.push({ key: 'customers', label: 'Customers', rows: (cust as any).rows.map((x: any) => ({ title: x.name, sub: [x.email, x.phone].filter(Boolean).join(' · '), href: `/customers?q=${encodeURIComponent(x.name)}` })) });
   if (actor.has('vendors.manage') || actor.has('vendors.requests')) {
     const v = await safe(() => m.listMaster(actor, 'vendors', { q: term, page_size: '5' }));
-    if (v) groups.push({ key: 'vendors', label: 'Agents and vendors', rows: (v as any).rows.map((x: any) => ({ title: x.name, sub: [x.vendor_type_name ?? x.vendor_type, x.email].filter(Boolean).join(' · '),
+    if (v) groups.push({ key: 'vendors', label: 'Agents', rows: (v as any).rows.map((x: any) => ({ title: x.name, sub: [x.vendor_type_name ?? x.vendor_type, x.email].filter(Boolean).join(' · '),
       href: actor.has('vendors.manage') ? `/vendors?q=${encodeURIComponent(x.name)}` : `/vendor-requests?q=${encodeURIComponent(x.name)}` })) });
   }
   return { q: term, groups };

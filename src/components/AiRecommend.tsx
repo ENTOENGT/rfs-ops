@@ -4,7 +4,7 @@ import { api, fmtMoney } from './api';
 import { EmailButton } from './EmailButton';
 
 const VERDICT: Record<string, [string, string]> = { recommended: ['Recommended', 'rec-best'], suitable: ['Suitable', 'rec-ok'], not_suitable: ['Not suitable', 'rec-no'] };
-const STATUS: Record<string, string> = { asked_customer: 'Asked the customer', asked_vendor: 'Asked the vendor', resolved: 'Solved internally' };
+const STATUS: Record<string, string> = { asked_customer: 'Asked the customer', asked_vendor: 'Asked the agent', resolved: 'Solved internally' };
 
 /**
  * Migration 039: under "Rates and quotation" — the AI compares the vendor rates against what the customer needs (compared
@@ -40,19 +40,19 @@ export function AiRecommend({ fileId, onChanged }: { fileId: string; onChanged: 
   const reopen = async (i: any) => { try { setD(await api(`/api/scope-issues/${i.id}`, { body: { action: 'reopen' } })); } catch (e: any) { setErr(e.message); } };
   const open = d.issues.filter((i: any) => i.status === 'open'), done = d.issues.filter((i: any) => i.status !== 'open');
   return (
-    <div className="ai-box rec-box" role="region" aria-label="AI vendor recommendation">
-      <div className="ai-head"><span className="ai-tag">AI</span><b>Best vendor for this enquiry</b>
+    <div className="ai-box rec-box" role="region" aria-label="AI agent recommendation">
+      <div className="ai-head"><span className="ai-tag">AI</span><b>Best agent for this enquiry</b>
         <span className="muted small">— compares the full quotes with what the customer needs, not just the price.</span>
         <span className="spacer" />{d.configured && !busy && <button className="btn small" onClick={run}>{d.current ? 'Compare again' : 'Compare now'}</button>}</div>
-      {busy && <p className="small ai-working"><span className="ai-dots" aria-hidden /> Comparing the vendor rates…{err && ' The AI is taking longer than usual; the result appears here by itself.'}</p>}
+      {busy && <p className="small ai-working"><span className="ai-dots" aria-hidden /> Comparing the agent rates…{err && ' The AI is taking longer than usual; the result appears here by itself.'}</p>}
       {err && !busy && <div className="msg err small">{err}</div>}
       {r && !busy && <>
         {!d.current && <p className="muted small">The rates changed since this comparison.</p>}
         {r.recommended_request_id
           ? <div className="rec-pick"><b>Recommended: {r.recommended_vendor}</b> <span className="muted">({r.recommended_no})</span><p className="small" style={{ margin: '4px 0 0' }}>{r.reason}</p></div>
-          : <div className="rec-pick rec-none"><b>No vendor meets the requirements</b><p className="small" style={{ margin: '4px 0 0' }}>{r.no_fit_reason || r.reason}</p></div>}
+          : <div className="rec-pick rec-none"><b>No agent meets the requirements</b><p className="small" style={{ margin: '4px 0 0' }}>{r.no_fit_reason || r.reason}</p></div>}
         <div className="table-wrap"><table className="t compact" style={{ marginTop: 8 }}>
-          <thead><tr><th>Vendor</th><th className="num">Total</th><th className="num">≈ AED</th><th className="num">Transit</th><th className="num">Free days</th><th>Valid until</th><th>Verdict</th></tr></thead>
+          <thead><tr><th>Agent</th><th className="num">Total</th><th className="num">≈ AED</th><th className="num">Transit</th><th className="num">Free days</th><th>Valid until</th><th>Verdict</th></tr></thead>
           <tbody>{r.vendors.map((v: any) => { const watch = [...v.missing_services.map((x: string) => `Missing: ${x}`), ...v.hidden_costs.map((x: string) => `Extra cost: ${x}`), ...v.risks];
             return <Fragment key={v.request_id}><tr>
             <td>{v.vendor_name}{v.team_name && <span className="muted"> · {v.team_name}</span>}<div className="muted small">{v.request_no}</div></td>
@@ -68,7 +68,7 @@ export function AiRecommend({ fileId, onChanged }: { fileId: string; onChanged: 
           {i.question && <p className="muted small" style={{ margin: '0 0 4px 14px' }}>Suggested question: {i.question}</p>}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 14 }}>
             <EmailButton kind="clarify_customer" id={i.id} label={`Email customer${i.target === 'customer' ? ' (suggested)' : ''}`} className="btn small" onLogged={() => { load(); onChanged(); }} />
-            {i.vendor_request_id && <EmailButton kind="clarify_vendor" id={i.id} label={`Email vendor${i.target === 'vendor' ? ' (suggested)' : ''}`} className="btn small" onLogged={() => { load(); onChanged(); }} />}
+            {i.vendor_request_id && <EmailButton kind="clarify_vendor" id={i.id} label={`Email agent${i.target === 'vendor' ? ' (suggested)' : ''}`} className="btn small" onLogged={() => { load(); onChanged(); }} />}
             <button className="btn small" onClick={() => solve(i)}>{`Solved internally${i.target === 'internal' ? ' (suggested)' : ''}`}</button>
           </div></div>)}</div>}
       {done.length > 0 && <details className="small" style={{ marginTop: 6 }}><summary>{done.length} mismatch{done.length === 1 ? '' : 'es'} already handled</summary>

@@ -15,7 +15,7 @@ export function LclHeadForm({ f, setF, types, warehouses, vendors }: { f: any; s
     </div></div>
     <div className="panel"><h2>Carrier and container</h2><div className="grid g4">
       {inp('carrier', 'Shipping line')}
-      <label className="f"><span>Line / co-loader (vendor)</span><select value={f.carrier_vendor_id ?? ''} onChange={set('carrier_vendor_id')}><option value="">—</option>
+      <label className="f"><span>Line / co-loader (agent)</span><select value={f.carrier_vendor_id ?? ''} onChange={set('carrier_vendor_id')}><option value="">—</option>
         {vendors.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
       {inp('carrier_booking_id', 'Carrier booking ID')}{inp('mbl_no', 'Master BL no.')}
       <label className="f"><span>Container type</span><select value={f.container_type ?? ''} onChange={set('container_type')}><option value="">—</option>

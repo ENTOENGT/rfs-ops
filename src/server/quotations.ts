@@ -335,7 +335,7 @@ function parseLines(actor: Actor, raw: unknown, old: any[], base = 'AED') {
       const mode = ['split', 'all_in'].includes(l.rate_mode) && vendor_request_id ? l.rate_mode : null;
       src = { cost_currency: null, cost_original: null, cost_fx: null, rate_mode: mode };
       if (isCurrency(l.cost_currency) && !blankish(l.cost_original) && !blankish(l.cost_fx)) {
-        const orig = money(l.cost_original, `${n} vendor amount`);
+        const orig = money(l.cost_original, `${n} agent amount`);
         const fx = String(l.cost_fx).trim();
         if (!/^\d+(\.\d{1,6})?$/.test(fx) || !(Number(fx) > 0)) throw bad(`${n}: the exchange rate must be a number above 0 (up to 6 decimals)`);
         if (Math.abs(Number(orig) * Number(fx) - Number(cost)) < 0.006) src = { cost_currency: String(l.cost_currency).toUpperCase(), cost_original: orig, cost_fx: fx, rate_mode: mode };
@@ -440,7 +440,7 @@ async function splitVendors(c: Db, actor: Actor, jobFileId: string, lines: any[]
   for (const r of extra) {
     const other = await one(`select x.quote_no from quotation_lines l join quotations x on x.id = l.quotation_id
         where l.vendor_request_id = $1 and x.id <> coalesce($2, gen_random_uuid()) and x.deleted_at is null and x.status in ('draft', 'pending_approval', 'approved', 'sent') limit 1`, [r.id, quoteId], c);
-    if (other) throw bad(`${r.vendor_name}'s rate (${r.request_no}) shares an option with another vendor, and is also on quotation ${other.quote_no}. Offer it as its own option first (rates table → Own option).`);
+    if (other) throw bad(`${r.vendor_name}'s rate (${r.request_no}) shares an option with another agent, and is also on quotation ${other.quote_no}. Offer it as its own option first (rates table → Own option).`);
     const f = await one('select * from job_files where id = $1', [jobFileId], c);
     const fresh = await one('select route_id from vendor_requests where id = $1', [r.id], c);        // option 1 may have just been made
     const from = fresh.route_id ? await one('select * from enquiry_routes where id = $1', [fresh.route_id], c) : null;
@@ -451,7 +451,7 @@ async function splitVendors(c: Db, actor: Actor, jobFileId: string, lines: any[]
     const nr = await addOption(c, actor, f, v);
     await c.query('update vendor_requests set route_id = $2, rate_group = null, updated_at = now() where id = $1', [r.id, nr.id]);
     await c.query(`insert into vendor_request_events (request_id, title, details, user_id, user_name) values ($1, $2, $3, $4, $5)`,
-      [r.id, `Made its own option ${nr.option_no} on the quotation`, 'One option holds one vendor\'s freight quote', actor.id, actor.full_name]);
+      [r.id, `Made its own option ${nr.option_no} on the quotation`, 'One option holds one agent\'s freight quote', actor.id, actor.full_name]);
     // its lines go with it; the option's lines that are not another vendor's freight are copied so the new option is complete
     // before any option existed the lines had none: they belong to option 1, just made
     const oldRoute = fresh.route_id ?? (await one('select id from enquiry_routes where job_file_id = $1 and option_no = 1', [jobFileId], c))?.id ?? null;
@@ -469,10 +469,10 @@ async function splitVendors(c: Db, actor: Actor, jobFileId: string, lines: any[]
 /** A cost line taken from a vendor rate must come from a vendor request on the same Job File. */
 async function validateVendorLines(c: Db, jobFileId: string | null, lines: { vendor_request_id: string | null; route_id?: string | null }[]) {
   const ids = [...new Set(lines.map((l) => l.vendor_request_id).filter((x): x is string => !!x))];
-  if (ids.length && !jobFileId) throw bad('Vendor rates can only be used on a quotation for their own Job No.');
+  if (ids.length && !jobFileId) throw bad('Agent rates can only be used on a quotation for their own Job No.');
   const ok = ids.length ? await q(`select r.id, r.route_id, coalesce(v.vendor_type, '') = any($3) not_freight from vendor_requests r join vendors v on v.id = r.vendor_id
     where r.id = any($1) and r.job_file_id = $2`, [ids, jobFileId, NOT_FREIGHT], c) : [];
-  if (ok.length !== ids.length) throw bad('A vendor rate on this quotation belongs to another Job No.');
+  if (ok.length !== ids.length) throw bad('An agent rate on this quotation belongs to another Job No.');
   // Part G2: route options — a line takes its rate's option; with several options every line must say which one, and
   // a rate is never used under another option (rates for different loading ports are not mixed)
   const routes = jobFileId ? await q('select id, option_no from enquiry_routes where job_file_id = $1 and removed_at is null', [jobFileId], c) : [];
@@ -544,7 +544,7 @@ async function createQuotationRow(actor: Actor, b: any) {
       dept = f.department_id ?? dept;
       await splitVendors(c, actor, f.id, lines, null);
       await validateVendorLines(c, f.id, lines);
-    } else if (lines.some((l) => l.vendor_request_id)) throw bad('Vendor rates can only be used on a quotation for their own Job No.');
+    } else if (lines.some((l) => l.vendor_request_id)) throw bad('Agent rates can only be used on a quotation for their own Job No.');
     else for (const l of lines) l.route_id = null;
     // Part G1: default Scope, Exclusions and Terms — the best matching template fills what was left empty
     const { pickTerms } = await import('./templates');
@@ -574,7 +574,7 @@ async function createQuotationRow(actor: Actor, b: any) {
       await cm.quoteStage(c, actor, vals.job_file_id as string);
     }
     const warnings = await cheaperWarnings(lines, c);
-    for (const w of warnings) await evt(c, actor, x.id, 'Dearer vendor rate used', w);
+    for (const w of warnings) await evt(c, actor, x.id, 'Dearer agent rate used', w);
     await refreshSearch(c, x.id);
     return { id: x.id, quote_no: x.quote_no, warnings };
   });

@@ -112,7 +112,7 @@ test('4. Rates: direct line + overseas agent through the Agent Coordinator; full
     ['1050.00', 'USD', 22, 14, 'agent_coordinator', 2, 'Agnes Agent']);
   await vr.vendorRequestAction(coord, rate1, { status: 'quoted', currency: 'USD', quoted_cost: '1000', transit_days: 18, rate_valid_until: D(10) });
   const d1 = await vr.getVendorRequest(coord, rate1);
-  assert.equal(d1.rate_source, 'shipping_line', 'rate source from the vendor type');
+  assert.equal(d1.rate_source, 'shipping_line', 'rate source from the agent type');
   assert.equal((await getJobFile(coord, fileId)).stage, 'rates_received');
   // the line revises its rate: old version kept
   await vr.vendorRequestAction(coord, rate1, { what: 'revise_rate', quoted_cost: '980', note: 'GRI cancelled' });

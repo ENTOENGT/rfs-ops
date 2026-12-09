@@ -39,7 +39,7 @@ export async function deleteImpact(actor: Actor, kindIn: unknown, id: string) {
       (select count(*)::int from pro_requests where job_file_id = $1 and deleted_at is null and status_code <> 'cancelled') pros`, [id]);
   const blockers = [
     ['customer_confirmed', 'handed_over'].includes(f.stage) || f.job_no ? 'The customer confirmed it / it has a Job No. — bookings and operations depend on it. Cancel it instead.' : null,
-    n.charges || n.costs || n.invoices ? 'It has charges, a cost sheet or vendor invoices (accounting records). Cancel it instead.' : null,
+    n.charges || n.costs || n.invoices ? 'It has charges, a cost sheet or agent invoices (accounting records). Cancel it instead.' : null,
     n.trips || n.pros ? 'It has transport or PRO jobs. Cancel those first.' : null,
   ].filter(Boolean) as string[];
   return { kind, id, reference: f.enquiry_ref ?? f.shipping_ref ?? f.job_no, description: `${f.customer} · ${f.stage ?? f.status}`,

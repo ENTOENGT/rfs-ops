@@ -176,7 +176,7 @@ test('26 Nov: saving an enquiry made from an email sends "Enquiry received" once
   await ol.saveSignature(sam, { remove: true });
 });
 
-test('26 Nov: a failed acknowledgement is kept with the reason and can be retried; a failed vendor email shows "Failed"', async () => {
+test('26 Nov: a failed acknowledgement is kept with the reason and can be retried; a failed agent email shows "Failed"', async () => {
   const { sendAck } = await import('../src/server/newenquiry');
   const f: any = await one(`select id from job_files where id in (select job_file_id from email_messages where message_id = '<e1@mail>')`);
   await q('update job_files set ack_sent_at = null where id = $1', [f.id]);

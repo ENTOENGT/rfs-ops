@@ -20,10 +20,10 @@ export default function VendorTeams({ vendorId, onClose }: { vendorId: string; o
   const tick = (k: 'modes' | 'directions', v: string) => setF({ ...f, [k]: (f[k] ?? []).includes(v) ? f[k].filter((x: string) => x !== v) : [...(f[k] ?? []), v] });
   return (
     <div className="modal-bg">
-      <div className="modal" role="dialog" aria-label="Vendor teams" style={{ width: 'min(880px, 96vw)', maxWidth: 'none' }}><ModalX onClose={() => onClose()} />
+      <div className="modal" role="dialog" aria-label="Agent teams" style={{ width: 'min(880px, 96vw)', maxWidth: 'none' }}><ModalX onClose={() => onClose()} />
         <h2>{d?.vendor.name ?? '…'} — teams</h2>
-        <p className="muted small" style={{ marginTop: -6 }}>When this vendor has a separate team for a service, the rate request goes to that team
-          (e.g. the Sea FCL team for a sea FCL import). With no team for it, it goes to the vendor's own email{d?.vendor.email ? ` (${d.vendor.email})` : ''}.</p>
+        <p className="muted small" style={{ marginTop: -6 }}>When this agent has a separate team for a service, the rate request goes to that team
+          (e.g. the Sea FCL team for a sea FCL import). With no team for it, it goes to the agent's own email{d?.vendor.email ? ` (${d.vendor.email})` : ''}.</p>
         {err && <div className="msg err">{err}</div>}
         {d && <div className="table-wrap"><table className="t">
           <thead><tr><th>Team</th><th>Modes</th><th>Direction</th><th>Email</th>{d.can_manage && <th />}</tr></thead>
@@ -35,7 +35,7 @@ export default function VendorTeams({ vendorId, onClose }: { vendorId: string; o
               {r.is_active && <><button className="btn small" onClick={() => setF({ ...r })}>Edit</button>{' '}</>}
               <button className="btn small" onClick={() => save({ id: r.id, active: !r.is_active })}>{r.is_active ? 'Switch off' : 'Switch on'}</button></td>}
           </tr>)}
-            {d.rows.length === 0 && <tr><td colSpan={5} className="muted">No teams — requests go to the vendor's own email.</td></tr>}</tbody></table></div>}
+            {d.rows.length === 0 && <tr><td colSpan={5} className="muted">No teams — requests go to the agent's own email.</td></tr>}</tbody></table></div>}
         {f && <div className="grid g2" style={{ marginTop: 12 }}>
           <label className="f"><span>Team name *</span><input value={f.name ?? ''} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Sea FCL team" /></label>
           <label className="f"><span>Contact person</span><input value={f.contact_person ?? ''} onChange={(e) => setF({ ...f, contact_person: e.target.value })} /></label>

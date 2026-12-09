@@ -40,15 +40,15 @@ export async function markAvailabilityAsked(c: Db, actor: Actor, vendorRequestId
   if (open) await c.query(`update availability_checks set status = 'sent', sent_at = now() where id = $1`, [open.id]);
   else await c.query(`insert into availability_checks (job_file_id, quotation_id, route_id, vendor_request_id, status, sent_at, created_by) values ($1, $2, $3, $4, 'sent', now(), $5)`,
     [r.job_file_id, f?.quotation_id ?? null, f?.selected_route_id ?? null, vendorRequestId, actor.id]);
-  await event(c, actor, r.job_file_id, { kind: 'note', title: 'Availability confirmation asked from the vendor' });
+  await event(c, actor, r.job_file_id, { kind: 'note', title: 'Availability confirmation asked from the agent' });
 }
 
 async function record(c: Db, actor: Actor | null, fileId: string, checkId: string, result: 'confirmed' | 'unavailable', reason: string | null, alternative: string | null, source: string) {
   await c.query(`update availability_checks set status = $2, reason = $3, alternative = $4, answered_at = now(), answered_by = $5, answer_source = $6 where id = $1`,
     [checkId, result, reason, alternative, actor?.id ?? null, source]);
-  const what = result === 'confirmed' ? 'Vendor confirmed availability' : 'Vendor: the quoted space / rate is not available';
-  await event(c, actor, fileId, { kind: 'status', title: what, new_value: [reason, alternative && `Offered: ${alternative}`].filter(Boolean).join(' · ') || null, remarks: source === 'ai' ? 'Read by the AI from the vendor\'s reply' : null });
-  await (await import('./notify')).notifyGroup(c, actor, fileId, 'rate_updated', result === 'confirmed' ? 'Vendor confirmed availability — ready to book'
+  const what = result === 'confirmed' ? 'Agent confirmed availability' : 'Agent: the quoted space / rate is not available';
+  await event(c, actor, fileId, { kind: 'status', title: what, new_value: [reason, alternative && `Offered: ${alternative}`].filter(Boolean).join(' · ') || null, remarks: source === 'ai' ? 'Read by the AI from the agent\'s reply' : null });
+  await (await import('./notify')).notifyGroup(c, actor, fileId, 'rate_updated', result === 'confirmed' ? 'Agent confirmed availability — ready to book'
     : `Not available${reason ? `: ${reason}` : ''} — ask for the next sailing and tell the customer`);
 }
 
@@ -59,17 +59,17 @@ export async function availabilityAction(actor: Actor, fileId: string, b: any) {
     if (!canEdit(actor, f) || (!actor.isSuperAdmin && !actor.has('vendors.requests'))) throw forbidden();
     if (!['customer_confirmed', 'booking_requested'].includes(f.stage)) throw new ApiError(409, 'STAGE', 'Availability is checked after the customer approves and before the booking is confirmed');
     const a = await availabilityOf(fileId, c);
-    if (!a) throw bad('Send the availability email to the vendor first');
+    if (!a) throw bad('Send the availability email to the agent first');
     const result = b.result === 'confirmed' ? 'confirmed' : b.result === 'unavailable' ? 'unavailable' : null;
     if (!result) throw bad('Choose: available or not available');
     const reason = txt(b.reason, 500), alternative = txt(b.alternative, 500);
-    if (result === 'unavailable' && !reason) throw bad('Write what the vendor said (e.g. "vessel full", "rate no longer valid")');
+    if (result === 'unavailable' && !reason) throw bad('Write what the agent said (e.g. "vessel full", "rate no longer valid")');
     await record(c, actor, fileId, a.id, result, reason, alternative, 'user');
   });
   return getJobFile(actor, fileId);
 }
 
-const TOOL = { name: 'availability_answer', description: 'What the vendor answered about space and rate availability',
+const TOOL = { name: 'availability_answer', description: 'What the agent answered about space and rate availability',
   input_schema: { type: 'object', properties: {
     answer: { type: 'string', enum: ['available', 'not_available', 'unclear'], description: 'available = they confirm space and the rate; not_available = space or the quoted rate is not available (vessel full, rolled, rate expired, increase); unclear = anything else' },
     reason: { type: 'string', description: 'Their reason in a few words, only when not available' },

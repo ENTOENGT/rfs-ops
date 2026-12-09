@@ -85,7 +85,7 @@ export function CostSheet({ fileId }: { fileId: string }) {
         <label className="f"><span>Currency</span><select value={n.currency} onChange={(e) => setN({ ...n, currency: e.target.value })}>{CURRENCY_CODES.map((c) => <option key={c}>{c}</option>)}</select></label>
         {n.currency !== 'AED' && <label className="f"><span>Rate to AED (empty = Settings)</span><input type="number" value={n.exchange_rate} onChange={(e) => setN({ ...n, exchange_rate: e.target.value })} /></label>}
         <label className="f span2"><span>Reason *</span><input value={n.reason} onChange={(e) => setN({ ...n, reason: e.target.value })} /></label>
-        <label className="f span2"><span>Proof (invoice / vendor confirmation)</span><input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+        <label className="f span2"><span>Proof (invoice / agent confirmation)</span><input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
         <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" style={{ width: 'auto' }} checked={n.recoverable} onChange={(e) => setN({ ...n, recoverable: e.target.checked })} /> Bill it to the customer (needs their approval)</label>
         {n.recoverable && <label className="f"><span>Billed to customer (AED) *</span><input type="number" value={n.sell_amount} onChange={(e) => setN({ ...n, sell_amount: e.target.value })} /></label>}
         <div style={{ display: 'flex', gap: 6 }}><button className="btn small primary" disabled={busy} onClick={add}>Add</button><button className="btn small" onClick={() => setOpen(false)}>Cancel</button></div>

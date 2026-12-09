@@ -40,7 +40,7 @@ before(async () => {
   setAiNetwork((async () => { calls++; return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_rate', input: answer }] }), { status: 200 }); }) as typeof fetch);
 });
 
-test('replies are matched to their rate request; the customer\'s reply is not; a vendor is never learnt as the customer\'s CC', async () => {
+test('replies are matched to their rate request; the customer\'s reply is not; an agent is never learnt as the customer\'s CC', async () => {
   const a = await file(mail({ from_addr: 'pricing@mumbaiagent.com', from_name: 'Priya', subject: `RE: Rate request ${reqA.request_no}`, cc_addrs: 'boss@mumbaiagent.com' }));
   assert.equal(a.vendor_request_id, reqA.id);
   const b = await file(mail({ from_addr: 'ops@nhavalog.in', subject: 'RE: your enquiry' }));                       // same company domain as agent B
@@ -49,11 +49,11 @@ test('replies are matched to their rate request; the customer\'s reply is not; a
   assert.equal(c.vendor_request_id, null, 'the customer');
   const people = (await q(`select lower(email) e from job_file_email_people where job_file_id = $1`, [fileId])).map((r: any) => r.e);
   assert.ok(!people.some((e: string) => /mumbaiagent|nhavalog/.test(e)), people.join());
-  assert.ok(await one(`select 1 from vendor_request_events where request_id = $1 and title = 'Vendor replied by email'`, [reqA.id]));
+  assert.ok(await one(`select 1 from vendor_request_events where request_id = $1 and title = 'Agent replied by email'`, [reqA.id]));
   // part A (customer answers) does not offer the vendors' replies, and refuses to read them
   const box = await suggestionsFor(admin, fileId);
   assert.deepEqual(box.unread.map((m: any) => m.from_addr), ['rahman@redchief.in']);
-  await assert.rejects(readEmail(admin, a.id), /vendor's reply/);
+  await assert.rejects(readEmail(admin, a.id), /agent's reply/);
 });
 
 test('the AI reads the rate and its lines; read once', async () => {
@@ -128,7 +128,7 @@ test('21 Nov: "all in 4500" with its breakup → 4500, the three parts as lines;
     exclusions: 'Not stated in reply', summary: 'USD 4,500 all in', charges: [L('Ocean freight (all-in breakup)', 4500), L('Transportation', 500), L('Customs', 75), L('Ocean freight', 3925)] };
   const m = await file(mail({ from_addr: 'quotes@nhavalog.in', subject: `RE: ${reqB.request_no}` }));
   const s: any = (await readQuote(admin, m.id)).suggestion;
-  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 4]);
+  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 5]);
 });
 
 test('a suggestion read the old way (not saved yet) is read again', async () => {
@@ -137,7 +137,7 @@ test('a suggestion read the old way (not saved yet) is read again', async () => 
   assert.equal(box.open.length, 0); assert.ok(box.unread.length >= 1);
 });
 
-test('23 Nov: a bounce / out-of-office from the vendor\'s domain is not the vendor\'s reply', async () => {
+test('23 Nov: a bounce / out-of-office from the agent\'s domain is not the agent\'s reply', async () => {
   const { isBounce } = await import('../src/server/quotereader');
   assert.ok(isBounce({ from_addr: 'postmaster@nhavalog.in', subject: 'Undeliverable: [ENQ-1] Shipment Enquiry' }));
   assert.ok(isBounce({ from_addr: 'ops@nhavalog.in', subject: 'Automatic reply: rate request' }));

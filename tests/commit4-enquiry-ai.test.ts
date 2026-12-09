@@ -66,7 +66,7 @@ test('point 3: asked by itself once after the customer confirms; without Outlook
   assert.ok(await one(`select 1 from notifications where user_id = $1 and title ~ 'shipper received'`, [cora.id]), 'the team is told');
 });
 
-test('point 9: a long cargo text goes to the vendor shortened by the AI (made once); the customer email keeps it all', async () => {
+test('point 9: a long cargo text goes to the agent shortened by the AI (made once); the customer email keeps it all', async () => {
   ai.short_cargo = { text: '20 pallets epoxy grout, UN 3082 cl. 9, 120x100x110 cm, 13,455 kg, non-stackable' };
   const d: any = await emailDraft(cora, { kind: 'vendor_request', id: rate.id });
   assert.match(d.body, /20 pallets epoxy grout, UN 3082 cl\. 9, 120x100x110 cm, 13,455 kg, non-stackable/);
@@ -78,7 +78,7 @@ test('point 9: a long cargo text goes to the vendor shortened by the AI (made on
   assert.match(c.body, /purchase manager/, 'the customer sees their own full text');
 });
 
-test('point 8: the customer\'s documents are offered on the vendor rate email; our own papers are not', async () => {
+test('point 8: the customer\'s documents are offered on the agent rate email; our own papers are not', async () => {
   const up = async (name: string, doc_type: string) => {
     const r = await docs.requestJfUpload(cora, fileId, { file_name: name, mime_type: 'application/pdf', size: 500, doc_type });
     await localWrite(new URL('http://x' + r.upload.url).searchParams.get('key')!, Buffer.alloc(500, 1), 'application/pdf');

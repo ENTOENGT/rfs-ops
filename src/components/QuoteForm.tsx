@@ -208,7 +208,7 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
           <label className="f"><span>Other costs (buying): {conv.to} for 1 {conv.from}</span><input value={conv.manualBuy} onChange={(e) => setConv({ ...conv, manualBuy: e.target.value })} inputMode="decimal" /></label>
           <label className="f"><span>Other selling: {conv.to} for 1 {conv.from}</span><input value={conv.manual} onChange={(e) => setConv({ ...conv, manual: e.target.value })} inputMode="decimal" /></label>
         </div>
-        <p className="muted small" style={{ margin: '4px 0' }}>Charges with their own currency (vendor costs, local charges in AED) always keep their own amounts — only the {conv.to} figure is worked out again. "Keep the amounts" is only for charges typed without a currency. Margins % stay. Rates come from Settings — change them here if needed.</p>
+        <p className="muted small" style={{ margin: '4px 0' }}>Charges with their own currency (agent costs, local charges in AED) always keep their own amounts — only the {conv.to} figure is worked out again. "Keep the amounts" is only for charges typed without a currency. Margins % stay. Rates come from Settings — change them here if needed.</p>
         <div style={{ display: 'flex', gap: 6 }}><button type="button" className="btn small primary" onClick={() => applyConv(true)}>Convert</button>
           <button type="button" className="btn small" onClick={() => applyConv(false)}>Keep the amounts</button>
           <button type="button" className="btn small" onClick={() => setConv(null)}>Cancel</button></div></div> : null;
@@ -237,8 +237,8 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
       <label className="f span2"><span>Cargo</span><input value={f.cargo_description ?? ''} onChange={set('cargo_description')} /></label>
     </div></div>
     {buyingView && rates.length > 0 && <div className="panel"><h2>Rates received for {jobNo}</h2>
-      <p className="muted small" style={{ marginTop: 0 }}>Press "Use" to add a vendor's rate as a cost line, then put your margin on it.</p>
-      <div className="table-wrap"><table className="t"><thead><tr><th>Request</th><th>Vendor</th><th className="num">Rate</th><th>Valid until</th><th /></tr></thead>
+      <p className="muted small" style={{ marginTop: 0 }}>Press "Use" to add an agent's rate as a cost line, then put your margin on it.</p>
+      <div className="table-wrap"><table className="t"><thead><tr><th>Request</th><th>Agent</th><th className="num">Rate</th><th>Valid until</th><th /></tr></thead>
         <tbody>{rates.map((r) => { const used = lines.some((l) => l.vendor_request_id === r.id); return <tr key={r.id} className={r.lowest ? 'is-lowest' : ''}>
           <td>{r.request_no}<div className="muted small">{String(r.description ?? '').slice(0, 50)}</div></td>
           <td>{r.vendor_name}{r.lowest && <span className="lowest">Lowest</span>}{r.ai_recommended && <span className="rec-tag rec-best" style={{ marginLeft: 6 }}>AI recommends</span>}{multi && r.route_id && <div className="muted small">{routeLabel(routes.find((x: any) => x.id === r.route_id))}</div>}</td><td className="num">{fmtMoney(r.quoted_cost, r.currency)}</td><td>{r.rate_valid_until ?? '—'}</td>
@@ -247,14 +247,14 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
         <b className="small">Use {pick.r.vendor_name}'s rate ({fmtMoney(pick.r.quoted_cost, pick.r.currency)}, {pick.r.request_no})</b>
         <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', margin: '6px 0' }}>
           <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }} disabled={!(pick.r.charges ?? []).length}
-            checked={pick.mode === 'split'} onChange={() => setPick({ ...pick, mode: 'split' })} /> Split-ups — each of the vendor's {(pick.r.charges ?? []).length || ''} charges as its own line (margin on each)</label>
+            checked={pick.mode === 'split'} onChange={() => setPick({ ...pick, mode: 'split' })} /> Split-ups — each of the agent's {(pick.r.charges ?? []).length || ''} charges as its own line (margin on each)</label>
           <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }}
             checked={pick.mode === 'all_in'} onChange={() => setPick({ ...pick, mode: 'all_in' })} /> All-in — one line for the customer</label>
         </div>
         {!(pick.r.charges ?? []).length && <p className="muted small" style={{ margin: '0 0 6px' }}>This rate has no charge lines — only all-in.</p>}
         {pick.r.currency && pick.r.currency !== cur && <label className="f" style={{ maxWidth: 320 }}><span>Exchange rate: {cur} for 1 {pick.r.currency}</span>
           <input value={pick.fx} onChange={(e) => setPick({ ...pick, fx: e.target.value })} inputMode="decimal" /></label>}
-        <p className="muted small" style={{ margin: '4px 0' }}>The vendor's breakdown stays on {pick.r.request_no} either way (for cost and profit checks).</p>
+        <p className="muted small" style={{ margin: '4px 0' }}>The agent's breakdown stays on {pick.r.request_no} either way (for cost and profit checks).</p>
         {pickErr && <div className="msg err small">{pickErr}</div>}
         <div style={{ display: 'flex', gap: 6 }}><button type="button" className="btn small primary" onClick={addPicked}>Add to the quotation</button>
           <button type="button" className="btn small" onClick={() => setPick(null)}>Cancel</button></div>
@@ -287,7 +287,7 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
           <button className="btn small ql-x" type="button" disabled={lines.length === 1} onClick={() => setF({ ...f, lines: lines.filter((_, j) => j !== i) })} aria-label={`Remove charge ${i + 1}`}>✕</button>
         </div>
         {l.vendor_request_id && (() => { const r = rates.find((x) => x.id === l.vendor_request_id); const w = r && cheaperThan(rates, r);
-          return r ? <div className="small ql-vendor"><span className="muted">Vendor rate {r.request_no} · {r.vendor_name}
+          return r ? <div className="small ql-agent"><span className="muted">Agent rate {r.request_no} · {r.vendor_name}
             {l.rate_mode && ` · ${l.rate_mode === 'split' ? 'split-up' : 'all-in'}`}
             {l.cost_currency && l.cost_original && l.cost_currency !== cur && ` · ${l.cost_currency} ${Number(l.cost_original).toLocaleString()} × ${Number(l.cost_fx)}`}</span>
             {w && <div className="flag" style={{ display: 'block', marginTop: 3, whiteSpace: 'normal' }}>{w}</div>}</div> : null; })()}
@@ -337,7 +337,7 @@ export function QuoteFields({ f, setF, fe = {}, minMargin, vendorRates = [], job
         </div>
       </div>)}</div>
       {(() => { const seen = new Map<string, Set<string>>(); for (const l of lines) if (l.vendor_request_id) seen.set(l.route_id ?? '', new Set([...(seen.get(l.route_id ?? '') ?? []), l.vendor_request_id]));
-        return [...seen.values()].some((v) => v.size > 1) && <div className="msg small" style={{ marginTop: 8 }}>One option holds one vendor's freight quote. On save, a second vendor's freight rate here becomes its own option (with the same local charges), so rates from different vendors are never mixed. A transporter's or customs broker's rate can stay beside it.</div>; })()}
+        return [...seen.values()].some((v) => v.size > 1) && <div className="msg small" style={{ marginTop: 8 }}>One option holds one agent's freight quote. On save, a second agent's freight rate here becomes its own option (with the same local charges), so rates from different agents are never mixed. A transporter's or customs broker's rate can stay beside it.</div>; })()}
       <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}><button className="btn small" type="button" onClick={() => setF({ ...f, lines: [...lines, emptyLine()] })}>+ Add charge</button>
         {buyingView && <button className="btn small" type="button" title="A local charge in AED, for this quotation only" onClick={() => setF({ ...f, lines: [...lines, newLocal()] })}>+ Add local charge (AED)</button>}</div>
       {cardMsg && <div className="msg small" style={{ marginTop: 6 }}>{cardMsg}</div>}

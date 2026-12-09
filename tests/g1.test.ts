@@ -76,7 +76,7 @@ test('2. Rates: requested / received / updated tell the group, the Agent Coordin
   assert.equal((await notes(sales, 'rate_updated')).length, 1);
   const b = await vr.createVendorRequest(coord, { vendor_id: line, service: 'rate', job_file_id: fileId, description: '1x40HC direct' });
   await vr.vendorRequestAction(coord, b.id, { status: 'quoted', quoted_cost: '1100', currency: 'USD', rate_valid_until: D(10) });
-  assert.equal((await notes(sales, 'rate_received')).length, 2, 'one per vendor');
+  assert.equal((await notes(sales, 'rate_received')).length, 2, 'one per agent');
 });
 
 test('3. Quotation terms templates: most specific wins, fills a new quotation, later template changes never touch it', async () => {

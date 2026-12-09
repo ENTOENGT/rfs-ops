@@ -24,7 +24,7 @@ function RateFields({ s, set, d }: { s: any; set: (v: any) => void; d: any }) {
       <label className="f"><span>Currency of the rate</span><select value={s.currency} onChange={(e) => set({ ...s, currency: e.target.value,
         charges: (s.charges ?? []).map((c: any) => ({ ...c, exchange_rate: String(fxRate(c.currency, e.target.value, fxFor(lk.fx ?? {}, d.file_direction, 'buy')) ?? c.exchange_rate) })) })}>
         {CURRENCIES.map(([c, n]) => <option key={c} value={c}>{c} — {n}</option>)}</select></label>
-      <label className="f"><span>Vendor reference</span><input value={s.vendor_reference} onChange={(e) => set({ ...s, vendor_reference: e.target.value })} /></label>
+      <label className="f"><span>Agent reference</span><input value={s.vendor_reference} onChange={(e) => set({ ...s, vendor_reference: e.target.value })} /></label>
       <label className="f"><span>Valid until</span><input type="date" value={s.rate_valid_until} onChange={(e) => set({ ...s, rate_valid_until: e.target.value })} /></label>
       <label className="f"><span>Line / airline</span><input value={s.carrier} onChange={(e) => set({ ...s, carrier: e.target.value })} /></label>
       <label className="f"><span>Transit time (days)</span><input inputMode="numeric" value={s.transit_days} onChange={(e) => set({ ...s, transit_days: e.target.value })} /></label>
@@ -72,7 +72,7 @@ function QuoteChecks({ d, act, reload }: { d: any; act: (b: any) => Promise<bool
   };
   return (<>
     {d.split_up_from && d.can.update && <div className="msg warn" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span>This rate was saved as a total only. The vendor's email has the split-up (charge lines).</span><span className="spacer" />
+      <span>This rate was saved as a total only. The agent's email has the split-up (charge lines).</span><span className="spacer" />
       <button className="btn small primary" onClick={addSplit}>Add the split-up</button></div>}
     {splitMsg && <div className="msg small">{splitMsg}</div>}
     <div className={replied && gaps.length ? 'gap-box' : 'panel'} style={{ marginBottom: 14 }}>
@@ -125,24 +125,24 @@ export default function VendorRequest({ params }: { params: { id: string } }) {
         {d.can.update && d.next.map((s: string) => <button key={s} className={`btn${s === 'cancelled' ? ' danger' : s === 'completed' ? ' primary' : ''}`}
           onClick={() => setStep(s === 'quoted' || (s === 'confirmed' && isRate) ? rateEntry(s) : { status: s, vendor_reference: d.vendor_reference ?? '', note: '' })}>{LABEL[s]}</button>)}
         {d.can.revise && <button className="btn" onClick={() => setStep(rateEntry('revise'))}>Revised rate</button>}
-        {d.can.update && isRate && d.job_file_id && ['requested', 'quoted'].includes(d.status) && <button className="btn" onClick={() => setMore(true)}>Ask more vendors</button>}
-        {d.can.update && <EmailButton kind="vendor_request" id={d.id} label="Email vendor" onLogged={load} />}</div>
-      {d.cheaper_warning && <div className="msg warn"><b>Another vendor gave a lower price.</b> {d.cheaper_warning}</div>}
+        {d.can.update && isRate && d.job_file_id && ['requested', 'quoted'].includes(d.status) && <button className="btn" onClick={() => setMore(true)}>Ask more agents</button>}
+        {d.can.update && <EmailButton kind="vendor_request" id={d.id} label="Email agent" onLogged={load} />}</div>
+      {d.cheaper_warning && <div className="msg warn"><b>Another agent gave a lower price.</b> {d.cheaper_warning}</div>}
       {isRate && ((d.quote_checks ?? []).length > 0 || d.split_up_from) && <QuoteChecks d={d} act={act} reload={load} />}
       {err && <div className="msg err">{err}</div>}
       {step && <div className="panel"><h2>{LABEL[step.status]}</h2>
         {(['quoted', 'revise'].includes(step.status) || (step.status === 'confirmed' && isRate)) && d.can.cost ? <RateFields s={step} set={setStep} d={d} />
           : <div className="grid g3">
-            {['quoted', 'confirmed'].includes(step.status) && <label className="f"><span>Vendor reference (quote / booking no.)</span><input value={step.vendor_reference} onChange={(e) => setStep({ ...step, vendor_reference: e.target.value })} /></label>}
+            {['quoted', 'confirmed'].includes(step.status) && <label className="f"><span>Agent reference (quote / booking no.)</span><input value={step.vendor_reference} onChange={(e) => setStep({ ...step, vendor_reference: e.target.value })} /></label>}
           </div>}
         {['completed', 'disputed', 'cancelled', 'revise'].includes(step.status) && <label className="f"><span>{step.status === 'completed' ? 'What was done and the proof' : step.status === 'disputed' ? 'What went wrong' : step.status === 'revise' ? 'Why the rate changed' : 'Reason'} <em>*</em></span>
           <textarea rows={2} value={step.note} onChange={(e) => setStep({ ...step, note: e.target.value })} /></label>}
-        {step.status === 'confirmed' && d.cheaper_warning && <div className="msg warn">You are choosing a vendor who is not the cheapest. {d.cheaper_warning} You can still confirm; it is noted in the history.</div>}
+        {step.status === 'confirmed' && d.cheaper_warning && <div className="msg warn">You are choosing an agent who is not the cheapest. {d.cheaper_warning} You can still confirm; it is noted in the history.</div>}
         {step.status === 'revise' && <p className="muted small">The current rate is kept as version {d.rate_version}; quotations already using it keep their own figures and are listed in the history.</p>}
         <div className="form-actions"><button className="btn" onClick={() => setStep(null)}>Back</button>
           <button className="btn primary" onClick={save}>{step.status === 'confirmed' && d.cheaper_warning ? 'Confirm anyway' : 'Save'}</button></div></div>}
-      {d.compare && <div className="panel flush"><h2 style={{ padding: '12px 14px 0' }}>Price comparison — same request to {d.compare.length} vendors</h2>
-        <div className="table-wrap"><table className="t"><thead><tr><th>Request</th><th>Vendor</th><th className="num">Price</th><th>Valid until</th><th>Status</th></tr></thead>
+      {d.compare && <div className="panel flush"><h2 style={{ padding: '12px 14px 0' }}>Price comparison — same request to {d.compare.length} agents</h2>
+        <div className="table-wrap"><table className="t"><thead><tr><th>Request</th><th>Agent</th><th className="num">Price</th><th>Valid until</th><th>Status</th></tr></thead>
           <tbody>{d.compare.map((r: any) => <tr key={r.id} className={r.lowest ? 'is-lowest' : ''}>
             <td>{r.id === d.id ? <b>{r.request_no} (this)</b> : <Link href={`/vendor-requests/${r.id}`}>{r.request_no}</Link>}</td>
             <td>{r.vendor_name}{r.lowest && <span className="lowest">Lowest</span>}</td>
@@ -173,14 +173,14 @@ export default function VendorRequest({ params }: { params: { id: string } }) {
               <b>{e.title}</b>{e.details && <>: {e.details}</>}<div className="muted">{fmtDateTime(e.at)} · {e.user_name}</div></div>)}</div>
         </div>
         <div><div className="panel"><h2>Details</h2><dl className="kv">
-          <dt>Vendor</dt><dd>{d.vendor_name}{(d.vendor_contact || d.vendor_phone || d.vendor_email) && <div className="muted small">{[d.vendor_contact, d.vendor_phone, d.vendor_email].filter(Boolean).join(' · ')}</div>}</dd>
+          <dt>Agent</dt><dd>{d.vendor_name}{(d.vendor_contact || d.vendor_phone || d.vendor_email) && <div className="muted small">{[d.vendor_contact, d.vendor_phone, d.vendor_email].filter(Boolean).join(' · ')}</div>}</dd>
           {/* migration 038: which of the vendor's teams gets the emails */}
           <dt>Team</dt><dd><TeamPick d={d} onChanged={setD} /></dd>
           <dt>Service</dt><dd>{d.service_name}</dd>
           {d.rate_source && <><dt>Rate source</dt><dd>{d.rate_source_name}</dd></>}
           <dt>Shipment</dt><dd>{d.job_file_id ? <Link href={`/job-files/${d.job_file_id}`}>{ref}</Link> : '—'}</dd>
           {d.rate_request_no && <><dt>Books the rate</dt><dd><Link href={`/vendor-requests/${d.rate_request_id}`}>{d.rate_request_no}</Link></dd></>}
-          <dt>Needed by</dt><dd>{fmtDate(d.needed_by)}</dd><dt>Vendor ref.</dt><dd>{d.vendor_reference ?? '—'}</dd>
+          <dt>Needed by</dt><dd>{fmtDate(d.needed_by)}</dd><dt>Agent ref.</dt><dd>{d.vendor_reference ?? '—'}</dd>
           {d.can.cost && <><dt>Rate / cost</dt><dd>{d.quoted_cost ? fmtMoney(d.quoted_cost, d.currency) : '—'}{d.previous_quoted_cost && <div className="muted small">was {fmtMoney(d.previous_quoted_cost, d.currency)}</div>}</dd></>}
           {isRate && <><dt>Rate valid until</dt><dd>{fmtDate(d.rate_valid_until)}</dd><dt>Rate received</dt><dd>{fmtDateTime(d.received_at)}</dd></>}
           <dt>Agent Coordinator</dt><dd>{d.assigned_to_name ?? '—'}
@@ -200,12 +200,12 @@ function TeamPick({ d, onChanged }: { d: any; onChanged: (x: any) => void }) {
   const [teams, setTeams] = useState<any[] | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => { api(`/api/vendors/${d.vendor_id}/teams?for=1`).then((r) => setTeams(r.rows)).catch(() => setTeams([])); }, [d.vendor_id]);
-  const label = d.team_name ? <>{d.team_name}<div className="muted small">{[d.team_contact, d.team_phone, d.team_email].filter(Boolean).join(' · ')}</div></> : <span className="muted">The vendor's own email</span>;
+  const label = d.team_name ? <>{d.team_name}<div className="muted small">{[d.team_contact, d.team_phone, d.team_email].filter(Boolean).join(' · ')}</div></> : <span className="muted">The agent's own email</span>;
   if (!d.can?.update || !teams?.length) return label;
   return <>
     <select value={d.team_id ?? ''} style={{ maxWidth: 360 }} onChange={async (e) => {
       setErr(''); try { onChanged(await api(`/api/vendor-requests/${d.id}/team`, { body: { team_id: e.target.value } })); } catch (x: any) { setErr(x.message); }
-    }}><option value="">The vendor's own email</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name} — {t.email}</option>)}</select>
+    }}><option value="">The agent's own email</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name} — {t.email}</option>)}</select>
     {d.team_email && <div className="muted small">{[d.team_contact, d.team_phone].filter(Boolean).join(' · ')}</div>}
     {err && <div className="msg err small">{err}</div>}
   </>;

@@ -25,7 +25,7 @@ before(async () => {
   agent = (await createMaster(admin, 'vendors', { name: 'Big Agent', vendor_type: 'freight_agent', email: 'info@bigagent.com' })).id;
 });
 
-test('teams: added by vendor managers only; checked; never deleted, only switched off', async () => {
+test('teams: added by agent managers only; checked; never deleted, only switched off', async () => {
   await assert.rejects(saveTeam(sam, agent, { name: 'X', email: 'x@bigagent.com' }), /Only the Super Admin/);
   await assert.rejects(saveTeam(admin, agent, { name: 'Sea FCL team', email: 'nope' }), /email/);
   await assert.rejects(saveTeam(admin, agent, { name: 'Sea FCL team', email: 'fcl@bigagent.com', cc_emails: 'a@b.com, bad' }), /Not an email address: bad/);
@@ -38,14 +38,14 @@ test('teams: added by vendor managers only; checked; never deleted, only switche
   assert.equal(t.rows.length, 3);
 });
 
-test('the right team is picked: FCL → Sea FCL team; air import → Air import team; air export → none (vendor\'s own email)', async () => {
+test('the right team is picked: FCL → Sea FCL team; air import → Air import team; air export → none (agent\'s own email)', async () => {
   assert.equal((await pickTeam(null as any, agent, 'sea_fcl', 'import'))!.name, 'Sea FCL team');
   assert.equal((await pickTeam(null as any, agent, 'air', 'import'))!.name, 'Air import team');
   assert.equal(await pickTeam(null as any, agent, 'air', 'export'), null, 'the air team is import only');
   assert.equal((await pickTeam(null as any, agent, 'sea_lcl', 'cross_trade'))!.name, 'Cross trade team');
 });
 
-test('a rate request goes to the team; the email is to the team (CC the other address); a reply from the team is the vendor\'s', async () => {
+test('a rate request goes to the team; the email is to the team (CC the other address); a reply from the team is the agent\'s', async () => {
   const f = await createJobFile(sam, { customer_id: cust, division: 'imports', mode: 'sea_fcl', status: 'enquiry', incoterm: 'FOB', port_of_loading: 'Shanghai', port_of_discharge: 'Jebel Ali' });
   const r = await vr.createVendorRequest(admin, { vendor_ids: [agent], service: 'rate', job_file_id: f.id, description: '1x40HC' });
   const got: any = await vr.getVendorRequest(admin, r.id);
@@ -59,7 +59,7 @@ test('a rate request goes to the team; the email is to the team (CC the other ad
   const d2: any = await emailDraft(admin, { kind: 'vendor_request', id: r.id });
   assert.deepEqual(d2.recipients.filter((x: any) => x.side !== 'ours').map((x: any) => x.email), ['info@bigagent.com']);
   assert.ok(await one(`select 1 from vendor_request_events where request_id = $1 and title = 'Team changed'`, [r.id]));
-  await assert.rejects(setRequestTeam(admin, r.id, air.id === fcl.id ? 'x' : (await one(`select gen_random_uuid() id`)).id), /Choose one of this vendor's teams/);
+  await assert.rejects(setRequestTeam(admin, r.id, air.id === fcl.id ? 'x' : (await one(`select gen_random_uuid() id`)).id), /Choose one of this agent's teams/);
   // a switched-off team is not picked
   await saveTeam(admin, agent, { id: fcl.id, active: false });
   assert.equal(await pickTeam(null as any, agent, 'sea_fcl', 'import'), null);

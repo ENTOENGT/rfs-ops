@@ -122,7 +122,7 @@ const dupMessages: Record<string, string> = {
   customers_code_key: 'A customer with this code already exists',
   customers_name_uq: 'A customer with this name already exists',
   subcontractors_name_uq: 'A rental company with this name already exists',
-  vendors_name_uq: 'A vendor with this name already exists',
+  vendors_name_uq: 'An agent with this name already exists',
   rental_rates_uq: 'This company already has a rate for this truck type and route',
   vehicle_types_name_key: 'A vehicle type with this name already exists',
 };
@@ -237,7 +237,7 @@ export async function deleteMaster(actor: Actor, key: string, id: string) {
  * pages), under the same access rules (a Salesman gets only their own customers). One row per record.
  */
 export async function exportMaster(actor: Actor, key: string, p: Record<string, string>, format: string) {
-  if (key !== 'customers' && key !== 'vendors') throw bad('Only customers and vendors can be exported');
+  if (key !== 'customers' && key !== 'vendors') throw bad('Only customers and agents can be exported');
   const d = def(key);
   const list = await listMaster(actor, key, { ...p, page: '1', page_size: '20000' }, 20000);
   const ids = list.rows.map((r: any) => r.id);

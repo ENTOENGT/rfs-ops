@@ -174,7 +174,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
       <QuoteAnswers d={d} onSaved={(r) => { setD(r); setOk('Marked handled'); }} />
       {['sent', 'approved'].includes(d.status) && d.totals.cost_total !== undefined && d.totals.sell_total !== undefined && <NegotiatePanel key={`${d.id}-${d.version_no}`} d={d} act={act} />}
       {confirmOpen && <ConfirmModal d={d} onClose={() => setConfirmOpen(false)} act={act} />}
-      {d.rate_warnings?.length > 0 && <div className="msg warn"><b>Another vendor gave a lower price for the same request.</b>
+      {d.rate_warnings?.length > 0 && <div className="msg warn"><b>Another agent gave a lower price for the same request.</b>
         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{d.rate_warnings.map((w: string) => <li key={w}>{w}</li>)}</ul></div>}
 
       {accept && <div className="modal-bg">

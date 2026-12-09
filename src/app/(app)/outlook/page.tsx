@@ -133,7 +133,7 @@ function Signature() {
   return (
     <div className="panel">
       <h2 style={{ marginTop: 0 }}>My email signature</h2>
-      <p className="muted small" style={{ marginTop: 0 }}>A picture of your company signature (JPG or PNG, up to 400 KB). It is added once under every email you send from RFS CRM — to customers and to vendors — at its own size (wider than 600 px is shown at 600 px).</p>
+      <p className="muted small" style={{ marginTop: 0 }}>A picture of your company signature (JPG or PNG, up to 400 KB). It is added once under every email you send from RFS CRM — to customers and to agents — at its own size (wider than 600 px is shown at 600 px).</p>
       {note && <div className={`msg ${note.t}`}>{note.m}</div>}
       {show ? <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 12, background: '#fff', display: 'inline-block', maxWidth: '100%' }}>
         <img src={show.url} alt="Signature preview" style={{ width: Math.min(show.width, 600), maxWidth: '100%', height: 'auto', display: 'block' }} />

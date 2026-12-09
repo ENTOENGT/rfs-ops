@@ -118,7 +118,7 @@ test('quotation: "if applicable" lines are shown but not in the total; local cha
   assert.match(d.body, /If applicable \(not included in the total\):\n• Inspection charges/);
 });
 
-test('any vendor\'s quoted rate can be offered as its own option (label for the customer); not while it is on a quotation', async () => {
+test('any agent\'s quoted rate can be offered as its own option (label for the customer); not while it is on a quotation', async () => {
   const id = await fcl();
   const v1 = (await createMaster(admin, 'vendors', { name: 'Agent One', vendor_type: 'freight_agent', email: 'a1@x.ae' })).id;
   const v2 = (await createMaster(admin, 'vendors', { name: 'Agent Two', vendor_type: 'freight_agent', email: 'a2@x.ae' })).id;

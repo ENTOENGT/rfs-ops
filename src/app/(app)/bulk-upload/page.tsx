@@ -30,11 +30,11 @@ export default function BulkUpload() {
   return (
     <div className="page" style={{ maxWidth: 1100 }}>
       <div className="page-head"><h1>Bulk upload</h1></div>
-      <p className="muted" style={{ marginTop: -6 }}>Add many customers (with their main salesman and contacts) and vendors (with where they work) at once.
-        Nothing is ever added twice: a customer or vendor already in RFS CRM only gets its empty fields filled in.</p>
+      <p className="muted" style={{ marginTop: -6 }}>Add many customers (with their main salesman and contacts) and agents (with where they work) at once.
+        Nothing is ever added twice: a customer or agent already in RFS CRM only gets its empty fields filled in.</p>
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>1. Download the template</h2>
-        <p className="small" style={{ marginTop: 0 }}>Five sheets: Customers, Customer contacts, Vendors, Vendor coverage, Vendor teams. The "Read me" sheet explains each column; the Lists sheet has the salesmen and choices.</p>
+        <p className="small" style={{ marginTop: 0 }}>Five sheets: Customers, Customer contacts, Agents, Agent coverage, Agent teams. The "Read me" sheet explains each column; the Lists sheet has the salesmen and choices.</p>
         <a className="btn" href="/api/bulk-upload/template">Download template (.xlsx)</a>
       </div>
       <div className="panel">

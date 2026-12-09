@@ -231,7 +231,7 @@ function OutlookIcon() {
     <Icon name="mail" />{(n > 0 || !s.connected || s.last_error) && <span className="dot">{!s.connected || s.last_error ? '!' : n > 99 ? '99+' : n}</span>}</Link>;
 }
 
-const AI_KIND: Record<string, string> = { quote: 'Vendor rate read', booking: 'Booking reply read', quote_reply: 'Customer reply read', enquiry: 'Enquiry email read', availability: 'Availability answer read' };
+const AI_KIND: Record<string, string> = { quote: 'Agent rate read', booking: 'Booking reply read', quote_reply: 'Customer reply read', enquiry: 'Enquiry email read', availability: 'Availability answer read' };
 /** 26 Nov (commit 3): the AI's live status on every page — what it is working on for me and what it did lately. */
 function AiActivity() {
   const [s, setS] = useState<any>(null);
@@ -243,7 +243,7 @@ function AiActivity() {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', load); };
   }, []);
   if (!s || (!s.working && !s.recent.length)) return null;
-  const busy = [s.reading && `reading ${s.reading} vendor email${s.reading > 1 ? 's' : ''}`, s.drafting && `filling ${s.drafting} new enquir${s.drafting > 1 ? 'ies' : 'y'}`,
+  const busy = [s.reading && `reading ${s.reading} agent email${s.reading > 1 ? 's' : ''}`, s.drafting && `filling ${s.drafting} new enquir${s.drafting > 1 ? 'ies' : 'y'}`,
     s.sorting && `sorting ${s.sorting} email${s.sorting > 1 ? 's' : ''}`].filter(Boolean).join(', ');
   const label = s.working ? `AI is working: ${busy}` : 'AI — recent work';
   return (
@@ -305,7 +305,7 @@ function Profile({ me, logout }: { me: Me; logout: () => void }) {
 }
 
 const DETAIL: [RegExp, string][] = [[/^\/job-files\/[^/]+$/, 'Shipment'], [/^\/quotations\/[^/]+\/print$/, 'Customer copy'], [/^\/quotations\/[^/]+$/, 'Quotation'],
-  [/^\/lcl\/[^/]+$/, 'Consolidation'], [/^\/vendor-requests\/[^/]+$/, 'Vendor request'], [/\/new$/, 'New'], [/^\/jobs\/[^/]+$/, 'Job'], [/^\/pro\/[^/]+$/, 'PRO request'],
+  [/^\/lcl\/[^/]+$/, 'Consolidation'], [/^\/vendor-requests\/[^/]+$/, 'Agent request'], [/\/new$/, 'New'], [/^\/jobs\/[^/]+$/, 'Job'], [/^\/pro\/[^/]+$/, 'PRO request'],
   [/^\/runs\/[^/]+$/, 'Run'], [/^\/cases\/[^/]+$/, 'Case'], [/^\/warehouse\/(receipts|orders)\/[^/]+$/, 'Details'], [/^\/notifications$/, 'Notifications'], [/^\/chats$/, 'Team chats'], [/^\/change-password$/, 'Change password']];
 
 function Frame({ me, lk, can, children }: { me: Me; lk: any; can: (p: string) => boolean; children: React.ReactNode }) {

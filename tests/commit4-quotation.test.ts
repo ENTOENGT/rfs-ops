@@ -75,7 +75,7 @@ test('point 13: the customer sees each total to the nearest 10, no rounding line
   assert.doesNotMatch(mail.body, /4,613/);
 });
 
-test('point 10: vendor lines in two currencies are all kept, each in its own currency, the total at the Settings rate', () => {
+test('point 10: agent lines in two currencies are all kept, each in its own currency, the total at the Settings rate', () => {
   const L = (d: string, a: number, c: string) => ({ section: 'freight', description: d, basis: null, quantity: 1, amount: a, currency: c });
   const r = settleTotal(null, 'USD', [L('Ocean freight', 1000, 'USD'), L('DO fee', 367.25, 'AED')], { USD: 3.6725 });
   assert.equal(r.lines.length, 2);
@@ -89,7 +89,7 @@ test('point 10: vendor lines in two currencies are all kept, each in its own cur
   assert.deepEqual([eur.total, eur.lines.length], [1671.14, 3]);
 });
 
-test('points 11 / 12: the target worked out — match from our margin, or ask the vendor from their own rate (not the customer\'s price)', async () => {
+test('points 11 / 12: the target worked out — match from our margin, or ask the agent from their own rate (not the customer\'s price)', async () => {
   const id = await mkQuote('4000', '4600');
   await qt.quotationAction(cora, id, { action: 'submit' });
   await qt.quotationAction(cora, id, { action: 'send' });
@@ -99,7 +99,7 @@ test('points 11 / 12: the target worked out — match from our margin, or ask th
   // keep 10% at 4,200 → cost 3,780 → 220 off the vendor's 4,000 (never "4,200")
   assert.deepEqual([p.keep_cost, p.reduction, p.vendor.ask, p.vendor.expected_margin_pct], [3780, 220, 3780, 10]);
   assert.equal(p.vendor.charges.find((c: any) => c.description === 'Ocean freight').negotiable, 'Most likely');
-  assert.deepEqual(p.vendor.others.map((o: any) => [o.vendor_name, o.fits]), [['Hapag Agency', true]], 'another vendor fits at the target');
+  assert.deepEqual(p.vendor.others.map((o: any) => [o.vendor_name, o.fits]), [['Hapag Agency', true]], 'another agent fits at the target');
   await setVendorAsk(cora, { vendor_request_id: rate.id, amount: p.vendor.ask });
   const mail: any = await emailDraft(cora, { kind: 'vendor_request', id: rate.id, update: 'target_rate_request' });
   assert.match(mail.body, /a rate of AED 3,780\.00/);

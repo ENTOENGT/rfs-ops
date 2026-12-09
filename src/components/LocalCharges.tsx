@@ -104,7 +104,7 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
             <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }} checked={how === 'lines'} onChange={() => setHow('lines')} />
               As separate lines (under "Local charges"){routes.length > 1 ? ' — on every option' : ''}</label>
             <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }} disabled={!allIn.length} checked={how === 'all_in'} onChange={() => setHow('all_in')} />
-              Inside the all-in price (one figure for the customer){!allIn.length && ' — use a vendor rate as all-in first'}</label>
+              Inside the all-in price (one figure for the customer){!allIn.length && ' — use an agent rate as all-in first'}</label>
           </div>
           <p className="muted small" style={{ margin: '2px 0 6px' }}>Selling = cost (passed on); put your margin on the lines after. "If applicable" lines are shown to the customer but not counted in the total. What was added stays in each line's staff note.</p>
           <button type="button" className="btn small primary" onClick={add}>Add to the quotation</button>

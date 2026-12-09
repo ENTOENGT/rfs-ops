@@ -93,7 +93,7 @@ export async function readEmail(actor: Actor, emailId: string) {
   const d: any = await getJobFile(actor, e.job_file_id);              // also: may this person open the shipment?
   if (!d.can?.edit) throw forbidden('Only the people handling this enquiry can ask the AI to read its emails');
   if (e.direction !== 'in') throw bad('Only received emails are read');
-  if (e.vendor_request_id) throw bad('This is a vendor\'s reply to a rate request — its rate is read under "Rates and quotation"');
+  if (e.vendor_request_id) throw bad('This is an agent\'s reply to a rate request — its rate is read under "Rates and quotation"');
   const gaps: any[] = d.enquiry_gaps ?? [];
   const checks: any[] = d.enquiry_checks ?? [];
   const kindOf = (key: string) => BUILT_IN[key] ?? checks.find((c) => c.id === key)?.field_type ?? 'text';

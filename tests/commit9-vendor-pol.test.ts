@@ -49,7 +49,7 @@ before(async () => {
   setAiNetwork((async () => new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_rate', input: answer }] }), { status: 200 })) as typeof fetch);
 });
 
-test('no port of loading on the enquiry: not asked from the customer, then taken from the vendor\'s email', async () => {
+test('no port of loading on the enquiry: not asked from the customer, then taken from the agent\'s email', async () => {
   const { fileId, emailId } = await setup();
   const g: any = await getJobFile(cora, fileId);
   assert.ok(!g.enquiry_gaps.some((x: any) => x.key === 'port_of_loading'), 'the customer is not asked for the port of loading');
@@ -59,7 +59,7 @@ test('no port of loading on the enquiry: not asked from the customer, then taken
   await applyQuote(cora, s.id, {});
   const f = await one('select port_of_loading, origin from job_files where id = $1', [fileId]);
   assert.deepEqual([f.port_of_loading, f.origin], ['Nhava Sheva', 'Mumbai, India']);
-  assert.ok(await one(`select 1 from job_file_events where job_file_id = $1 and title = 'Port of loading taken from the vendor''s email'`, [fileId]));
+  assert.ok(await one(`select 1 from job_file_events where job_file_id = $1 and title = 'Port of loading taken from the agent''s email'`, [fileId]));
   // the quotation says it: POL Nhava Sheva, POD Jebel Ali
   const rq = await one(`select id from vendor_requests where job_file_id = $1`, [fileId]);
   const id = (await qt.createQuotation(cora, { customer_id: cust, service_type: 'sea_fcl', job_file_id: fileId, currency: 'USD', valid_until: D(10),
@@ -68,14 +68,14 @@ test('no port of loading on the enquiry: not asked from the customer, then taken
   assert.deepEqual([x.details[0].pol, x.details[0].pod, x.details[0].line], ['Nhava Sheva', 'Jebel Ali', 'MSC']);
 });
 
-test('a port already on the enquiry is never overwritten — a different one from the vendor is only noted', async () => {
+test('a port already on the enquiry is never overwritten — a different one from the agent is only noted', async () => {
   const { fileId, emailId } = await setup();
   await q(`update job_files set port_of_loading = 'Chennai' where id = $1`, [fileId]);
   answer = { ...TWO, options: undefined };
   const s: any = (await readQuote(cora, emailId)).suggestion;
   await applyQuote(cora, s.id, {});
   assert.equal((await one('select port_of_loading from job_files where id = $1', [fileId])).port_of_loading, 'Chennai');
-  assert.ok(await one(`select 1 from job_file_events where job_file_id = $1 and title like 'The vendor quotes from Nhava Sheva; the enquiry says Chennai%'`, [fileId]));
+  assert.ok(await one(`select 1 from job_file_events where job_file_id = $1 and title like 'The agent quotes from Nhava Sheva; the enquiry says Chennai%'`, [fileId]));
 });
 
 test('two options, only one ticked: the other is listed and can be added later as its own option, once', async () => {

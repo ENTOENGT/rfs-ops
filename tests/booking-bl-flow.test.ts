@@ -58,7 +58,7 @@ test('booking: the shipper is asked when missing; the booking email has the conf
   assert.ok(d.missing.includes('NotifyParty'), 'the notify party is flagged before sending');
 });
 
-test('booking confirmation: what differs from the request or is missing is listed to ask the vendor', () => {
+test('booking confirmation: what differs from the request or is missing is listed to ask the agent', () => {
   const f = { mode: 'sea_fcl', port_of_loading: 'Nhava Sheva', port_of_discharge: 'Jebel Ali', rate_carrier: 'MSC', rate_etd: '2026-12-10', containers_n: { n20: 0, n40: 2 }, containers_wanted: '2x40' };
   const out = bookingChecks(f, { fields: { booking_reference: 'BK1', carrier: 'CMA CGM', port_of_loading: 'Mundra', booked_equipment: '1 x 40HC', etd: '2026-12-20', eta: '2027-01-05', vessel_flight: 'X' } });
   assert.equal(out.length, 5);

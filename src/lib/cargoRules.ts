@@ -4,8 +4,8 @@
  */
 export const PACKAGE_TYPES = ['Cartons', 'Pallets', 'Crates', 'Wooden boxes', 'Drums', 'Bags', 'Bales', 'Rolls', 'Bundles', 'Pieces', 'Loose', 'Other'];
 export const DIM_UNITS: [string, string, number][] = [['cm', 'cm', 0.01], ['in', 'inch', 0.0254], ['m', 'm', 1]];
-/** Air: 1 CBM = 167 kg (the usual 6000 divisor). Road: 1 CBM = 333 kg. Courier: 1 CBM = 200 kg (5000 divisor). */
-export const VOLUMETRIC_KG_PER_CBM: Record<string, number> = { air: 167, road: 333, courier: 200 };   // courier: the 5000 divisor
+/** kg per CBM from the divisors: air L×W×H(cm) ÷ 6000 (166.67 kg), road ÷ 3000 (333.33 kg), courier ÷ 5000 (200 kg). 9 Dec: exact, was 167 / 333. */
+export const VOLUMETRIC_KG_PER_CBM: Record<string, number> = { air: 1e6 / 6000, road: 1e6 / 3000, courier: 1e6 / 5000 };
 /** Full-container enquiries are priced per container and "Others" may not be cargo at all, so their dimensions are optional. */
 export const dimsRequired = (mode: string | null | undefined) => !!mode && !['sea_fcl', 'other'].includes(mode);
 
@@ -19,6 +19,14 @@ const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 export function lineCbm(l: Partial<CargoLine>) {
   const f = DIM_UNITS.find((u) => u[0] === l.dim_unit)?.[2] ?? 0.01;
   return round(n(l.pieces) * n(l.length) * f * n(l.width) * f * n(l.height) * f, 3);
+}
+
+/** 9 Dec: the weight a per-kg charge is billed on — always the HIGHEST of gross, volumetric and any chargeable weight given. Null when none is known. */
+export function chargeableKg(mode: string | null | undefined, ...kgs: unknown[]) {
+  const [gross, cbm, ...stated] = kgs;
+  const per = VOLUMETRIC_KG_PER_CBM[mode ?? ''];
+  const all = [n(gross), per ? n(cbm) * per : 0, ...stated.map(n)].filter((v) => v > 0);
+  return all.length ? round(Math.max(...all), 2) : null;
 }
 
 /** Totals for the whole shipment. `chargeable_kg` for air and road; `wm` (weight or measure, in revenue tons) for sea LCL. */

@@ -50,7 +50,10 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
     const p = opts(s).length ? (pick[s.id] ?? { main: 0, extra: [] }) : null;
     // 27 Nov: the vendor gave a split-up but the tick is off — say so before saving only the total
     const seen = (mainOf(s)?.charges_seen ?? []).length;
-    if (seen && lines[s.id] === false && !window.confirm(`The vendor's split-up (${seen} charge line${seen > 1 ? 's' : ''}) is not ticked — only the total will be saved.\n\nSave without the split-up? (You can add it later from the rate request.)`)) return;
+    // 9 Dec: money must be right — a ticked option whose lines don't add up to its total is never saved without a second look
+    const off = (p ? [p.main, ...p.extra].map((i) => opts(s)[i]) : [mainOf(s)]).filter((o: any) => o?.note);
+    if (off.length && !window.confirm(`Check the amounts before saving:\n\n${off.map((o: any) => `${o.label ? `${o.label}: ` : ''}${o.note}`).join('\n')}\n\nSave anyway?`)) return;
+    if (seen && lines[s.id] === false && !window.confirm(`The agent's split-up (${seen} charge line${seen > 1 ? 's' : ''}) is not ticked — only the total will be saved.\n\nSave without the split-up? (You can add it later from the rate request.)`)) return;
     try {
       const r = await api(`/api/ai/quotes/${s.id}`, { body: { action: 'apply', rate, use_charges: lines[s.id] ?? true, ...(p ? { main: p.main, extra: p.extra } : {}) } });
       setOk(`Rate saved on ${s.request_no} (${s.vendor_name}).${r.added?.length ? ` Also added as options for the quotation: ${r.added.join(', ')}.` : ''}`); load(); onSaved(); flashField(['Rates and quotation']);
@@ -74,8 +77,8 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
   const field = (s: any, k: string, label: string, type = 'text', w = 1) => <label className="f" style={{ gridColumn: `span ${w}` }}><span>{label}</span>
     <input type={type} value={val(s, k) ?? ''} onChange={put(s, k)} /></label>;
   return (
-    <div className="ai-box" role="region" aria-label="AI rates from vendors' emails">
-      <div className="ai-head"><span className="ai-tag">AI</span><b>Rates from vendors' emails</b>
+    <div className="ai-box" role="region" aria-label="AI rates from agents' emails">
+      <div className="ai-head"><span className="ai-tag">AI</span><b>Rates from agents' emails</b>
         <span className="muted small">— read by AI. Check them, then Save rate.</span></div>
       {reading && <p className="small" style={{ margin: '6px 0' }}>Reading {reading.vendor_name}'s reply ({reading.request_no})…</p>}
       {err && <div className="msg err small">{err}</div>}
@@ -87,10 +90,10 @@ export function AiQuotes({ fileId, onSaved }: { fileId: string; onSaved: () => v
           <p className="small" style={{ margin: '4px 0 6px' }}><b>{s.vendor_name}</b> · {s.request_no} · {fmtDateTime(s.sent_at)}{s.summary && <> — {s.summary}</>}
             {s.request_status === 'quoted' && s.current_cost && <span className="muted"> (a rate is already in: {fmtMoney(s.current_cost, s.current_currency)} — saving makes this a new version)</span>}</p>
           {s.rate?.quote && <span className="ai-quote" style={{ marginBottom: 6 }}>“{s.rate.quote}”</span>}
-          {(m?.pol || s.rate?.origin) && <p className="small" style={{ margin: '0 0 6px' }}>From the vendor: {[s.rate?.origin && `origin ${s.rate.origin}`, m?.pol && `port of loading ${m.pol}`].filter(Boolean).join(' · ')}
+          {(m?.pol || s.rate?.origin) && <p className="small" style={{ margin: '0 0 6px' }}>From the agent: {[s.rate?.origin && `origin ${s.rate.origin}`, m?.pol && `port of loading ${m.pol}`].filter(Boolean).join(' · ')}
             <span className="muted"> — goes on the enquiry when it is empty there</span></p>}
           {opts(s).length > 0 && <div className="small" style={{ margin: '4px 0 8px' }}>
-            <b>The vendor gave {opts(s).length} options. Which do you want to offer the customer?</b> Each ticked option is its own option on the quotation, with its own total.
+            <b>The agent gave {opts(s).length} options. Which do you want to offer the customer?</b> Each ticked option is its own option on the quotation, with its own total.
             <div className="table-wrap"><table className="t compact" style={{ marginTop: 4 }}>
               <thead><tr><th>Offer</th><th>Option</th><th>Line / routing</th><th className="num">Transit</th><th className="num">Total</th></tr></thead>
               <tbody>{opts(s).map((o: any, i: number) => { const on = p.main === i || p.extra.includes(i); return <tr key={i}>

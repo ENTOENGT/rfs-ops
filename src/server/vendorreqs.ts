@@ -14,7 +14,7 @@ import { isCurrency, currencyList } from '../lib/currency';
 const UUID = /^[0-9a-f-]{36}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 export const VR_STATUS: Record<string, [string, string]> = {
-  requested: ['Requested', '#B7791F'], quoted: ['Vendor quoted', '#5B6B82'], confirmed: ['Confirmed', '#2B6CB0'], in_progress: ['In progress', '#553C9A'],
+  requested: ['Requested', '#B7791F'], quoted: ['Agent quoted', '#5B6B82'], confirmed: ['Confirmed', '#2B6CB0'], in_progress: ['In progress', '#553C9A'],
   completed: ['Completed', '#22543D'], disputed: ['Disputed', '#C05621'], cancelled: ['Cancelled', '#9B2C2C'],
 };
 export const VR_SERVICES: Record<string, string> = { rate: 'Rate request (for a quotation)', booking: 'Freight booking', trucking: 'Trucking', customs: 'Customs brokerage', warehousing: 'Warehousing',
@@ -141,16 +141,16 @@ export async function createVendorRequest(actor: Actor, b: any, client?: PoolCli
       if (!src.rate_group) await c.query('update vendor_requests set rate_group = $1 where id = $1', [src.id]);
     }
     const vendorIds: string[] = Array.isArray(b.vendor_ids) ? [...new Set(b.vendor_ids as string[])] : b.vendor_id ? [b.vendor_id] : [];
-    if (!vendorIds.length || !vendorIds.every(isUuid)) throw bad('Choose the vendor');
-    if (vendorIds.length > 40) throw bad('Up to 40 vendors at a time');
+    if (!vendorIds.length || !vendorIds.every(isUuid)) throw bad('Choose the agent');
+    if (vendorIds.length > 40) throw bad('Up to 40 agents at a time');
     if (!VR_SERVICES[b.service]) throw bad('Choose the service');
-    if (vendorIds.length > 1 && b.service !== 'rate') throw bad('Several vendors at once is for rate requests');
+    if (vendorIds.length > 1 && b.service !== 'rate') throw bad('Several agents at once is for rate requests');
     const description = txt(b.description, 2000);
-    if (!description) throw bad('Describe what the vendor must do');
+    if (!description) throw bad('Describe what the agent must do');
     if (b.needed_by && !/^\d{4}-\d{2}-\d{2}$/.test(b.needed_by)) throw bad('Needed-by date is not valid');
     if (b.rate_valid_until && !/^\d{4}-\d{2}-\d{2}$/.test(b.rate_valid_until)) throw bad('Rate validity date is not valid');
     const okVendors = await q('select id from vendors where id = any($1) and deleted_at is null and is_active', [vendorIds], c);
-    if (okVendors.length !== vendorIds.length) throw bad('Choose active vendors');
+    if (okVendors.length !== vendorIds.length) throw bad('Choose active agents');
     if (group) {
       const dup = await one('select v.name from vendor_requests r join vendors v on v.id = r.vendor_id where r.rate_group = $1 and r.vendor_id = any($2) and r.status <> \'cancelled\'', [group, vendorIds], c);
       if (dup) throw bad(`${dup.name} has already been asked for this rate`);
@@ -193,7 +193,7 @@ export async function createVendorRequest(actor: Actor, b: any, client?: PoolCli
         values ('VR-' || nextval('vendor_request_no_seq'), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id, request_no`,
         [vid, fileId, ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null, b.service, description, b.needed_by || null, cost,
          currency, actor.id, b.rate_valid_until || null, group, b.service === 'rate' || b.service === 'booking' ? source : null, assigned, routeId, team?.id ?? null], c);
-      await evt(c, actor, r.id, 'Request created', VR_SERVICES[b.service] + (group ? ' — sent to several vendors for comparison' : '')
+      await evt(c, actor, r.id, 'Request created', VR_SERVICES[b.service] + (group ? ' — sent to several agents for comparison' : '')
         + (assigned ? ' — assigned to the Agent Coordinator' : '') + (teamName ? ` — to the ${teamName}` : ''));
       if (assigned && !fileId) await c.query('insert into notifications (user_id, type, title) values ($1,$2,$3)', [assigned, 'vr.assigned', `Rate request ${r.request_no} assigned to you`]);
       if (fileId && b.service === 'rate') await (await import('./notify')).notifyGroup(c, actor, fileId, 'rate_requested', `${r.request_no}${assigned ? ' (Agent Coordinator)' : ''}`, { vendorRequestId: r.id, also: [assigned] });
@@ -365,7 +365,7 @@ export async function vendorRequestAction(actor: Actor, id: string, b: any, clie
       if (r.job_file_id) await (await import('./notify')).notifyGroup(c, actor, r.job_file_id, 'rate_updated', `${r.request_no} version ${r.rate_version + 1}`, { vendorRequestId: id });
       // 6 Dec: the vendor came down — if the customer gave a target, remind to quote the target (not lower)
       if (r.job_file_id && Number(now.quoted_cost) < Number(r.quoted_cost))
-        await (await import('./negotiate')).targetReminder(c, actor, r.job_file_id, id, `${r.request_no}: vendor now ${r.currency} ${now.quoted_cost} (was ${r.quoted_cost})`);
+        await (await import('./negotiate')).targetReminder(c, actor, r.job_file_id, id, `${r.request_no}: agent now ${r.currency} ${now.quoted_cost} (was ${r.quoted_cost})`);
       return;
     }
     const to = String(b.status ?? '');
@@ -382,16 +382,16 @@ export async function vendorRequestAction(actor: Actor, id: string, b: any, clie
     }
     const ch = parseCharges(b.charges);
     if (ch && ch.lines.length) {
-      if (!actor.fin.buyingView) throw forbidden('Only people who see cost can enter the vendor price');
+      if (!actor.fin.buyingView) throw forbidden('Only people who see cost can enter the agent price');
       put('quoted_cost', ch.total);
     } else if (b.quoted_cost !== undefined && b.quoted_cost !== '') {
-      if (!actor.fin.buyingView) throw forbidden('Only people who see cost can enter the vendor price');
+      if (!actor.fin.buyingView) throw forbidden('Only people who see cost can enter the agent price');
       put('quoted_cost', money(b.quoted_cost));
     }
     if (actor.fin.buyingView) rateDetailSets(b, put);
     if (to === 'quoted') sets.push('received_at = coalesce(received_at, now())');
-    if (to === 'quoted' && !actor.fin.buyingView && r.quoted_cost === null) throw bad('Someone who sees cost must enter the vendor price');
-    if (to === 'confirmed') { sets.push('confirmed_at = now()'); detail = txt(b.vendor_reference, 80) ? `Vendor ref. ${String(b.vendor_reference).trim()}` : null; }
+    if (to === 'quoted' && !actor.fin.buyingView && r.quoted_cost === null) throw bad('Someone who sees cost must enter the agent price');
+    if (to === 'confirmed') { sets.push('confirmed_at = now()'); detail = txt(b.vendor_reference, 80) ? `Agent ref. ${String(b.vendor_reference).trim()}` : null; }
     if (to === 'completed') {
       const note = txt(b.note, 2000);
       if (!note) throw bad('Write what was done and the proof (e.g. BL released, delivery note no.)');
@@ -411,7 +411,7 @@ export async function vendorRequestAction(actor: Actor, id: string, b: any, clie
     // Choosing a vendor who is not the cheapest for the same request is allowed, but it is recorded
     if (to === 'confirmed') {
       const w = await cheaperRateWarning(id, c);
-      if (w) await evt(c, actor, id, 'Chosen although another vendor quoted less', w);
+      if (w) await evt(c, actor, id, 'Chosen although another agent quoted less', w);
     }
   };
   if (client) { await run(client); return null; }

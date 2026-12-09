@@ -31,7 +31,7 @@ before(async () => {
   await vr.vendorRequestAction(sales, reqId, { status: 'quoted', quoted_cost: '1000' });
 });
 
-test('1. Vendor rate request email: vendor address, Job No., route, our reference, reply-by date', async () => {
+test('1. Agent rate request email: agent address, Job No., route, our reference, reply-by date', async () => {
   const d = await emailDraft(sales, { kind: 'vendor_request', id: reqId });
   assert.deepEqual(d.recipients.map((r) => [r.email, r.picked]), [['raj@msc.example', true]]);
   // Part G1: one subject for the whole shipment, Enquiry Ref first

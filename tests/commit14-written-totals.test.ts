@@ -56,7 +56,7 @@ async function reply(body: string) {
   return { fileId, r, emailId: (await one('select id from email_messages where message_id = $1', [m.internet_message_id])).id };
 }
 
-test('writtenIn: only amounts the vendor wrote count', () => {
+test('writtenIn: only amounts the agent wrote count', () => {
   for (const n of [1.85, 38, 70, 30]) assert.ok(writtenIn(BODY, n), `${n} is in the email`);
   for (const n of [528, 480, 601.43, 85, 3.8]) assert.ok(!writtenIn(BODY, n), `${n} is not`);
   assert.ok(writtenIn('all in USD 4,500.00', 4500) && writtenIn('total 601.43', 601.43) && !writtenIn('USD 14500', 4500));
@@ -79,7 +79,7 @@ test('per-kilo rates with no total: the lines are added up (601.43 / 526.28), ne
   for (const x of rates) assert.equal((await one('select count(*)::int n from vendor_rate_charges where request_id = $1', [x.id])).n, 4);
 });
 
-test('a total the vendor did write is kept, and still checked against the lines', async () => {
+test('a total the agent did write is kept, and still checked against the lines', async () => {
   const { emailId } = await reply(`${BODY}\nALL IN GBP 601.43 VIA ETIHAD`);
   answer = { ...AI, options: undefined, total: 601.43 };
   assert.equal(((await readQuote(cora, emailId)).suggestion as any).answers.quoted_cost, 601.43);
@@ -113,4 +113,41 @@ test('8 Dec: the Superadmin adds a currency in Settings with its rates in the sa
   await assert.rejects(vr.vendorRequestAction(a2, b.r.id, { status: 'quoted', quoted_cost: 2000, currency: 'SAR' }), /Rate currency: AED, USD, EUR, INR, CNY or GBP/);
   assert.equal((await one('select currency from vendor_requests where id = $1', [r.id])).currency, 'SAR');
   assert.equal(((await getSettings(admin)).settings as any).extra_currencies.length, 0);
+});
+
+test('9 Dec: per-kg charges are billed on the HIGHEST weight — gross, volumetric (÷ 6000) or chargeable', async () => {
+  const { chargeableKg } = await import('../src/lib/cargoRules');
+  assert.equal(chargeableKg('air', 106, 1.5, null), 250);          // volumetric 1.5 CBM ÷ 6000 = 250 kg > gross 106
+  assert.equal(chargeableKg('air', 900, 1.5, null), 900);          // gross is higher
+  assert.equal(chargeableKg('air', 106, 1.5, 260), 260);           // a higher chargeable weight given on the enquiry
+  assert.equal(chargeableKg('sea_fcl', 106, 1.5, null), 106);      // no volumetric rule by sea
+  assert.equal(chargeableKg('air', null, null, null), null);
+});
+
+async function airReply(body: string) {
+  const x = await reply(body);
+  await q(`update job_files set mode = 'air', gross_weight_kg = 106, volume_cbm = 1.5, chargeable_weight_kg = null where id = $1`, [x.fileId]);
+  return x;
+}
+
+test('9 Dec Connoisseur: the AI took the gross 106 kg — the CRM bills the chargeable 250 kg (both options)', async () => {
+  const { emailId } = await airReply(BODY);
+  const at = (perKg: number) => lines(perKg).map((l) => (l.basis === 'per kg' ? { ...l, quantity: 106 } : l));
+  answer = { ...AI, total: undefined, charges: at(1.85), options: [{ ...AI.options[0], total: undefined, charges: at(1.85) }, { ...AI.options[1], total: undefined, charges: at(1.55) }] };
+  const s: any = (await readQuote(cora, emailId)).suggestion;
+  assert.deepEqual(s.answers.options.map((o: any) => [o.quoted_cost, o.charges[0].quantity, o.note]), [[600.5, 250, null], [525.5, 250, null]]);   // 1.85 × 250 + 138, 1.55 × 250 + 138
+});
+
+test('9 Dec A.J Worldwide: the AI put the line total 725 as the per-kg amount — the written rate 2.90 is taken back; total 750 matches', async () => {
+  const { emailId } = await airReply(`AIR EXPORT QUOTATION  Quote #: UKAE26120542  POL: LHR-Heathrow  POD: SHJ-Sharjah
+Gross Weight 106.00 kg  Vol Wt 250.00 kg  Volume 1.500 m3  Chargeable Wt 250.00 kg
+ETIHAD AIRWAYS (EY)
+Air Freight (Inclusive of EXW) | Rate: £2.900 / kg × 250.00 kg   725.00
+Export Declaration   25.00
+Total   £ 750.00`);
+  answer = { has_rate: true, total: 750, currency: 'GBP', carrier: 'Etihad Airways', charges: [
+    { section: 'freight', description: 'Air freight (inclusive of EXW)', basis: 'per kg', quantity: 250, amount: 725, currency: 'GBP' },
+    { section: 'origin', description: 'Export declaration', basis: 'per shipment', quantity: 1, amount: 25, currency: 'GBP' }] };
+  const a: any = (await readQuote(cora, emailId)).suggestion.answers;
+  assert.deepEqual([a.quoted_cost, a.note, a.charges.length, a.charges[0].amount, a.charges[0].quantity], [750, null, 2, 2.9, 250]);
 });

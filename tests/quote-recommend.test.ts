@@ -41,7 +41,7 @@ before(async () => {
   setAiNetwork((async (_u: any, init: any) => { calls++; sent = JSON.parse(init.body); return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'recommend_vendor', input: answer }] }), { status: 200 }); }) as typeof fetch);
 });
 
-test('quotation lines keep where a vendor cost came from (amount, currency, rate, split-ups / all-in); a typed cost drops it', async () => {
+test('quotation lines keep where an agent cost came from (amount, currency, rate, split-ups / all-in); a typed cost drops it', async () => {
   const x = await qt.createQuotation(coord, { customer_id: (await one('select customer_id from job_files where id = $1', [fileId])).customer_id, service_type: 'sea_fcl', job_file_id: fileId, currency: 'AED',
     lines: [
       { description: 'Ocean freight', charge_unit: 'container', quantity: '1', cost_rate: '14414.56', cost_original: '3925.00', cost_currency: 'USD', cost_fx: '3.6725', rate_mode: 'split', vendor_request_id: rA, margin_type: 'percent', margin_value: '10' },
@@ -49,7 +49,7 @@ test('quotation lines keep where a vendor cost came from (amount, currency, rate
     ] });
   const d: any = await qt.getQuotation(coord, x.id);
   assert.deepEqual([d.lines[0].cost_currency, d.lines[0].cost_original, d.lines[0].cost_fx, d.lines[0].rate_mode], ['USD', '3925.00', '3.672500', 'split']);
-  assert.deepEqual([d.lines[1].cost_currency, d.lines[1].cost_fx, d.lines[1].rate_mode], [null, null, 'split'], 'cost typed by hand (300 ≠ 75 × 3.6725): no longer the vendor amount × rate');
+  assert.deepEqual([d.lines[1].cost_currency, d.lines[1].cost_fx, d.lines[1].rate_mode], [null, null, 'split'], 'cost typed by hand (300 ≠ 75 × 3.6725): no longer the agent amount × rate');
   await assert.rejects(qt.createQuotation(coord, { customer_id: d.customer_id, service_type: 'sea_fcl', job_file_id: fileId,
     lines: [{ description: 'x', charge_unit: 'shipment', quantity: '1', cost_rate: '1', cost_original: '1', cost_currency: 'USD', cost_fx: '-2', sell_rate: '2' }] }), /exchange rate/);
   // the vendor rates on the quotation bring their charge lines (for split-ups)
@@ -80,7 +80,7 @@ test('the AI recommendation: AED totals and the expired rate worked out here; co
   assert.equal((await qt.vendorRatesFor(fileId)).find((x: any) => x.id === rA).ai_recommended, true);
 });
 
-test('mismatches: email the vendor (to its people) → asked; solved internally needs a note; all in the history', async () => {
+test('mismatches: email the agent (to its people) → asked; solved internally needs a note; all in the history', async () => {
   const box: any = await recommendBox(coord, fileId);
   const iv = box.issues.find((i: any) => i.target === 'vendor'), ic = box.issues.find((i: any) => i.target === 'customer');
   const d: any = await emailDraft(coord, { kind: 'clarify_vendor', id: iv.id });

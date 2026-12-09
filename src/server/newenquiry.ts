@@ -41,7 +41,7 @@ const CLASSIFY = {
   description: 'Say what kind of email this is for a freight forwarder.',
   input_schema: { type: 'object', properties: {
     kind: { type: 'string', enum: ['new_enquiry', 'reply', 'other'],
-      description: 'new_enquiry: someone asks us for a rate, a quotation, "the best rate", or to move / clear / deliver / store a new shipment — also when the details are only in an attached sheet or file ("please find attached, kindly quote"). reply: about a shipment, quote, booking or invoice already going on (mentions a reference, booking, BL, invoice). other: anything else (newsletters, adverts, greetings, rate sheets or offers that vendors send us, personal, system mails, spam).' },
+      description: 'new_enquiry: someone asks us for a rate, a quotation, "the best rate", or to move / clear / deliver / store a new shipment — also when the details are only in an attached sheet or file ("please find attached, kindly quote"). reply: about a shipment, quote, booking or invoice already going on (mentions a reference, booking, BL, invoice). other: anything else (newsletters, adverts, greetings, rate sheets or offers that agents send us, personal, system mails, spam).' },
     summary: { type: 'string', description: 'One short line of what they want, e.g. "2x40HC Hamburg to Jebel Ali, FOB, ready 25 Nov". Empty for other.' },
   }, required: ['kind', 'summary'] },
 };

@@ -33,7 +33,7 @@ let file = '';
 test('the template has the four sheets, the Read me and the salesmen list', async () => {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await template(cm) as any);
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Customers', 'Customer contacts', 'Vendors', 'Vendor coverage', 'Vendor teams']);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Customers', 'Customer contacts', 'Agents', 'Agent coverage', 'Agent teams']);
   const lists = wb.getWorksheet('Lists')!;
   assert.ok([2, 3, 4].map((r) => lists.getCell(r, 1).value).includes('samsales@x.ae'));
   await assert.rejects(template(await mkUser(admin, 'Mo Messenger', 'messenger', 'messengers', { mobile: '0501112233' })), (e: any) => e.code === 'FORBIDDEN');
@@ -55,19 +55,19 @@ test('check: row by row, nothing saved', async () => {
       ['Nobody Ltd', 'X', null, null, 'x@nobody.ae', null, null, null],
       ['Eta Trading', 'Odd', null, null, 'odd@eta.ae', 'Maybe', null, null],
     ],
-    Vendors: [
+    Agents: [
       ['Hamburg Logistics', 'Overseas agent', null, 'Hans', '+49 40 123456', 'rates@hamlog.example', null, null],
       ['msc', 'Shipping line', null, 'Desk', null, null, 'Geneva', null],                                    // already there (any case)
       ['Weird Co', 'Spaceship', null, null, null, null, null, null],
     ],
-    'Vendor coverage': [
+    'Agent coverage': [
       ['Hamburg Logistics', 'Port', 'DEHAM', 'FCL, LCL', 'Origin', 'Preferred', null],
       ['Hamburg Logistics', 'Country', 'Germany', null, null, null, null],
       ['Hamburg Logistics', 'Region', 'North Europe', 'Air', 'Both', 'Backup', null],
       ['Hamburg Logistics', 'Port', 'ZZZZZ', null, null, null, null],
       ['Unknown Agent', 'Country', 'France', null, null, null, null],
     ],
-    'Vendor teams': [
+    'Agent teams': [
       ['Hamburg Logistics', 'Sea FCL team', 'FCL@hamlog.example', 'fcl2@hamlog.example, boss@hamlog.example', 'Jan', '+49 40 1', 'FCL', 'Import, Cross trade', null],
       ['Hamburg Logistics', 'Air team', 'not-an-email', null, null, null, 'Air', null, null],
       ['Hamburg Logistics', 'Odd team', 'odd@hamlog.example', null, null, null, null, 'Sideways', null],
@@ -85,12 +85,12 @@ test('check: row by row, nothing saved', async () => {
   assert.equal(row(r, 'Customer contacts', 'Old Info').status, 'new', 'the main email is not a contact yet');
   assert.match(row(r, 'Customer contacts', 'X (Nobody').note, /not in the Customers sheet/);
   assert.match(row(r, 'Customer contacts', 'Odd').note, /Yes or No/);
-  assert.equal(row(r, 'Vendors', 'MSC').status, 'exists');
-  assert.match(row(r, 'Vendors', 'Weird Co').note, /not in the list/);
-  assert.match(row(r, 'Vendor coverage', 'Hamburg Logistics: ZZZZZ').note, /not found/);
-  assert.match(row(r, 'Vendor coverage', 'Unknown Agent').note, /not in the Vendors sheet/);
-  assert.match(row(r, 'Vendor teams', 'Hamburg Logistics: Air team').note, /Email/);
-  assert.match(row(r, 'Vendor teams', 'Hamburg Logistics: Odd team').note, /Direction "sideways"/);
+  assert.equal(row(r, 'Agents', 'MSC').status, 'exists');
+  assert.match(row(r, 'Agents', 'Weird Co').note, /not in the list/);
+  assert.match(row(r, 'Agent coverage', 'Hamburg Logistics: ZZZZZ').note, /not found/);
+  assert.match(row(r, 'Agent coverage', 'Unknown Agent').note, /not in the Agents sheet/);
+  assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Air team').note, /Email/);
+  assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Odd team').note, /Direction "sideways"/);
   assert.deepEqual(r.summary, { new: 9, exists: 2, problems: 10 });
   assert.equal(await one(`select 1 from customers where name = 'Eta Trading'`), null, 'nothing saved by Check');
 });
@@ -121,7 +121,7 @@ test('the same file again: no duplicates at all', async () => {
   const before = await n();
   const r: any = await bulkUpload(cm, { file }, true);
   assert.equal(r.summary.new, 0);
-  assert.match(row(r, 'Vendor teams', 'Hamburg Logistics: Sea FCL team').note, /Already there — updated/);
+  assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Sea FCL team').note, /Already there — updated/);
   assert.deepEqual(await n(), before);
 });
 

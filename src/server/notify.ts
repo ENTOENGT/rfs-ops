@@ -26,9 +26,9 @@ export const EVENTS: [string, string][] = [
   ['eta_soon', 'Arriving in 2 days'], ['eta_changed', 'ETA changed'], ['cutoff_soon', 'Cut-off tomorrow'], ['bl_draft_late', 'BL draft not received'],
   // 1 Dec (commit 4): BL release, shipment changes, pre-alert check and vendor invoice, documents
   ['bl_release', 'BL release method confirmed'], ['bl_release_late', 'BL release method not confirmed'], ['shipment_change', 'Shipment change from an email'],
-  ['prealert_check', 'Pre-alert checked by AI'], ['invoice_difference', 'Vendor invoice differs from the agreed rate'], ['document_saved', 'Document saved from an email'],
+  ['prealert_check', 'Pre-alert checked by AI'], ['invoice_difference', 'Agent invoice differs from the agreed rate'], ['document_saved', 'Document saved from an email'],
   // 6 Dec: a better vendor rate after the customer gave a target — quote the target, not lower
-  ['quote_target', 'Better vendor rate — quote the customer\'s target'],
+  ['quote_target', 'Better agent rate — quote the customer\'s target'],
   // 7 Dec (point 12): emails as they arrive (customer and agent apart), what the AI found in them, stage moves, revisions
   ['customer_email', 'Customer email received'], ['agent_email', 'Agent email received'], ['agent_rate_read', 'Agent rate found in an email (check and save)'],
   ['agent_query', 'Agent asks for information'], ['customer_info', 'Customer sent missing information'], ['stage_changed', 'Enquiry moved to another stage'],

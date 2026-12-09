@@ -116,7 +116,7 @@ test('Customers: country, city, type, salesman, active — together, with the se
   assert.deepEqual(await names({ city: "x%' or 1=1 --" }), [], 'what is typed is only text');
 });
 
-test('Vendors: by country (based there or covering it), mode, preferred, type', async () => {
+test('Agents: by country (based there or covering it), mode, preferred, type', async () => {
   const v1 = (await createMaster(admin, 'vendors', { name: 'Shanghai Agent', vendor_type: 'overseas_agent', email: 'a@sh.cn', country_code: 'CN', city: 'Shanghai' })).id;
   const v2 = (await createMaster(admin, 'vendors', { name: 'HK Agent', vendor_type: 'overseas_agent', email: 'a@hk.com', country_code: 'HK', city: 'Hong Kong' })).id;
   await createMaster(admin, 'vendors', { name: 'Gulf Line', vendor_type: 'shipping_line', email: 'a@gl.ae', country_code: 'AE' });

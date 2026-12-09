@@ -73,7 +73,7 @@ export const MODULES: NavModule[] = [
   { key: 'operations', label: 'Operations', icon: 'anchor', items: [
     { href: '/job-files', label: 'Job Files', perm: ['jobfiles.view_all', 'jobfiles.view_department', 'jobfiles.view_handed_over', 'jobfiles.edit'] },
     { href: '/job-files?view=team_queue', label: 'My team\'s queue', perm: ['jobfiles.view_all', 'jobfiles.view_department', 'jobfiles.view_handed_over', 'jobfiles.edit'] },
-    { href: '/vendor-requests', label: 'Vendor requests', perm: ['vendors.requests', 'vendors.manage'] },
+    { href: '/vendor-requests', label: 'Agent requests', perm: ['vendors.requests', 'vendors.manage'] },
     { href: '/pro', label: 'PRO clearance', perm: ['pro.view_all', 'pro.view_department', 'pro.create', 'pro.update', 'pro.assign'], section: 'Services' },
     { href: '/runs', label: 'Messenger runs', perm: ['runs.view_all', 'runs.view_department', 'runs.create', 'runs.update_status'], section: 'Services' }],
     paths: ['/job-files', '/vendor-requests', '/pro', '/runs', '/cases'] },
@@ -103,7 +103,7 @@ export const MODULES: NavModule[] = [
     { href: '/roles', label: 'Roles & permissions', perm: ['roles.manage', 'roles.manage_department'] },
     { href: '/settings', label: 'Settings', perm: 'settings.manage' },
     { href: '/customers', label: 'Customers', perm: ['jobs.view', 'customers.manage', 'customers.create', 'customers.edit', 'customers.delete'], section: 'Master data' },
-    { href: '/vendors', label: 'Vendors', perm: ['vendors.manage', 'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.delete'], section: 'Master data' },
+    { href: '/vendors', label: 'Agents', perm: ['vendors.manage', 'vendors.view', 'vendors.create', 'vendors.edit', 'vendors.delete'], section: 'Master data' },
     { href: '/bulk-upload', label: 'Bulk upload', perm: ['customers.manage', 'vendors.manage'], section: 'Master data' }], paths: ['/users', '/roles', '/settings', '/customers', '/vendors', '/bulk-upload'] },
 ];
 // shipment records opened from these modules stay under the module they were opened from

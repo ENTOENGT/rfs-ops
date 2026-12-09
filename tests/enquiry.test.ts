@@ -44,7 +44,7 @@ test('1. The enquiry opens the shipment record with its Enquiry Ref — the Job 
   await rejects(setJobFileStatus(mgr, fileId, { status: 'open' }), 'JOB_FILE_ENQUIRY');
 });
 
-test('2. Ask the vendor for a rate on the same Job No.; the rate (cost) is visible only to cost viewers', async () => {
+test('2. Ask the agent for a rate on the same Job No.; the rate (cost) is visible only to cost viewers', async () => {
   const r = await vr.createVendorRequest(sales, { vendor_id: vendor, service: 'rate', job_no: enqRef.toLowerCase(), description: 'Rate for 2x40HC Shanghai → Jebel Ali', needed_by: D(2) });
   rateId = r.id;
   await vr.vendorRequestAction(sales, rateId, { status: 'quoted', quoted_cost: '1000', vendor_reference: 'MSC-Q-55', rate_valid_until: D(20) });
@@ -55,11 +55,11 @@ test('2. Ask the vendor for a rate on the same Job No.; the rate (cost) is visib
   assert.equal(t.quotations, null, 'no quotations for transport');
   const noCost = await mkUser(admin, 'Clerk', 'customer_service');
   const n = await getJobFile(noCost, fileId).catch(() => null);
-  if (n?.vendor_requests) assert.ok(n.vendor_requests.every((x: any) => x.quoted_cost === undefined), 'no vendor cost without cost view');
+  if (n?.vendor_requests) assert.ok(n.vendor_requests.every((x: any) => x.quoted_cost === undefined), 'no agent cost without cost view');
 });
 
 let q1: string, q2: string;
-test('3. The quotation is made on the same Job No., with the vendor rate as its cost line and the margin on top', async () => {
+test('3. The quotation is made on the same Job No., with the agent rate as its cost line and the margin on top', async () => {
   const g = await getJobFile(sales, fileId);
   const line = { description: 'Ocean freight (MSC)', charge_unit: 'shipment', quantity: '1', cost_rate: g.vendor_requests[0].quoted_cost,
     margin_type: 'percent', margin_value: '20', vendor_request_id: rateId };
@@ -73,7 +73,7 @@ test('3. The quotation is made on the same Job No., with the vendor rate as its 
   const d = await qt.getQuotation(sales, q1);
   assert.equal(d.job_no, null); assert.equal(d.enquiry_ref, enqRef); assert.equal(d.salesman_id, sales.id);
   assert.deepEqual([d.lines[0].cost_rate, d.lines[0].sell_rate, d.lines[0].vendor_request_id], ['1000.00', '1250.00', rateId]);
-  assert.equal(d.vendor_rates.length, 1, 'the Job No.\'s vendor rates are offered when editing');
+  assert.equal(d.vendor_rates.length, 1, 'the Job No.\'s agent rates are offered when editing');
   assert.ok((await getJobFile(sales, fileId)).events.some((e: any) => e.title === `Quotation ${d.quote_no} prepared`));
   // a second option for the same enquiry
   q2 = (await qt.copyQuotation(sales, q1)).id;
@@ -107,7 +107,7 @@ test('5. A rate request is not a service to pay: it never goes to the ERP', asyn
   assert.equal((await erpOverview(fin)).ready_by_type.vendor, 0);
 });
 
-test('6. One rate request to several vendors: compare, lowest marked, warning when a dearer vendor is chosen', async () => {
+test('6. One rate request to several agents: compare, lowest marked, warning when a dearer agent is chosen', async () => {
   const cma = (await createMaster(mgr, 'vendors', { name: 'CMA CGM', vendor_type: 'shipping_line' })).id;
   const mae = (await createMaster(mgr, 'vendors', { name: 'Maersk', vendor_type: 'shipping_line' })).id;
   const one3 = (await createMaster(mgr, 'vendors', { name: 'ONE', vendor_type: 'shipping_line' })).id;
@@ -136,12 +136,12 @@ test('6. One rate request to several vendors: compare, lowest marked, warning wh
   assert.equal(x.warnings.length, 1); assert.match(x.warnings[0], /^"Ocean freight": CMA CGM quoted less/);
   const qd = await qt.getQuotation(sales, x.id);
   assert.equal(qd.rate_warnings.length, 1);
-  assert.ok(qd.events.some((e: any) => e.title === 'Dearer vendor rate used'));
+  assert.ok(qd.events.some((e: any) => e.title === 'Dearer agent rate used'));
   assert.deepEqual(qd.vendor_rates.filter((v: any) => v.lowest).map((v: any) => v.vendor_name), ['CMA CGM']);
   // switch the line to CMA: the message goes away
   const u = await qt.updateQuotation(sales, x.id, { lines: [{ description: 'Ocean freight', charge_unit: 'shipment', quantity: '1', cost_rate: '900', margin_type: 'percent', margin_value: '10', vendor_request_id: cmaR }] });
   assert.deepEqual(u.rate_warnings, []);
   // confirming the dearer vendor anyway is allowed and recorded
   await vr.vendorRequestAction(sales, msc, { status: 'confirmed', vendor_reference: 'MSC-1' });
-  assert.ok((await vr.getVendorRequest(sales, msc)).events.some((e: any) => e.title === 'Chosen although another vendor quoted less'));
+  assert.ok((await vr.getVendorRequest(sales, msc)).events.some((e: any) => e.title === 'Chosen although another agent quoted less'));
 });

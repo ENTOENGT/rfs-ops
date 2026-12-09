@@ -50,7 +50,7 @@ before(async () => {
   setAiNetwork((async () => new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_rate', input: answer }] }), { status: 200 })) as typeof fetch);
 });
 
-test('two options read; one saved on the request, the other becomes option 2 with its own rate (no vendor name for the customer)', async () => {
+test('two options read; one saved on the request, the other becomes option 2 with its own rate (no agent name for the customer)', async () => {
   const { fileId, r, emailId, sam } = await setup();
   answer = TWO;
   const s: any = (await readQuote(cora, emailId)).suggestion;
@@ -73,7 +73,7 @@ test('two options read; one saved on the request, the other becomes option 2 wit
   await q(`update quotations set status = 'approved', approved_at = now() where id = $1`, [id]);
   const c: any = await qt.customerCopy(cora, id, 'pdf');
   assert.deepEqual(c.options.map((o: any) => [o.option_no, o.label, o.total]), [[1, null, '2800.00'], [2, 'CMA CGM via Colombo', '2300.00']]);
-  assert.doesNotMatch(JSON.stringify(c), /Gulf Agents/, 'the vendor is never on the customer copy');
+  assert.doesNotMatch(JSON.stringify(c), /Gulf Agents/, 'the agent is never on the customer copy');
   const d: any = await emailDraft(cora, { kind: 'quotation', id });
   assert.match(d.body, /Option 2 · Jebel Ali → Nhava Sheva · CMA CGM via Colombo/);
 });
@@ -101,7 +101,7 @@ test('options cannot be added once the customer has confirmed; a single offer ha
   assert.equal(((await readQuote(cora, two.emailId)).suggestion as any).answers.options, undefined);
 });
 
-test('26 Nov: two vendors\' freight on one option → each vendor its own option on save; local lines copied; a transporter may stay beside', async () => {
+test('26 Nov: two agents\' freight on one option → each agent its own option on save; local lines copied; a transporter may stay beside', async () => {
   const fileId = (await createJobFile(cora, { customer_id: cust, salesman_id: sam.id, division: 'imports', mode: 'sea_fcl', status: 'enquiry', incoterm: 'FOB',
     port_of_loading: 'Ho Chi Minh City', port_of_discharge: 'Jebel Ali', origin: 'Ho Chi Minh City', destination: 'Dubai', cargo_description: 'Shoes 1x20, 1x40' })).id;
   const patent = (await createMaster(admin, 'vendors', { name: 'Patent International', vendor_type: 'overseas_agent', email: 'p@patent.vn' })).id;
@@ -128,7 +128,7 @@ test('26 Nov: two vendors\' freight on one option → each vendor its own option
   assert.equal((await one('select count(*)::int n from enquiry_routes where job_file_id = $1', [fileId])).n, 2);
 });
 
-test('26 Nov: vendor replies are read by the AI in the background, once; automatic emails are sorted without the AI', async () => {
+test('26 Nov: agent replies are read by the AI in the background, once; automatic emails are sorted without the AI', async () => {
   const { runBackgroundReads } = await import('../src/server/inboxcron');
   const { plainlyOther, inBatches } = await import('../src/server/newenquiry');
   const { emailId } = await setup();
@@ -204,7 +204,7 @@ test('26 Nov: Accept / Reject / Negotiate links in the quotation email — one p
   const info: any = await answerInfo(tokens[1]);
   assert.deepEqual([info.total, info.answer, info.closed], ['1300.00', null, null]);
   assert.match(info.option, /Option 2/);
-  assert.doesNotMatch(JSON.stringify(info), /Busan Two|1000/, 'no vendor, no cost');
+  assert.doesNotMatch(JSON.stringify(info), /Busan Two|1000/, 'no agent, no cost');
   await assert.rejects(answerQuote(tokens[0], { answer: 'rejected' }, '1.2.3.4'), /tell us why/);
   await assert.rejects(answerQuote(tokens[1], { answer: 'negotiate', target_rate: 'cheaper' }, '1.2.3.4'), /target rate/);
   await assert.rejects(answerInfo('not-a-real-link-0123456789abcdef'), (e: any) => e.code === 'LINK_EXPIRED');
@@ -225,7 +225,7 @@ test('26 Nov: Accept / Reject / Negotiate links in the quotation email — one p
   assert.match((await answerInfo(tokens[0])).closed ?? '', /revised/);
 });
 
-test('26 Nov: after the customer approves, the vendor of that rate is asked for space; AI reads "not available"; follow-up and customer emails; nothing changed by itself', async () => {
+test('26 Nov: after the customer approves, the agent of that rate is asked for space; AI reads "not available"; follow-up and customer emails; nothing changed by itself', async () => {
   const av = await import('../src/server/availability');
   const { getJobFile } = await import('../src/server/jobfiles');
   const { emailPrepared } = await import('../src/server/emails');
@@ -245,7 +245,7 @@ test('26 Nov: after the customer approves, the vendor of that rate is asked for 
   const n = await one(`select title from notifications where job_file_id = $1 and event = 'customer_confirmed' order by created_at desc limit 1`, [fileId]);
   assert.match(n.title, /Customer approved Option 2/);
   let g: any = await getJobFile(cora, fileId);
-  assert.equal(g.approved_rate.id, b.id, 'the vendor of the approved option');
+  assert.equal(g.approved_rate.id, b.id, 'the agent of the approved option');
   assert.equal(g.availability, null);
   // the draft to that same vendor: their quote reference, routing and the agreed rate
   const d: any = await emailDraft(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check' });
@@ -275,7 +275,7 @@ test('26 Nov: after the customer approves, the vendor of that rate is asked for 
   assert.match(c2.body, /the originally quoted sailing is currently unavailable/);
   // ask again → confirmed by the person
   await emailPrepared(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check', to: ['k2@klang.my'], subject: d.subject, body: d.body });
-  await assert.rejects(av.availabilityAction(cora, fileId, { result: 'unavailable' }), /what the vendor said/);
+  await assert.rejects(av.availabilityAction(cora, fileId, { result: 'unavailable' }), /what the agent said/);
   g = await av.availabilityAction(cora, fileId, { result: 'confirmed' });
   assert.equal(g.availability.status, 'confirmed');
   assert.equal((await q('select count(*)::int n from availability_checks where job_file_id = $1', [fileId]))[0].n, 2, 'the first check kept as history');
@@ -286,7 +286,7 @@ test('26 Nov: after the customer approves, the vendor of that rate is asked for 
   assert.equal(typeof act.working, 'number');
 });
 
-test('27 Nov: a rate saved without the split-up gets it later; UAE clearance / delivery are never asked of the vendor', async () => {
+test('27 Nov: a rate saved without the split-up gets it later; UAE clearance / delivery are never asked of the agent', async () => {
   const { addSplitUp } = await import('../src/server/quotereader');
   const { quoteGaps } = await import('../src/lib/quoteGaps');
   const { r, emailId } = await setup();

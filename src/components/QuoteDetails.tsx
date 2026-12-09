@@ -35,7 +35,7 @@ export function QuoteDetails({ d, onSaved }: { d: any; onSaved: (r: any) => void
               onChange={(e) => setF({ ...f, [o.key]: { ...(f[o.key] ?? {}), [k]: e.target.value } })} /></label>)}</div>}
         {o.missing.length > 0 && <div className="small" style={{ color: '#B7791F' }}>Missing: {o.missing.join(', ')}</div>}
       </div>)}
-      {f && <><p className="muted small">Empty box = taken from the vendor rate (shown in grey). ETA is worked out from ETD + transit when left empty.
+      {f && <><p className="muted small">Empty box = taken from the agent rate (shown in grey). ETA is worked out from ETD + transit when left empty.
         {d.status !== 'draft' && ' Saving puts the quotation back to draft for approval.'}</p>
         <div className="actions" style={{ justifyContent: 'flex-start' }}><button className="btn" onClick={() => setF(null)}>Cancel</button>
           <button className="btn primary" onClick={save}>Save details</button></div></>}

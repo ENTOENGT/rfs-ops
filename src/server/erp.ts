@@ -16,8 +16,8 @@ import { Actor } from './auth';
 import { ApiError, bad, forbidden, getSetting, notFound, one, q, tx } from './db';
 
 const UUID = /^[0-9a-f-]{36}$/i;
-export const ERP_TYPES: Record<string, string> = { trip: 'Truck trip', pro: 'Customs clearance (PRO)', grn: 'Goods received', dispatch: 'Goods dispatched', vendor: 'Vendor service (cost)' };
-const COLS: [string, string][] = [['external_ref', 'External reference'], ['type', 'Type'], ['date', 'Date'], ['customer', 'Customer / vendor'],
+export const ERP_TYPES: Record<string, string> = { trip: 'Truck trip', pro: 'Customs clearance (PRO)', grn: 'Goods received', dispatch: 'Goods dispatched', vendor: 'Agent service (cost)' };
+const COLS: [string, string][] = [['external_ref', 'External reference'], ['type', 'Type'], ['date', 'Date'], ['customer', 'Customer / agent'],
   ['job_no', 'Job No.'], ['reference', 'Our reference'], ['description', 'Description'], ['quantity', 'Quantity'], ['unit', 'Unit'],
   ['selling_amount', 'Selling amount (ex VAT)'], ['cost_amount', 'Cost amount'], ['currency', 'Currency']];
 const canView = (a: Actor) => a.isSuperAdmin || a.has('erp.view') || a.has('erp.export');

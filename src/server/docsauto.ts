@@ -110,7 +110,7 @@ export async function saveMailDocs(emailId: string) {
   }
   if (saved.length || versions.length) {
     const { jfEvent } = await import('./commercial');
-    await jfEvent(db, null, e.job_file_id, { kind: 'document', title: `Document${saved.length + versions.length > 1 ? 's' : ''} saved from ${vendor ? 'the vendor' : 'the customer'}'s email`, new_value: [...saved, ...versions].join(', ') });
+    await jfEvent(db, null, e.job_file_id, { kind: 'document', title: `Document${saved.length + versions.length > 1 ? 's' : ''} saved from ${vendor ? 'the agent' : 'the customer'}'s email`, new_value: [...saved, ...versions].join(', ') });
     await (await import('./notify')).notifyGroup(db, null, e.job_file_id, 'document_saved', `${[...saved, ...versions].join(', ')} — from ${e.from_name || e.from_addr}`.slice(0, 160)).catch(() => {});
   }
   return { saved: saved.length, versions: versions.length, skipped: got.skipped };
