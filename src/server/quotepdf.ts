@@ -4,11 +4,11 @@
  * exclusions, terms, payment, remarks. Selling only: built from customerCopy(), which never returns cost or margin.
  * Attached by itself when the quotation is emailed from Outlook; also "Download PDF".
  */
-import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFFont, PDFPage, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import { Actor } from './auth';
 import { customerCopy } from './quotations';
 import { LOGO_PNG_B64, LOGO_SIZE } from './brandLogo';
-import { detailText, viaOf } from '../lib/jobfileRules';
+import { detailRows, viaOf } from '../lib/jobfileRules';
 import { ratesText, sectionsOf } from '../lib/quoteView';
 import { one } from './db';
 
@@ -176,6 +176,53 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown, pre
   };
   const subHead = (t: string) => { room(26); y -= 2; page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 19, color: HEAD }); page.drawText(safe(bold, t), { x: M + 6, y: y, size: 9, font: bold, color: NAVY }); y -= 21; };
   let headRow = () => {};
+  // 9 Dec: the option's POL, POD, carrier, transit, free days, ETD, ETA and validity as a small table; the routing on its own row under it
+  const detailTable = (det: any) => {
+    const all = detailRows(det);
+    if (!all.length) return;
+    const routing = all.find(([k]) => k === 'Routing')?.[1], cells = all.filter(([k]) => k !== 'Routing'), TW = W - 2 * M;
+    const cw = cells.length ? TW / cells.length : TW;
+    const vals = cells.map(([, v]) => wrap(bold, v, 8.5, cw - 10));
+    const vh = (cells.length ? Math.max(...vals.map((l) => l.length)) * 11 + 9 : 0);
+    const rl = routing ? wrap(font, routing, 8.5, TW - 70) : [];
+    room(16 + vh + rl.length * 11 + 12);
+    if (cells.length) {
+      page.drawRectangle({ x: M, y: y - 5, width: TW, height: 16, color: HEAD });
+      cells.forEach(([k], i) => page.drawText(k, { x: M + i * cw + 6, y, size: 7.5, font, color: GREY }));
+      y -= 16;
+      vals.forEach((ls, i) => ls.forEach((l, j) => page.drawText(l, { x: M + i * cw + 6, y: y - j * 11, size: 8.5, font: bold, color: BLACK })));
+      y -= vh - 5;
+      page.drawLine({ start: { x: M, y: y + 4 }, end: { x: W - M, y: y + 4 }, thickness: 0.5, color: LINE });
+    }
+    if (rl.length) {
+      y -= 8;
+      page.drawText('Routing', { x: M + 6, y, size: 7.5, font, color: GREY });
+      rl.forEach((l, j) => page.drawText(l, { x: M + 64, y: y - j * 11, size: 8.5, font, color: BLACK }));
+      y -= (rl.length - 1) * 11 + 7;
+      page.drawLine({ start: { x: M, y: y + 1 }, end: { x: W - M, y: y + 1 }, thickness: 0.5, color: LINE });
+    }
+    y -= 12;
+  };
+  // 9 Dec: the customer's Accept / Reject / Negotiate buttons (the same links as in the email) — only on a quotation that is out
+  const live = !preview && !d.stamp && ['approved', 'sent'].includes(d.status);
+  const links = live ? await (await import('./quoteanswers')).answerLinks(id, d.version_no ?? 1, d.options ? d.options.map((o: any) => o.id) : [null]) : {};
+  const answerButtons = (o: any) => {
+    const url = links[o.option_no ? o.id : 'main'];
+    if (!url) return;
+    room(40); y -= 2;
+    page.drawText('Reply to this quotation online:', { x: M, y, size: 8, font, color: GREY }); y -= 22;
+    let x = M;
+    for (const [k, t, col] of [['accepted', 'Accept', rgb(0.133, 0.329, 0.239)], ['rejected', 'Reject', rgb(0.608, 0.173, 0.173)], ['negotiate', 'Negotiate', NAVY]] as const) {
+      const label = `${t}${d.options?.length > 1 ? ` option ${o.option_no}` : ''}`, bw = bold.widthOfTextAtSize(label, 9) + 24;
+      page.drawRectangle({ x, y: y - 6, width: bw, height: 20, color: col });
+      page.drawText(label, { x: x + 12, y, size: 9, font: bold, color: rgb(1, 1, 1) });
+      // a link over the button: opens the answer page in the browser
+      page.node.addAnnot(pdf.context.register(pdf.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [x, y - 6, x + bw, y + 14], Border: [0, 0, 0],
+        A: { Type: 'Action', S: 'URI', URI: PDFString.of(`${url}?a=${k}`) } })));
+      x += bw + 8;
+    }
+    y -= 20;
+  };
   for (const o of tables) {
     if (o.option_no) {
       room(60); y -= 4;
@@ -183,7 +230,7 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown, pre
       if (tag) page.drawText(tag, { x: W - M - bold.widthOfTextAtSize(tag, 8.5), y, size: 8.5, font: bold, color: ACCENT });
       para(`Option ${o.option_no}: ${[o.pol, o.pod].filter(Boolean).join(' to ')}${viaOf(o.details?.routing) ? ` via ${viaOf(o.details?.routing)}` : ''}${o.label ? ` — ${o.label}` : ''}${o.selected ? ' (chosen)' : ''}`, M, W - 2 * M - (tag ? 140 : 0), 10.5, bold, NAVY, 1.3);
       y -= 2; }
-    if (o.details) { const dt = detailText(o.details); if (dt) { para(dt, M, W - 2 * M, 9, font, GREY); y -= 4; } }
+    detailTable(o.details);
     cont = o.option_no ? `Option ${o.option_no} (continued)` : 'Charges (continued)';
     headRow = () => { room(22); page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: NAVY });
       let x = M + 6; for (const col of cols) { const s2 = col.t; page.drawText(s2, { x: col.a === 'r' ? x + col.w - 12 - bold.widthOfTextAtSize(s2, 8.5) : x, y: y, size: 8.5, font: bold, color: rgb(1, 1, 1) }); x += col.w; } y -= 21; };
@@ -217,6 +264,7 @@ export async function quotationPdf(actor: Actor, id: string, pick?: unknown, pre
     cont = '';
     const extra = o.lines.filter((l: any) => l.optional);
     if (extra.length) { subHead('If applicable (not included in the total)'); rows(extra); y -= 6; }
+    answerButtons(o);
     y -= 4;
   }
   if (d.options?.length > 1) para('Please tell us which option you choose.', M, W - 2 * M, 9, font, GREY);

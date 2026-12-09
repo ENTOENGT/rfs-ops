@@ -177,7 +177,11 @@ export async function listQuotations(actor: Actor, p: Record<string, string>) {
   const params: unknown[] = [];
   const add = (v: unknown) => { params.push(v); return `$${params.length}`; };
   let w = `where x.deleted_at is null` + qScope(actor, params);
-  if (p.q?.trim()) w += ` and x.search_text like ${add('%' + p.q.trim().toLowerCase().replace(/[%_\\]/g, '\\$&') + '%')}`;
+  const like = (v: string) => add('%' + v.trim().toLowerCase().replace(/[%_\\]/g, '\\$&') + '%');
+  // 9 Dec: the search also finds the enquiry no. and the Job No.; an enquiry no. filter of its own
+  if (p.q?.trim()) { const k = like(p.q); w += ` and (x.search_text like ${k} or lower(coalesce(f.enquiry_ref, '')) like ${k} or lower(coalesce(f.job_no, '')) like ${k})`; }
+  if (p.enquiry?.trim()) w += ` and lower(coalesce(f.enquiry_ref, '')) like ${like(p.enquiry)}`;
+  if (p.salesman_id) { if (!isUuid(p.salesman_id)) throw bad('Invalid filter'); w += ` and x.salesman_id = ${add(p.salesman_id)}`; }
   if (p.customer_id) { if (!isUuid(p.customer_id)) throw bad('Invalid filter'); w += ` and x.customer_id = ${add(p.customer_id)}`; }
   if (p.status === 'expired') w += ` and x.status in ('approved','sent') and x.valid_until < ${add(today())}`;
   else if (p.status === 'open') w += ` and x.status in ('draft','pending_approval','approved','sent')`;

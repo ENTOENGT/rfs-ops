@@ -144,7 +144,7 @@ test('a rate via a transhipment port: the quotation page, customer copy and PDF 
     const f = join(mkdtempSync(join(tmpdir(), 'via-')), 'q.pdf'); writeFileSync(f, (await quotationPdf(cora, via)).bytes);
     const txt = execFileSync('pdftotext', ['-layout', f, '-']).toString();
     assert.match(txt, /Mumbai to Dubai via Colombo/, 'route line');
-    assert.match(txt, /Routing: Via Colombo/);
+    assert.match(txt, /Routing\s+Via Colombo/);   // 9 Dec: the routing has its own row in the details table
     assert.ok((txt.match(/via Colombo/g) ?? []).length >= 2, 'the route drawing names the via port too');
   }
   const direct: any = await qt.customerCopy(cora, await make('Direct'));

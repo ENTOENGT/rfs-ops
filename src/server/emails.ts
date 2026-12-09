@@ -19,7 +19,7 @@ import { getQuotation } from './quotations';
 import { getJobFile, loadFile, event, canEdit } from './jobfiles';
 import { getCase } from './cases';
 import { fileStore } from './storage';
-import { label, MODES, DIRECTIONS, detailText } from '../lib/jobfileRules';
+import { label, MODES, DIRECTIONS, detailText, detailRows } from '../lib/jobfileRules';
 import { EMAIL_TEMPLATES, fillTemplate } from '../lib/templateRules';
 import { partiesMissing } from '../lib/commercialRules';
 import { pickEmailTemplate } from './templates';
@@ -389,7 +389,8 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
   const multi = allOpts.length > 1;                      // several options on the quotation, even when only one goes out
   const optName = (o: any) => `${routeLabel(o)}${o.revised ? ` (revised in revision ${d.version_no - 1})` : ''}`;
   // 26 Nov: each option's POL, POD, line, transit, free days, ETD, ETA and validity under its heading
-  const det = (o?: any) => detailText(multi ? d.details.find((x: any) => x.key === o.id) : d.details[0]);
+  const detOf = (o?: any) => (multi ? d.details.find((x: any) => x.key === o.id) : d.details[0]);
+  const det = (o?: any) => detailText(detOf(o));
   // 26 Nov: Accept / Reject / Negotiate for each option — a link the customer opens without signing in
   const { answerLinks } = await import('./quoteanswers');
   const links = await answerLinks(d.id, d.version_no ?? 1, multi ? opts.map((o) => o.id) : [null]);   // only the options that go out
@@ -417,10 +418,20 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
     + t.by_currency.map((b) => `<tr><td colspan="4" style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f">${totalLabel}${t.by_currency.length > 1 ? ` in ${b.currency}` : ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700;color:#1e3a5f;white-space:nowrap">${money(b.amount, b.currency)}</td></tr>`).join('')
     + (t.consolidated ? `<tr><td colspan="4" style="padding:2px 10px 8px;text-align:right;color:#6b7280;font-size:12px">All in ${t.consolidated.currency} at ${esc(ratesText(t))}</td><td style="padding:2px 10px 8px;text-align:right;color:#6b7280;font-size:12px;white-space:nowrap">${money(t.consolidated.amount, t.consolidated.currency)}</td></tr>` : '')
     + (ls.some((l: any) => l.optional) ? sub('If applicable (not included in the total)') + ls.filter((l: any) => l.optional).map(row).join('') : '') + `</table>`;
-  const detHtml = (t: string) => (t ? `<p style="margin:2px 0 4px;color:#4b5563;font-size:12px">${esc(t)}</p>` : '');
+  // 9 Dec: the details as a small table — labels over values, the routing on its own row
+  const detHtml = (o?: any) => {
+    const all = detailRows(detOf(o)), routing = all.find(([k]) => k === 'Routing')?.[1], cells = all.filter(([k]) => k !== 'Routing');
+    if (!all.length) return '';
+    const td = 'padding:5px 8px;font-family:Arial,sans-serif;vertical-align:top';
+    return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:4px 0 8px;width:100%;max-width:640px;border:1px solid #e2e8f0">`
+      + (cells.length ? `<tr style="background:#eef2f7">${cells.map(([k]) => `<td style="${td};font-size:11px;color:#6b7280">${esc(k)}</td>`).join('')}</tr>`
+        + `<tr>${cells.map(([, v]) => `<td style="${td};font-size:12.5px;font-weight:600;color:#111827">${esc(v)}</td>`).join('')}</tr>` : '')
+      + (routing ? `<tr><td colspan="${Math.max(cells.length, 1)}" style="${td};font-size:12.5px;border-top:1px solid #e2e8f0"><span style="color:#6b7280;font-size:11px">Routing&nbsp;&nbsp;</span>${esc(routing)}</td></tr>` : '')
+      + `</table>`;
+  };
   const vatHtml = `<p style="margin:2px 0 12px;color:#1e3a5f;font-size:12px;font-weight:600">${esc(vat)}</p>`;
-  const html = (multi ? opts.map((o) => `<p style="margin:10px 0 2px;font-weight:600">${esc(optName(o))}</p>${detHtml(det(o))}${table(d.lines.filter((l: any) => l.route_id === o.id), `Option ${o.option_no} total (excluding VAT)`, T(o.id))}${answerHtml(o)}`).join('')
-    : detHtml(det()) + table(d.lines, 'Total (excluding VAT)', T(undefined)) + answerHtml()) + vatHtml;
+  const html = (multi ? opts.map((o) => `<p style="margin:10px 0 2px;font-weight:600">${esc(optName(o))}</p>${detHtml(o)}${table(d.lines.filter((l: any) => l.route_id === o.id), `Option ${o.option_no} total (excluding VAT)`, T(o.id))}${answerHtml(o)}`).join('')
+    : detHtml() + table(d.lines, 'Total (excluding VAT)', T(undefined)) + answerHtml()) + vatHtml;
   const gaps = d.details.filter((x: any) => x.missing.length).map((x: any) => `${x.option_no && multi ? `Option ${x.option_no}: ` : ''}${x.missing.join(', ')}`);
   t.missing = [...(t.missing ?? []), ...gaps];
   const blocks = [{ text: `Charges:\n${vals.Charges}\nTotal: ${vals.Total} (excluding VAT)`, html }, { text: String(vals.Charges), html }];

@@ -72,15 +72,27 @@ export function milestonePlan(direction: string, mode: string, needs: { clearanc
 
 /** 7 Dec: the transhipment port from the routing ("Via Colombo", "via Singapore and Colombo" → the port names); null when direct. */
 export function viaOf(routing: unknown): string | null {
-  const m = /\bvia\s+(.+)$/i.exec(String(routing ?? '').trim());
-  return m ? m[1].replace(/[.;]+$/, '').trim().slice(0, 80) || null : null;
+  const s = String(routing ?? '').trim();
+  const m = /\bvia\s+(.+)$/i.exec(s);
+  if (m) return m[1].replace(/[.;]+$/, '').trim().slice(0, 80) || null;
+  // 9 Dec: a chain of stops — "MAD – AUH (EY102, air) – DXB (road feeder)", "Madrid to Abu Dhabi to Dubai", "MAD-AUH-DXB":
+  // the stops between the first and the last (flight numbers and notes in brackets left out)
+  const plain = s.replace(/\([^)]*\)/g, ' ');
+  const parts = (/^\s*[A-Z]{3}(\s*-\s*[A-Z]{3})+\s*$/.test(plain) ? plain.split('-') : plain.split(/\s[–—-]\s|→|>|\s+to\s+/i))
+    .map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return parts.length > 2 ? parts.slice(1, -1).join(' and ').slice(0, 80) : null;
 }
 /** 26 Nov: one line of an option's shipment details for the customer (PDF, print, Excel, email). Empty values are left out. */
 export function detailText(d: any): string {
-  if (!d) return '';
+  return detailRows(d).map(([k, v]) => `${k}: ${v}`).join(' · ');
+}
+/** 9 Dec: the same details as label / value pairs, for the table on the PDF and in the email ("Line" is now "Carrier"). */
+export function detailRows(d: any): [string, string][] {
+  if (!d) return [];
   const day = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? new Date(`${s}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : s);
   const has = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
-  return ([['POL', d.pol], ['POD', d.pod], ['Line', d.line], ['Routing', d.routing], ['Transit', has(d.transit_days) ? `${d.transit_days} days` : null],
+  const days = (n: unknown) => `${n} day${Number(n) === 1 ? '' : 's'}`;
+  return ([['POL', d.pol], ['POD', d.pod], ['Carrier', d.line], ['Routing', d.routing], ['Transit', has(d.transit_days) ? days(d.transit_days) : null],
     ['Free days', d.free_days], ['ETD', has(d.etd) ? day(d.etd) : null], ['ETA', has(d.eta) ? day(d.eta) : null], ['Valid until', has(d.valid_until) ? day(d.valid_until) : null]] as [string, unknown][])
-    .filter(([, v]) => has(v)).map(([k, v]) => `${k}: ${v}`).join(' · ');
+    .filter(([, v]) => has(v)).map(([k, v]) => [k, String(v)]);
 }

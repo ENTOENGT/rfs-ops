@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { Fragment, useEffect, useState } from 'react';
 import { api, fmtDate, fmtMoney } from '@/components/api';
-import { detailText, viaOf } from '@/lib/jobfileRules';
+import { detailRows, viaOf } from '@/lib/jobfileRules';
 import { ratesText, sectionsOf } from '@/lib/quoteView';
 
 /**
@@ -70,7 +70,12 @@ export default function QuotePrint({ params }: { params: { id: string } }) {
         {(d.options ?? [{ option_no: null, lines: d.lines, total: d.total, totals: d.totals, details: d.details }]).map((o: any) => <div key={o.option_no ?? 'all'} style={{ marginBottom: 14 }}>
           {o.option_no && <h3 style={{ margin: '10px 0 4px', fontSize: 14 }}>Option {o.option_no}: {[o.pol, o.pod].filter(Boolean).join(' → ')}{viaOf(o.details?.routing) && ` via ${viaOf(o.details?.routing)}`}{o.label ? ` — ${o.label}` : ''}{o.selected ? ' (chosen)' : ''}
             {o.revised && d.revision && <span className="qp-rev"> · revised in revision {d.revision.no}</span>}</h3>}
-          {detailText(o.details) && <p className="qp-note" style={{ margin: '0 0 6px' }}>{detailText(o.details)}</p>}
+          {/* 9 Dec: the details as a small table, the routing on its own row (same as the PDF and the email) */}
+          {(() => { const all = detailRows(o.details), routing = all.find(([k]) => k === 'Routing')?.[1], cells = all.filter(([k]) => k !== 'Routing');
+            return all.length > 0 && <table className="qp-lines" style={{ marginBottom: 8 }}>
+              {cells.length > 0 && <thead><tr>{cells.map(([k]) => <th key={k} style={{ fontWeight: 500 }}>{k}</th>)}</tr></thead>}
+              <tbody>{cells.length > 0 && <tr>{cells.map(([k, v]) => <td key={k}><b>{v}</b></td>)}</tr>}
+                {routing && <tr><td colSpan={Math.max(cells.length, 1)}><span className="qp-note">Routing </span>{routing}</td></tr>}</tbody></table>; })()}
           <table className="qp-lines">
             <thead><tr><th>Description</th><th>Charged</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Amount</th></tr></thead>
             {/* migration 044: our local charges under their own heading; "if applicable" lines after the total, not counted */}

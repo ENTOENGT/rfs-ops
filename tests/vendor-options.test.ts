@@ -175,8 +175,8 @@ test('26 Nov: each option shows POL, POD, line, transit, free days, ETD, ETA and
   assert.equal(c.options[1].details.line, 'ONE (via Singapore)');
   assert.equal(c.options[0].details.key, undefined);
   const d: any = await emailDraft(cora, { kind: 'quotation', id });
-  assert.match(d.body, /POL: Ningbo · POD: Jebel Ali · Line: COSCO · Transit: 20 days · Free days: 14 · ETD: 1 Dec 2026 · ETA: 21 Dec 2026/);
-  assert.match(d.blocks[0].html, /Line: ONE \(via Singapore\)/);
+  assert.match(d.body, /POL: Ningbo · POD: Jebel Ali · Carrier: COSCO · Transit: 20 days · Free days: 14 · ETD: 1 Dec 2026 · ETA: 21 Dec 2026/);
+  assert.match(d.blocks[0].html, />Carrier<\/td>[\s\S]*?>ONE \(via Singapore\)<\/td>/);   // 9 Dec: a details table
   assert.ok(!d.missing.some((m: string) => /Option/.test(m)), 'nothing missing now');
   const { quotationPdf } = await import('../src/server/quotepdf');
   assert.ok((await quotationPdf(cora, id)).bytes.length > 1000);

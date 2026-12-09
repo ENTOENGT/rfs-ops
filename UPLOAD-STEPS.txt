@@ -1,16 +1,15 @@
-RFS CRM - updates 16 + 17 together
-16: per-kg charges on the highest weight; a line total read as a rate is corrected; Save asks when amounts don't add up
-17: "Vendor" is now "Agent" everywhere on screen
+RFS CRM - update 18
+Quotation details as a table (Carrier, Routing row) on the PDF, email and print page;
+Accept / Reject / Negotiate buttons on the PDF too; "via" shown for routings like MAD - AUH - DXB;
+Quotations list: Enquiry No. column, search by enquiry / Job No., Enquiry no. and Salesman filters.
 
-Before you start: update 15 must already be uploaded (you have done this).
+Before you start: update 17 must already be uploaded (you have done this).
 No SQL this time.
 
 1. GitHub > rfs-ops > Add file > Upload files:
    drag in the folders "src" and "tests" from this zip.
-2. Commit message: "Updates 16-17". Commit directly to main.
+2. Commit message: "Update 18". Commit directly to main.
 3. Wait for Netlify to finish the deploy (about 3-5 minutes).
 4. Check:
-   - Menu: "Vendors" now reads "Agents", "Vendor requests" reads "Agent requests".
-   - A.J Worldwide (VR-1009): 2.90 per kg x 250 kg = 725 + 25 = GBP 750, no warning.
-   - Connoisseur (VR-1010): Etihad GBP 600.50, Oman Air GBP 525.50 (250 kg).
-     If you already pressed "Save rate" on one of them, correct that rate on the rate request.
+   - Quotations list: Enquiry No. column; type an enquiry no. in Search.
+   - Download PDF of an approved quotation: details table, "via AUH" on the route drawing, Accept / Reject / Negotiate.
