@@ -1,17 +1,7 @@
-RFS CRM - Updates 21, 22, 23 and 24 together (upload after update 20)
+RFS CRM - Update 25 (upload after update 24)
 
-1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run.
-   It only adds columns, tables and one permission. Safe to run twice.
-2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
-3. Wait for the Netlify deploy (3-5 minutes).
-
-Quick checks after the deploy:
-- Customers / Agents > Contacts: Salute, Designation, Office phone, Mobile, Email.
-- Bulk upload > Download template: "Customer contacts" and "Agent contacts" sheets.
-- Users > a Salesman: "Main Coordinator" plus "Other Coordinators".
-- A quotation: the customer total is a whole number (3,125.40 shows 3,125.00).
-- Email the agent: the quotation PDF is never in the files list.
-- Confirm a quotation: no email goes to the customer by itself.
-- Rates > Agent rates by port (Super Admin). To give it to a user:
-  Users > the user > "Exceptions to the role" >
-  "Agent rate library: see every agent rate by port, across all enquiries" > Always allow > Save.
+No SQL this time.
+1. GitHub > rfs-ops > Upload files: drag in the src and tests folders. One commit.
+2. Wait for the Netlify deploy (3-5 minutes).
+3. Check: Bulk upload has two buttons, "Customers template" and "Agents template".
+   The contact person is on the same row as the customer / agent.

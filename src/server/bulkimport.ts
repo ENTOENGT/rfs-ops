@@ -1,6 +1,7 @@
 /**
- * Bulk upload of customers and vendors from the Excel template (four sheets: Customers, Customer contacts, Vendors,
- * Vendor coverage). Two steps with the same rules: "Check" reads the file and says, row by row, what would happen
+ * Bulk upload of customers and agents from the Excel template (Customers, Agents, Agent coverage, Agent teams).
+ * 9 Dec: a customer's (an agent's) contacts are on the same sheet — more contacts = more rows with the same name.
+ * Files made with the older template (separate "Customer contacts" / "Agent contacts" sheets) still upload. Two steps with the same rules: "Check" reads the file and says, row by row, what would happen
  * (new / already there / problem) without saving anything; "Import" saves the good rows in one go.
  *
  * Never a duplicate: a customer or vendor whose name (or customer code) already exists is matched, not created again —
@@ -19,11 +20,14 @@ export const MAX_ROWS = 1000;
 const SHEETS = { customers: 'Customers', contacts: 'Customer contacts', vendors: 'Agents', agentContacts: 'Agent contacts', coverage: 'Agent coverage', teams: 'Agent teams' } as const;
 // 9 Dec: contacts as in the old system's Party Maintenance — Salute, Name, Designation, Office phone, Mobile, Email (no fax)
 const SALUTE_COL = 'Salute (Mr / Ms / Mrs / Dr)';
+// 9 Dec: one sheet for a customer and its contacts (people would not fill a second sheet) — same for agents
+const CONTACT_COLS = [SALUTE_COL, 'Contact name', 'Designation', 'Office phone', 'Mobile', 'Contact email'];
 const COLS = {
-  customers: ['Customer name*', 'Code', 'TRN', 'Main salesman (email)', 'Other salesmen (emails, commas)', 'Email', 'Contact person', 'Contact number', 'Address', 'Standing instructions', 'Remarks'],
+  customers: ['Customer name*', 'Code', 'TRN', 'Main salesman (email)', 'Other salesmen (emails, commas)', 'Company email', 'Address', 'Standing instructions', 'Remarks',
+    ...CONTACT_COLS, 'Main contact (Yes/No)', 'On emails (To / CC / Not by default)'],
   contacts: ['Customer name*', SALUTE_COL, 'Contact name*', 'Designation', 'Office phone', 'Mobile', 'Email', 'Main contact (Yes/No)', 'On emails (To / CC / Not by default)', 'Remarks'],
   agentContacts: ['Agent name*', SALUTE_COL, 'Contact name*', 'Designation', 'Office phone', 'Mobile', 'Email', 'Remarks'],
-  vendors: ['Agent name*', 'Type*', 'TRN', 'Contact person', 'Contact number', 'Email', 'Address', 'Remarks'],
+  vendors: ['Agent name*', 'Type*', 'TRN', 'Company email', 'Address', 'Remarks', ...CONTACT_COLS],
   // 23 Nov (migration 038): a vendor's departments — the rate request for that mode / direction goes to the team's email
   teams: ['Agent name*', 'Team name*', 'Email*', 'CC emails (commas)', 'Contact person', 'Phone', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Direction (Import, Export, Cross trade — empty = all)', 'Note'],
   coverage: ['Agent name*', 'Covers* (Port / Country / Region)', 'Where* (port code, country or region name)', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Side (Origin / Destination / Both)', 'Priority (Preferred / Normal / Backup)', 'Note'],
@@ -35,8 +39,10 @@ export type RowResult = { row: number; name: string; status: 'new' | 'exists' | 
 type Sheet = { name: string; rows: RowResult[] };
 
 // ---------------------------------------------------------------- the template
-export async function template(actor: Actor) {
-  if (!actor.has('customers.manage') && !actor.has('vendors.manage') && !actor.isSuperAdmin) throw forbidden();
+/** 9 Dec: two templates — one for customers, one for agents (either file uploads the same way). */
+export async function template(actor: Actor, kind: 'customers' | 'agents' = 'customers') {
+  if (!actor.isSuperAdmin && !actor.has(kind === 'customers' ? 'customers.manage' : 'vendors.manage')) throw forbidden();
+  const cust = kind === 'customers';
   await ensurePortsLoaded();
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
@@ -44,27 +50,27 @@ export async function template(actor: Actor) {
   const read = wb.addWorksheet('Read me');
   read.columns = [{ width: 110 }];
   for (const line of [
-    'RFS CRM — bulk upload of customers and agents',
+    `RFS CRM — bulk upload of ${cust ? 'customers' : 'agents'}`,
     '',
-    'Fill in the sheets you need and leave the others empty. Columns with * are required. Do not change the column headings.',
+    'Columns with * are required. Do not change the column headings.',
     'Then: Administration → Bulk upload → choose this file → Check. You see, row by row, what will happen. Nothing is saved until you press Import.',
     '',
-    'Customers: one row per customer. Main salesman: the salesman\'s email in RFS CRM (see the Lists sheet). Other salesmen: emails separated by commas.',
+    ...(cust ? [
+    'Customers: one row per customer, with its contact person on the same row (Salute, Contact name, Designation, Office phone, Mobile, Contact email).',
+    '   More contacts for the same customer: add more rows with the same Customer name and fill only the contact columns.',
+    '   Main salesman: the salesman\'s email in RFS CRM (see the Lists sheet). Other salesmen: emails separated by commas.',
     '   A customer whose name or code is already in RFS CRM is not added again: only its empty fields are filled in.',
-    '   Its main salesman is set only if it has none yet.',
-    'Customer contacts: one row per person. "Customer name" must be in the Customers sheet or already in RFS CRM. Salute: Mr, Ms, Mrs, Miss or Dr.',
-    '   A phone (office or mobile) or an email is needed.',
+    '   Its main salesman is set only if it has none yet. Salute: Mr, Ms, Mrs, Miss or Dr. A contact needs a phone (office or mobile) or an email.',
     '   On emails: To = always in To, CC = always in CC, Not by default = offered but not ticked. A contact whose email is already there is skipped.',
-    'Agents: one row per agent. Type: choose from the list (Shipping line, Airline, Freight agent, Overseas agent, …).',
-    'Agent contacts: one row per person at an agent — like Customer contacts. "Agent name" must be in the Agents sheet or already in RFS CRM.',
+  ] : [
+    'Agents: one row per agent, with its contact person on the same row — more contacts = more rows with the same Agent name.',
+    '   Type: choose from the list (Shipping line, Airline, Freight agent, Overseas agent, …).',
     'Agent teams: an agent\'s departments, one row per team (e.g. Sea FCL team, Air import team, Cross trade team). Rate requests for that',
     '   mode / direction go to the team\'s email (its CC emails copied). A team already there for that agent (same name) is updated, not added twice.',
     'Agent coverage: where each agent works — one row per port, country or region.',
     '   Covers = Port → Where = the port code (e.g. DEHAM for Hamburg, INMAA for Chennai). Covers = Country → Where = the country name (e.g. Germany).',
     '   Covers = Region → Where = the region name from Commercials → Ports & regions (e.g. North Europe).',
-    '',
-    `Up to ${MAX_ROWS} rows per sheet in one file.`,
-  ]) read.addRow([line]);
+  ]), '', `Up to ${MAX_ROWS} rows per sheet in one file.`]) read.addRow([line]);
   read.getRow(1).font = { bold: true, size: 14 };
   // lists for the drop-downs
   const lists = wb.addWorksheet('Lists');
@@ -88,12 +94,12 @@ export async function template(actor: Actor) {
     for (const [col, formula] of Object.entries(drops))
       for (let r = 2; r <= MAX_ROWS + 1; r++) ws.getCell(r, Number(col)).dataValidation = { type: 'list', allowBlank: true, formulae: [formula] };
   };
-  add('customers', { 4: ref(0, salesmen.length) });
-  add('contacts', { 2: ref(9, 5), 8: ref(3, 2), 9: ref(4, 3) });
-  add('vendors', { 2: ref(2, VENDOR_TYPES.length) });
-  add('agentContacts', { 2: ref(9, 5) });
-  add('coverage', { 2: ref(5, 3), 5: ref(6, 3), 6: ref(7, 3) });
-  add('teams', {});
+  if (cust) add('customers', { 4: ref(0, salesmen.length), 10: ref(9, 5), 16: ref(3, 2), 17: ref(4, 3) });
+  else {
+    add('vendors', { 2: ref(2, VENDOR_TYPES.length), 7: ref(9, 5) });
+    add('coverage', { 2: ref(5, 3), 5: ref(6, 3), 6: ref(7, 3) });
+    add('teams', {});
+  }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -122,6 +128,9 @@ async function readBook(buf: Buffer) {
     ws.getRow(1).eachCell({ includeEmpty: true }, (c, i) => { head[i] = lc(cellText(c.value)).replace(/\*/g, '').replace(/\bvendor\b/, 'agent').trim(); });
     // 9 Dec: a template from before — "Role" is now "Designation"
     head.forEach((h, i) => { if (h === 'role') head[i] = 'designation'; });
+    // 9 Dec: an older Customers / Agents sheet — the company email, and its contact person becomes the first contact
+    if (key === 'customers' || key === 'vendors')
+      head.forEach((h, i) => { head[i] = ({ email: 'company email', 'contact person': 'contact name', 'contact number': 'office phone' } as Record<string, string>)[h] ?? h; });
     const want = COLS[key].map((h) => lc(h).replace(/\*/g, '').trim());
     const pos = want.map((h) => head.indexOf(h));
     if (pos[0] < 0) throw bad(`The sheet "${SHEETS[key]}" has changed column headings. Download a fresh template.`);
@@ -133,6 +142,25 @@ async function readBook(buf: Buffer) {
     });
     if (out[key].length > MAX_ROWS) throw bad(`"${SHEETS[key]}" has ${out[key].length} rows — up to ${MAX_ROWS} per file. Split it into smaller files.`);
   }
+  // 9 Dec: the contacts on the Customers / Agents rows become contact rows; the first row of a name is the customer (agent)
+  const split = (key: 'customers' | 'vendors', ck: 'contacts' | 'agentContacts') => {
+    const firsts: typeof out.customers = [], seen = new Set<string>();
+    const from: Record<string, string> = { [col(ck, 0)]: '', salute: 'Salute', 'contact name': 'Contact name', designation: 'Designation', 'office phone': 'Office phone',
+      mobile: 'Mobile', email: 'Contact email', 'main contact (yes/no)': 'Main contact', 'on emails (to / cc / not by default)': 'On emails' };
+    const derived: typeof out.contacts = [];
+    for (const r of out[key]) {
+      const name = r.v[col(key, 0)];
+      if (!seen.has(lc(name)) || !name) { seen.add(lc(name)); firsts.push(r); }
+      if (!CONTACT_COLS.some((h) => cell(key, r.v, h.split(' (')[0]))) continue;
+      const v: Record<string, string> = {};
+      COLS[ck].forEach((h, i) => { const k = col(ck, i); const f = from[k] ?? from[k.split(' (')[0]]; v[k] = i === 0 ? name : f ? cell(key, r.v, f) : ''; });
+      derived.push({ row: r.row, v });
+    }
+    out[key] = firsts;
+    out[ck] = [...derived, ...out[ck]];
+  };
+  split('customers', 'contacts');
+  split('vendors', 'agentContacts');
   return out;
 }
 const col = (key: keyof typeof COLS, i: number) => lc(COLS[key][i]).replace(/\*/g, '').trim();
@@ -195,8 +223,11 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
       const name = v[col('customers', 0)];
       try {
         const vals: Record<string, any> = {};
-        for (const [i, k] of [[0, 'name'], [1, 'code'], [2, 'trn'], [5, 'email'], [6, 'contact_person'], [7, 'contact_number'], [8, 'address'], [9, 'service_instructions'], [10, 'remarks']] as [number, string][])
+        for (const [i, k] of [[0, 'name'], [1, 'code'], [2, 'trn'], [5, 'email'], [6, 'address'], [7, 'service_instructions'], [8, 'remarks']] as [number, string][])
           vals[k] = parseField(field(custDef, k), v[col('customers', i)]);
+        // the first row's contact is also the customer's contact person / number
+        vals.contact_person = parseField(field(custDef, 'contact_person'), cell('customers', v, 'Contact name'));
+        vals.contact_number = parseField(field(custDef, 'contact_number'), cell('customers', v, 'Office phone') || cell('customers', v, 'Mobile'));
         if (fileCust.has(lc(name))) throw bad('This customer is listed twice in the file');
         let main = v[col('customers', 3)] ? findSales(v[col('customers', 3)]) : null;
         if (v[col('customers', 3)] && !main) throw bad(`"${v[col('customers', 3)]}" is not an active Salesman (use their email from the Lists sheet)`);
@@ -276,8 +307,10 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
         if (!typeRaw) throw bad('Type is required');
         if (!type) throw bad(`Type "${v[col('vendors', 1)]}" is not in the list (${VENDOR_TYPES.map((o) => o.label).join(', ')})`);
         const vals: Record<string, any> = { vendor_type: type };
-        for (const [i, k] of [[0, 'name'], [2, 'trn'], [3, 'contact_person'], [4, 'contact_number'], [5, 'email'], [6, 'address'], [7, 'remarks']] as [number, string][])
+        for (const [i, k] of [[0, 'name'], [2, 'trn'], [3, 'email'], [4, 'address'], [5, 'remarks']] as [number, string][])
           vals[k] = parseField(field(vendDef, k), v[col('vendors', i)]);
+        vals.contact_person = parseField(field(vendDef, 'contact_person'), cell('vendors', v, 'Contact name'));
+        vals.contact_number = parseField(field(vendDef, 'contact_number'), cell('vendors', v, 'Office phone') || cell('vendors', v, 'Mobile'));
         const k = String(name).trim().toUpperCase();
         if (fileVend.has(k)) throw bad('This agent is listed twice in the file');
         fileVend.set(k, true);

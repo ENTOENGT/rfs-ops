@@ -2,10 +2,12 @@
 /** Bulk upload of customers (with their main salesman and contacts) and vendors (with their coverage and teams) from the Excel template. */
 import { useState } from 'react';
 import { api } from '@/components/api';
+import { useMe } from '@/components/Shell';
 
 const STATUS: Record<string, [string, string]> = { new: ['New', 'ok'], exists: ['Already there', 'muted'], problem: ['Problem', 'flag'] };
 
 export default function BulkUpload() {
+  const { can } = useMe();
   const [file, setFile] = useState<{ name: string; data: string } | null>(null);
   const [res, setRes] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -34,8 +36,11 @@ export default function BulkUpload() {
         Nothing is ever added twice: a customer or agent already in RFS CRM only gets its empty fields filled in.</p>
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>1. Download the template</h2>
-        <p className="small" style={{ marginTop: 0 }}>Five sheets: Customers, Customer contacts, Agents, Agent coverage, Agent teams. The "Read me" sheet explains each column; the Lists sheet has the salesmen and choices.</p>
-        <a className="btn" href="/api/bulk-upload/template">Download template (.xlsx)</a>
+        <p className="small" style={{ marginTop: 0 }}>One template for customers and one for agents. Each customer (agent) and its contact person go on one row; more contacts = more rows with the same name.
+          The "Read me" sheet explains each column; the Lists sheet has the salesmen and choices.</p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {can('customers.manage') && <a className="btn" href="/api/bulk-upload/template?kind=customers">Customers template (.xlsx)</a>}
+          {can('vendors.manage') && <a className="btn" href="/api/bulk-upload/template?kind=agents">Agents template (.xlsx)</a>}</div>
       </div>
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>2. Choose the filled-in file and check it</h2>

@@ -10,10 +10,15 @@ import { template, bulkUpload } from '../src/server/bulkimport';
 
 let admin: Actor, cm: Actor, sam: Actor, sara: Actor, existing: string;
 
+/** One file with the sheets asked for, their headings taken from the customers and agents templates. */
 async function fileFrom(rows: Record<string, (string | null)[][]>) {
+  const tpl = await Promise.all((['customers', 'agents'] as const).map(async (k) => { const w = new ExcelJS.Workbook(); await w.xlsx.load(await template(cm, k) as any); return w; }));
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(await template(cm) as any);
-  for (const [sheet, list] of Object.entries(rows)) { const ws = wb.getWorksheet(sheet)!; list.forEach((r, i) => { ws.getRow(i + 2).values = r as any; }); }
+  for (const [sheet, list] of Object.entries(rows)) {
+    const ws = wb.addWorksheet(sheet);
+    ws.getRow(1).values = (tpl[0].getWorksheet(sheet) ?? tpl[1].getWorksheet(sheet))!.getRow(1).values as any;
+    list.forEach((r, i) => { ws.getRow(i + 2).values = r as any; });
+  }
   return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
 }
 const row = (res: any, sheet: string, name: string) => res.sheets.find((s: any) => s.name === sheet).rows.find((r: any) => r.name.startsWith(name));
@@ -30,10 +35,13 @@ before(async () => {
 });
 
 let file = '';
-test('the template has the four sheets, the Read me and the salesmen list', async () => {
+test('9 Dec: two templates — customers (one sheet, contacts on it) and agents; the Read me and the salesmen list', async () => {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(await template(cm) as any);
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Customers', 'Customer contacts', 'Agents', 'Agent contacts', 'Agent coverage', 'Agent teams']);
+  await wb.xlsx.load(await template(cm, 'customers') as any);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Customers']);
+  const wa = new ExcelJS.Workbook();
+  await wa.xlsx.load(await template(cm, 'agents') as any);
+  assert.deepEqual(wa.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Agents', 'Agent coverage', 'Agent teams']);
   const lists = wb.getWorksheet('Lists')!;
   assert.ok([2, 3, 4].map((r) => lists.getCell(r, 1).value).includes('samsales@x.ae'));
   await assert.rejects(template(await mkUser(admin, 'Mo Messenger', 'messenger', 'messengers', { mobile: '0501112233' })), (e: any) => e.code === 'FORBIDDEN');
@@ -41,32 +49,24 @@ test('the template has the four sheets, the Read me and the salesmen list', asyn
 
 test('check: row by row, nothing saved', async () => {
   file = await fileFrom({
+    // 9 Dec: one sheet — name, code, TRN, main salesman, others, company email, address, instructions, remarks,
+    //        then the contact: salute, name, designation, office phone, mobile, contact email, main contact, on emails
     Customers: [
-      ['Eta Trading', 'ETA01', '100200300400003', 'samsales@x.ae', 'Sara Sales', 'info@eta.ae', 'Nina', '+971 4 111 2222', 'Deira, Dubai', null, null],
-      ['Desert Retail', null, null, 'samsales@x.ae', null, 'other@desert.ae', 'Omar', null, 'Al Quoz', null, null],   // already there
-      ['Gamma LLC', null, null, 'nobody@x.ae', null, null, null, null, null, null, null],                              // not a salesman
-      ['Eta Trading', null, null, null, null, null, null, null, null, null, null],                                     // twice
-      ['Bad Mail Co', null, null, null, null, 'not-an-email', null, null, null, null, null],
+      ['Eta Trading', 'ETA01', '100200300400003', 'samsales@x.ae', 'Sara Sales', 'info@eta.ae', 'Deira, Dubai', null, null, 'Ms', 'Nina Shah', 'Logistics', '+971 4 222 3333', '+971 50 111 2222', 'nina@eta.ae', 'Yes', 'To'],
+      ['Desert Retail', null, null, 'samsales@x.ae', null, 'other@desert.ae', 'Al Quoz', null, null, null, 'Omar', null, null, null, 'info@desert.ae', 'No', 'Not by default'],   // already there
+      ['Gamma LLC', null, null, 'nobody@x.ae'],                                                              // not a salesman
+      ['Eta Trading', null, null, null, null, null, null, null, null, 'Mr.', 'Ravi Shah', 'Manager', null, null, 'ravi@eta.ae', 'No', 'CC'],   // a 2nd contact
+      ['Bad Mail Co', null, null, null, null, 'not-an-email'],
+      ['Eta Trading', null, null, null, null, null, null, null, null, null, 'Odd', null, null, null, 'odd@eta.ae', 'Maybe'],
+      ['Eta Trading', null, null, null, null, null, null, null, null, 'Sir', 'Wrong Salute', null, null, null, 'ws@eta.ae'],
+      ['Eta Trading', null, null, null, null, null, null, null, null, null, 'No Way To Reach', 'Clerk'],
     ],
-    'Customer contacts': [
-      // 9 Dec: Customer, Salute, Name, Designation, Office phone, Mobile, Email, Main, On emails, Remarks
-      ['Eta Trading', 'Ms', 'Nina Shah', 'Logistics', '+971 4 222 3333', '+971 50 111 2222', 'nina@eta.ae', 'Yes', 'To', null],
-      ['Eta Trading', 'Mr.', 'Ravi Shah', 'Manager', null, null, 'ravi@eta.ae', 'No', 'CC', null],
-      ['Desert Retail', null, 'Old Info', null, null, null, 'info@desert.ae', 'No', 'Not by default', null],
-      ['Nobody Ltd', null, 'X', null, null, null, 'x@nobody.ae', null, null, null],
-      ['Eta Trading', null, 'Odd', null, null, null, 'odd@eta.ae', 'Maybe', null, null],
-      ['Eta Trading', 'Sir', 'Wrong Salute', null, null, null, 'ws@eta.ae', null, null, null],
-      ['Eta Trading', null, 'No Way To Reach', 'Clerk', null, null, null, null, null, null],
-    ],
-    'Agent contacts': [
-      ['Hamburg Logistics', 'Mr', 'Hans Weber', 'Sales manager', '+49 40 123456', '+49 170 1234567', 'hans@hamlog.example', null],
-      ['Hamburg Logistics', 'Mr', 'Hans Weber', 'Sales manager', null, null, 'hans@hamlog.example', null],          // twice
-      ['Unknown Agent', null, 'Y', null, null, null, 'y@unknown.example', null],
-    ],
+    // name, type, TRN, company email, address, remarks, salute, contact name, designation, office phone, mobile, contact email
     Agents: [
-      ['Hamburg Logistics', 'Overseas agent', null, 'Hans', '+49 40 123456', 'rates@hamlog.example', null, null],
-      ['msc', 'Shipping line', null, 'Desk', null, null, 'Geneva', null],                                    // already there (any case)
-      ['Weird Co', 'Spaceship', null, null, null, null, null, null],
+      ['Hamburg Logistics', 'Overseas agent', null, 'rates@hamlog.example', null, null, 'Mr', 'Hans Weber', 'Sales manager', '+49 40 123456', '+49 170 1234567', 'hans@hamlog.example'],
+      ['Hamburg Logistics', null, null, null, null, null, 'Mr', 'Hans Weber', 'Sales manager', null, null, 'hans@hamlog.example'],   // twice
+      ['msc', 'Shipping line', null, null, 'Geneva'],                                                        // already there (any case)
+      ['Weird Co', 'Spaceship'],
     ],
     'Agent coverage': [
       ['Hamburg Logistics', 'Port', 'DEHAM', 'FCL, LCL', 'Origin', 'Preferred', null],
@@ -86,26 +86,24 @@ test('check: row by row, nothing saved', async () => {
   assert.equal(row(r, 'Customers', 'Eta Trading').status, 'new');
   assert.match(row(r, 'Customers', 'Eta Trading').note, /main salesman Sam Sales \+ Sara Sales/);
   const dr = row(r, 'Customers', 'Desert Retail');
-  assert.equal(dr.status, 'exists'); assert.match(dr.note, /fills contact person, address; main salesman Sam Sales/);
+  assert.equal(dr.status, 'exists'); assert.match(dr.note, /fills address, contact person; main salesman Sam Sales/);
   assert.match(r.sheets[0].rows.find((x: any) => x.row === 4).note, /not an active Salesman/);
-  assert.match(r.sheets[0].rows.find((x: any) => x.row === 5).note, /listed twice/);
   assert.match(row(r, 'Customers', 'Bad Mail Co').note, /not a valid email/);
-  assert.equal(row(r, 'Customer contacts', 'Old Info').status, 'new', 'the main email is not a contact yet');
-  assert.match(row(r, 'Customer contacts', 'X (Nobody').note, /not in the Customers sheet/);
+  assert.equal(row(r, 'Customer contacts', 'Omar').status, 'new', 'the main email is not a contact yet');
+  assert.equal(r.sheets[0].rows.length, 4, 'one row per customer — the extra contact rows are not customers');
   assert.match(row(r, 'Customer contacts', 'Odd').note, /Yes or No/);
   assert.match(row(r, 'Customer contacts', 'Wrong Salute').note, /Salute: Mr, Ms, Mrs, Miss, Dr/);
   assert.match(row(r, 'Customer contacts', 'No Way To Reach').note, /phone \(office or mobile\) or an email/);
   assert.equal(row(r, 'Customer contacts', 'Ms. Nina Shah').status, 'new');
   assert.equal(row(r, 'Agent contacts', 'Mr. Hans Weber').status, 'new');
   assert.match(r.sheets.find((x: any) => x.name === 'Agent contacts').rows[1].note, /listed twice/);
-  assert.match(row(r, 'Agent contacts', 'Y (Unknown').note, /not in the Agents sheet/);
   assert.equal(row(r, 'Agents', 'MSC').status, 'exists');
   assert.match(row(r, 'Agents', 'Weird Co').note, /not in the list/);
   assert.match(row(r, 'Agent coverage', 'Hamburg Logistics: ZZZZZ').note, /not found/);
   assert.match(row(r, 'Agent coverage', 'Unknown Agent').note, /not in the Agents sheet/);
   assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Air team').note, /Email/);
   assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Odd team').note, /Direction "sideways"/);
-  assert.deepEqual(r.summary, { new: 10, exists: 2, problems: 14 });
+  assert.deepEqual(r.summary, { new: 10, exists: 2, problems: 11 });
   assert.equal(await one(`select 1 from customers where name = 'Eta Trading'`), null, 'nothing saved by Check');
 });
 
