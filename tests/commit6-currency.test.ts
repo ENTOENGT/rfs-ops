@@ -78,9 +78,9 @@ test('customer copy, PDF and email: AED 1,100 / 314 / 55 / 580 — never 4,039.7
   if ((await one('select status from quotations where id = $1', [id])).status !== 'approved') await qt.quotationAction(admin, id, { action: 'approve' });
   const copy: any = await qt.customerCopy(cora, id);
   assert.deepEqual(copy.lines.filter((l: any) => l.section === 'local').slice(0, 4).map((l: any) => `${l.currency} ${l.amount}`), ['AED 1100.00', 'AED 314.00', 'AED 55.00', 'AED 580.00']);
-  assert.deepEqual(copy.totals.by_currency, [{ currency: 'USD', amount: '3060.00' }, { currency: 'AED', amount: '3970.00' }]);
+  assert.deepEqual(copy.totals.by_currency, [{ currency: 'USD', amount: '3056.00' }, { currency: 'AED', amount: '3973.00' }]);
   const txt = pdfText((await quotationPdf(cora, id)).bytes);
-  for (const a of ['AED 1,100.00', 'AED 314.00', 'AED 55.00', 'AED 580.00', 'USD 3,060.00']) assert.ok(txt.includes(a), `PDF shows ${a}`);
+  for (const a of ['AED 1,100.00', 'AED 314.00', 'AED 55.00', 'AED 580.00', 'USD 3,056.00']) assert.ok(txt.includes(a), `PDF shows ${a}`);
   for (const w of WRONG) assert.ok(!txt.includes(w), `PDF never shows ${w}`);
   const mail: any = await emailDraft(cora, { kind: 'quotation', id });
   assert.match(mail.body, /Terminal handling \(THC\) \(40 ft\) – AED 1,100\.00/);
@@ -107,5 +107,5 @@ test('a quotation with only AED charges: plain AED everywhere, nothing converted
   const rows = await q('select cost_rate, sell_rate, sell_currency from quotation_lines where quotation_id = $1 order by sort_order', [a]);
   assert.deepEqual(rows.map((r: any) => [r.cost_rate, r.sell_rate, r.sell_currency]), [['1100.00', '1100.00', null], ['314.00', '314.00', null], ['55.00', '55.00', null]]);
   const v = customerView(await q('select * from quotation_lines where quotation_id = $1', [a]), 'AED').totals(undefined);
-  assert.deepEqual([v.by_currency, v.consolidated], [[{ currency: 'AED', amount: '1470.00' }], null]);
+  assert.deepEqual([v.by_currency, v.consolidated], [[{ currency: 'AED', amount: '1469.00' }], null]);
 });

@@ -69,7 +69,7 @@ export async function runBackgroundReads(n = 3) {
        
         and r.updated_at > coalesce((select max(v.created_at) from vendor_recommendations v where v.job_file_id = f.id), 'epoch'::timestamptz))
     order by f.updated_at desc limit 1`);
-  // point 3 (1 Dec): ask the customer for the missing shipper / consignee once, and read their answer
+  // point 3: the customer's answer about the shipper / consignee is read (9 Dec: the question itself is sent by the person)
   // point 17 / 18: the pre-alert documents read and checked; every other file on a shipment's emails saved
   const { prealertMails, readPrealertMail } = await import('./prealertai');
   const pas = await prealertMails(1);
@@ -85,8 +85,7 @@ export async function runBackgroundReads(n = 3) {
   const dms = await docMails(3);
   const { releaseReplies, readRelease } = await import('./blrelease');
   const rel = await releaseReplies(2);
-  const { partiesToAsk, partiesMail, partyReplies, readParties } = await import('./parties');
-  const ask = await partiesToAsk(2);
+  const { partyReplies, readParties } = await import('./parties');
   const pr = await partyReplies(2);
   if (avail.length) await q('update email_messages set ai_bg_tries = ai_bg_tries + 1 where id = any($1)', [avail.map((m: any) => m.id)]);
   if (mails.length) await q('update email_messages set ai_bg_tries = ai_bg_tries + 1 where id = any($1)', [mails.map((m: any) => m.id)]);
@@ -108,7 +107,6 @@ export async function runBackgroundReads(n = 3) {
     ...pas.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readPrealertMail(actor, m.id); return 'prealert'; }),
     ...dms.map((m: any) => async () => { await saveMailDocs(m.id); return 'documents'; }),
     ...rel.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readRelease(actor, m.id); return 'bl_release'; }),
-    ...ask.map((m: any) => async () => { const actor = await loadActor(m.uid); if (!actor) return 'skipped'; await partiesMail(actor, m.id); return 'parties_asked'; }),
     ...pr.map((m: any) => async () => { const actor = m.uid ? await loadActor(m.uid) : null; if (!actor) return 'skipped'; await readParties(actor, m.id); return 'parties_read'; }),
     ...drafts.map((m: any) => async () => { const actor = await loadActor(m.user_id); if (!actor) return 'skipped'; await draftEnquiry(actor, m.id); return 'enquiry'; }),
     async () => { await (await import('./chase')).runAgentChase(); return 'chase'; },   // 7 Dec (point 11): reminders due

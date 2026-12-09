@@ -23,7 +23,9 @@ export function JobFileFields({ f, setF, fe = {}, isNew }: { f: any; setF: (v: a
   // Part E: the Coordinator comes from the Salesman's mapping
   const salesmanId = me.role_code === 'sales' ? me.id : f.salesman_id;
   const salesman = lk.salesmen?.find((s: any) => s.id === salesmanId);
-  const coordId = me.role_code === 'sales' ? lk.me_coordinator_id : salesman?.coordinator_id ?? (me.role_code === 'coordinator' ? me.id : null);
+  const mapped: string[] = (me.role_code === 'sales' ? lk.me_coordinator_ids : salesman?.coordinator_ids) ?? [];   // 9 Dec: several Coordinators
+  const coordId = me.role_code === 'coordinator' && mapped.includes(me.id) ? me.id
+    : me.role_code === 'sales' ? lk.me_coordinator_id : salesman?.coordinator_id ?? (me.role_code === 'coordinator' ? me.id : null);
   const coordName = lk.coordinators?.find((c: any) => c.id === (f.coordinator_id || coordId))?.name;
   const manager = can('commercial.manage') || !!me.role_is_manager;   // team managers choose the Coordinator too
   const defDivision = salesman?.division ?? (me.role_code === 'sales' ? me.division : null);
@@ -96,6 +98,8 @@ export function JobFileFields({ f, setF, fe = {}, isNew }: { f: any; setF: (v: a
         {enquiry && <div className="f"><span>Coordinator</span>
           {manager ? <select value={f.coordinator_id ?? ''} onChange={set('coordinator_id')}><option value="">{coordName ? `${coordName} (from the mapping)` : f.salesman_id === me.id ? 'None — I handle it' : 'From the Salesman\'s mapping'}</option>
             {lk.coordinators?.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+            : mapped.length > 1 ? <select value={f.coordinator_id || coordId || ''} onChange={set('coordinator_id')}>
+              {mapped.map((id) => <option key={id} value={id}>{lk.coordinators?.find((c: any) => c.id === id)?.name ?? 'Coordinator'}{id === coordId ? ' (default)' : ''}</option>)}</select>
             : <input readOnly value={coordName ?? (me.role_code === 'sales' ? 'None mapped — ask the Commercials Manager' : 'Comes from the Salesman')} />}</div>}
         {/* Step 4: an enquiry asks one thing — the division; the direction follows it (Imports → import, Exports → export, Cross Trade → cross-trade) */}
         {enquiry && <label className={`f${fe.division || fe.direction ? ' bad' : ''}`}><span>Division <em>*</em></span>

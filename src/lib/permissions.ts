@@ -20,7 +20,7 @@ export type Perm =
   | 'warehouse.view' | 'warehouse.receive' | 'warehouse.move' | 'warehouse.dispatch' | 'warehouse.adjust' | 'warehouse.configure' | 'warehouse.orders.create'
   | 'documents.approve' | 'cases.view_all' | 'cases.manage' | 'cases.escalations' | 'vendors.manage' | 'vendors.requests' | 'erp.view' | 'erp.export'
   | 'commercial.manage' | 'jobfiles.view_assigned' | 'jobfiles.view_handed_over' | 'jobfiles.handover' | 'quotes.salesman_approve'
-  | 'rates.agent_coordination' | 'customers.view_all'
+  | 'rates.agent_coordination' | 'customers.view_all' | 'rates.library'
   | 'lcl.view' | 'lcl.manage' | 'lcl.receive' | 'lcl.stuff'
   | 'templates.manage' | 'emails.view' | 'local_charges.manage'
   // migration 047: one action only; the "manage" right still means all of them (see canDo)

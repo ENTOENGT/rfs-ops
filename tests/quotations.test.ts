@@ -135,7 +135,7 @@ test('Expired quotations cannot be sent or accepted; a copy starts a fresh draft
 
 test('Customer contacts: several per customer, one primary, edits need customer rights', async () => {
   await rejects(saveContact(transport, customer, { full_name: 'X', mobile: '0501112233' }), 'FORBIDDEN');
-  await rejects(saveContact(mgr, customer, { full_name: 'No way to reach' }), 'VALIDATION', /mobile number or an email/);
+  await rejects(saveContact(mgr, customer, { full_name: 'No way to reach' }), 'VALIDATION', /phone number or an email/);
   await saveContact(mgr, customer, { full_name: 'Aisha', role: 'Operations', mobile: '050 111 2233', is_primary: true });
   const r = await saveContact(mgr, customer, { full_name: 'Ravi', role: 'Accounts', email: 'ravi@desert.ae', is_primary: true });
   assert.deepEqual(r.contacts.map((c: any) => [c.full_name, c.is_primary]), [['Ravi', true], ['Aisha', false]]);

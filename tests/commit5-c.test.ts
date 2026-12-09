@@ -29,18 +29,18 @@ before(async () => {
   for (const r of g.routes) routes[r.pol] = r.id;
 });
 
-test('point 9: the view keeps each currency apart, rounds each to the nearest 10 and gives one total at the stated rate', () => {
+test('point 9: the view keeps each currency apart, rounds each to the nearest whole number and gives one total at the stated rate', () => {
   const v = customerView([
     { description: 'Ocean freight', quantity: 2, sell_rate: '1203.00' },
     { description: 'DO fee', quantity: 1, sell_rate: '231.46', sell_currency: 'AED', sell_original: '850.00', sell_fx: '0.272300', section: 'local' },
     { description: 'Clearance', quantity: 1, sell_rate: '93.00', sell_currency: 'AED', sell_original: '341.53', sell_fx: '0.272300', section: 'local' },
     { description: 'Inspection', quantity: 1, sell_rate: '50.00', sell_currency: 'AED', sell_original: '183.62', sell_fx: '0.272300', optional: true },
   ], 'USD');
-  assert.deepEqual(v.lines.map((l) => [l.currency, l.amount]), [['USD', '2410.00'], ['AED', '848.47'], ['AED', '341.53'], ['AED', '183.62']]);
+  assert.deepEqual(v.lines.map((l) => [l.currency, l.amount]), [['USD', '2406.00'], ['AED', '850.47'], ['AED', '341.53'], ['AED', '183.62']]);
   const t = v.totals(undefined);
-  assert.deepEqual(t.by_currency, [{ currency: 'USD', amount: '2410.00' }, { currency: 'AED', amount: '1190.00' }], '"if applicable" not counted; each currency rounded');
-  assert.equal(totalsText(t), 'USD 2,410.00 + AED 1,190.00');
-  assert.equal(t.consolidated?.amount, '2734.04', '1190 AED × 0.2723 = 324.04 USD');
+  assert.deepEqual(t.by_currency, [{ currency: 'USD', amount: '2406.00' }, { currency: 'AED', amount: '1192.00' }], '"if applicable" not counted; each currency rounded');
+  assert.equal(totalsText(t), 'USD 2,406.00 + AED 1,192.00');
+  assert.equal(t.consolidated?.amount, '2730.58', '1192 AED × 0.2723 = 324.58 USD');
   assert.equal(ratesText(t), '1 USD = 3.6724 AED');
   assert.equal(customerView([{ description: 'x', quantity: 1, sell_rate: '995' }], 'AED').totals(undefined).consolidated, null, 'one currency: no second total');
 });
@@ -186,8 +186,8 @@ test('origin charges, freight and local charges each in their own block with a s
     ] })).id;
   if ((await one('select status from quotations where id = $1', [id])).status !== 'approved') await qt.quotationAction(admin, id, { action: 'approve' });
   const mail: any = await emailDraft(cora, { kind: 'quotation', id });
-  assert.match(mail.body, /Origin charges \(EUR\):\n• Pick up – EUR 268\.30[\s\S]*Origin charges total: EUR 300\.00\n\nFreight \(USD\):[\s\S]*Freight total: USD 1,585\.00\n\nLocal charges \(AED\):[\s\S]*Local charges total: AED 250\.00/);
-  assert.match(mail.body, /Total: USD 1,585\.00 \+ AED 250\.00 \+ EUR 300\.00 \(all in USD 2,004\.08 at 1 EUR = 1\.17 USD, 1 USD = 3\.6724 AED\)/);
+  assert.match(mail.body, /Origin charges \(EUR\):\n• Pick up – EUR 270\.30[\s\S]*Origin charges total: EUR 302\.00\n\nFreight \(USD\):[\s\S]*Freight total: USD 1,585\.00\n\nLocal charges \(AED\):[\s\S]*Local charges total: AED 250\.00/);
+  assert.match(mail.body, /Total: USD 1,585\.00 \+ AED 250\.00 \+ EUR 302\.00 \(all in USD 2,006\.42 at 1 EUR = 1\.17 USD, 1 USD = 3\.6724 AED\)/);
   const txt = pdfText((await quotationPdf(cora, id)).bytes);
   assert.match(txt, /Origin charges \(EUR\)[\s\S]*Freight \(USD\)[\s\S]*Local charges \(AED\)[\s\S]*Total in USD[\s\S]*Total in AED[\s\S]*Total in EUR[\s\S]*All in USD/);
   assert.match((await one('select section from quotation_lines where quotation_id = $1 and description = $2', [id, 'Pick up'])).section, /^origin$/);

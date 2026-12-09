@@ -144,7 +144,7 @@ test('a local charge changed and one added on a quotation: totals right, AED not
   const x: any = await qt.getQuotation(cora, id);
   await qt.updateQuotation(cora, id, { lines: x.lines.map((l: any) => l.description === 'THC' ? loc('THC', '1250') : l) });
   const v = customerView(await q('select * from quotation_lines where quotation_id = $1', [id]), 'USD').totals(undefined);
-  assert.deepEqual(v.by_currency, [{ currency: 'USD', amount: '2220.00' }, { currency: 'AED', amount: '1700.00' }], 'USD 2,222.22 rounded; AED 1,250 + 450 = AED 1,700, never re-converted');
+  assert.deepEqual(v.by_currency, [{ currency: 'USD', amount: '2222.00' }, { currency: 'AED', amount: '1700.00' }], 'USD 2,222.22 rounded to 2,222; AED 1,250 + 450 = AED 1,700, never re-converted');
   const rows = await q(`select description, sell_currency, sell_original from quotation_lines where quotation_id = $1 and section = 'local' order by sort_order`, [id]);
   assert.deepEqual(rows.map((r: any) => [r.description, r.sell_currency, r.sell_original]), [['THC', 'AED', '1250.00'], ['Extra port storage (this quotation only)', 'AED', '450.00']]);
   if (card) {

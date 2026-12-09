@@ -11,14 +11,18 @@ import { Actor } from './auth';
 import { audit, bad, forbidden, q, tx } from './db';
 import { MASTERS, VENDOR_TYPES } from '../lib/masters';
 import { parseField } from './masters';
+import { salute } from './contacts';
 import { ensurePortsLoaded } from './ports';
 import { canManageCoverage } from './agents';
 
 export const MAX_ROWS = 1000;
-const SHEETS = { customers: 'Customers', contacts: 'Customer contacts', vendors: 'Agents', coverage: 'Agent coverage', teams: 'Agent teams' } as const;
+const SHEETS = { customers: 'Customers', contacts: 'Customer contacts', vendors: 'Agents', agentContacts: 'Agent contacts', coverage: 'Agent coverage', teams: 'Agent teams' } as const;
+// 9 Dec: contacts as in the old system's Party Maintenance — Salute, Name, Designation, Office phone, Mobile, Email (no fax)
+const SALUTE_COL = 'Salute (Mr / Ms / Mrs / Dr)';
 const COLS = {
   customers: ['Customer name*', 'Code', 'TRN', 'Main salesman (email)', 'Other salesmen (emails, commas)', 'Email', 'Contact person', 'Contact number', 'Address', 'Standing instructions', 'Remarks'],
-  contacts: ['Customer name*', 'Contact name*', 'Role', 'Mobile', 'Email', 'Main contact (Yes/No)', 'On emails (To / CC / Not by default)', 'Remarks'],
+  contacts: ['Customer name*', SALUTE_COL, 'Contact name*', 'Designation', 'Office phone', 'Mobile', 'Email', 'Main contact (Yes/No)', 'On emails (To / CC / Not by default)', 'Remarks'],
+  agentContacts: ['Agent name*', SALUTE_COL, 'Contact name*', 'Designation', 'Office phone', 'Mobile', 'Email', 'Remarks'],
   vendors: ['Agent name*', 'Type*', 'TRN', 'Contact person', 'Contact number', 'Email', 'Address', 'Remarks'],
   // 23 Nov (migration 038): a vendor's departments — the rate request for that mode / direction goes to the team's email
   teams: ['Agent name*', 'Team name*', 'Email*', 'CC emails (commas)', 'Contact person', 'Phone', 'Modes (FCL, LCL, Air, Road, Courier — empty = all)', 'Direction (Import, Export, Cross trade — empty = all)', 'Note'],
@@ -48,9 +52,11 @@ export async function template(actor: Actor) {
     'Customers: one row per customer. Main salesman: the salesman\'s email in RFS CRM (see the Lists sheet). Other salesmen: emails separated by commas.',
     '   A customer whose name or code is already in RFS CRM is not added again: only its empty fields are filled in.',
     '   Its main salesman is set only if it has none yet.',
-    'Customer contacts: one row per person. "Customer name" must be in the Customers sheet or already in RFS CRM.',
+    'Customer contacts: one row per person. "Customer name" must be in the Customers sheet or already in RFS CRM. Salute: Mr, Ms, Mrs, Miss or Dr.',
+    '   A phone (office or mobile) or an email is needed.',
     '   On emails: To = always in To, CC = always in CC, Not by default = offered but not ticked. A contact whose email is already there is skipped.',
     'Agents: one row per agent. Type: choose from the list (Shipping line, Airline, Freight agent, Overseas agent, …).',
+    'Agent contacts: one row per person at an agent — like Customer contacts. "Agent name" must be in the Agents sheet or already in RFS CRM.',
     'Agent teams: an agent\'s departments, one row per team (e.g. Sea FCL team, Air import team, Cross trade team). Rate requests for that',
     '   mode / direction go to the team\'s email (its CC emails copied). A team already there for that agent (same name) is updated, not added twice.',
     'Agent coverage: where each agent works — one row per port, country or region.',
@@ -68,7 +74,7 @@ export async function template(actor: Actor) {
     ['Salesmen (email)', salesmen.map((s) => s.email)], ['Salesman name', salesmen.map((s) => s.full_name)],
     ['Agent types', VENDOR_TYPES.map((o) => o.label)], ['Yes / No', ['Yes', 'No']], ['On emails', ['To', 'CC', 'Not by default']],
     ['Covers', ['Port', 'Country', 'Region']], ['Side', ['Both', 'Origin', 'Destination']], ['Priority', ['Preferred', 'Normal', 'Backup']],
-    ['Regions', regions.map((r) => r.name)],
+    ['Regions', regions.map((r) => r.name)], ['Salute', ['Mr', 'Ms', 'Mrs', 'Miss', 'Dr']],
   ];
   cols.forEach(([h, vals], i) => { lists.getCell(1, i + 1).value = h; lists.getCell(1, i + 1).font = { bold: true }; vals.forEach((v, j) => { lists.getCell(j + 2, i + 1).value = v; }); lists.getColumn(i + 1).width = 28; });
   const ref = (i: number, n: number) => `Lists!$${String.fromCharCode(65 + i)}$2:$${String.fromCharCode(65 + i)}$${Math.max(2, n + 1)}`;
@@ -83,8 +89,9 @@ export async function template(actor: Actor) {
       for (let r = 2; r <= MAX_ROWS + 1; r++) ws.getCell(r, Number(col)).dataValidation = { type: 'list', allowBlank: true, formulae: [formula] };
   };
   add('customers', { 4: ref(0, salesmen.length) });
-  add('contacts', { 6: ref(3, 2), 7: ref(4, 3) });
+  add('contacts', { 2: ref(9, 5), 8: ref(3, 2), 9: ref(4, 3) });
   add('vendors', { 2: ref(2, VENDOR_TYPES.length) });
+  add('agentContacts', { 2: ref(9, 5) });
   add('coverage', { 2: ref(5, 3), 5: ref(6, 3), 6: ref(7, 3) });
   add('teams', {});
   return Buffer.from(await wb.xlsx.writeBuffer());
@@ -106,13 +113,15 @@ async function readBook(buf: Buffer) {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(buf as any); } catch { throw bad('This is not an Excel file (.xlsx). Download the template and fill that in.'); }
-  const out: Record<keyof typeof SHEETS, { row: number; v: Record<string, string> }[]> = { customers: [], contacts: [], vendors: [], coverage: [], teams: [] };
+  const out: Record<keyof typeof SHEETS, { row: number; v: Record<string, string> }[]> = { customers: [], contacts: [], vendors: [], agentContacts: [], coverage: [], teams: [] };
   for (const key of Object.keys(SHEETS) as (keyof typeof SHEETS)[]) {
     // 9 Dec: "Vendor" became "Agent" — a template downloaded before still reads
     const ws = wb.getWorksheet(SHEETS[key]) ?? wb.getWorksheet(SHEETS[key].replace('Agent', 'Vendor'));
     if (!ws) continue;
     const head: string[] = [];
     ws.getRow(1).eachCell({ includeEmpty: true }, (c, i) => { head[i] = lc(cellText(c.value)).replace(/\*/g, '').replace(/\bvendor\b/, 'agent').trim(); });
+    // 9 Dec: a template from before — "Role" is now "Designation"
+    head.forEach((h, i) => { if (h === 'role') head[i] = 'designation'; });
     const want = COLS[key].map((h) => lc(h).replace(/\*/g, '').trim());
     const pos = want.map((h) => head.indexOf(h));
     if (pos[0] < 0) throw bad(`The sheet "${SHEETS[key]}" has changed column headings. Download a fresh template.`);
@@ -127,6 +136,20 @@ async function readBook(buf: Buffer) {
   return out;
 }
 const col = (key: keyof typeof COLS, i: number) => lc(COLS[key][i]).replace(/\*/g, '').trim();
+/** A cell by the start of its heading ("Office phone"), so a column added in between never shifts the others. */
+const cell = (key: keyof typeof COLS, v: Record<string, string>, start: string) => v[col(key, COLS[key].findIndex((h) => lc(h).startsWith(lc(start))))] ?? '';
+/** The contact fields both contact sheets share: salute, name, designation, office phone, mobile, email. */
+function contactOf(key: 'contacts' | 'agentContacts', v: Record<string, string>) {
+  const who = cell(key, v, 'Contact name');
+  if (!who) throw bad('Contact name is required');
+  if (who.length > 120) throw bad('Contact name is too long');
+  const phone = (label: string, k: string) => { const x = cell(key, v, label); return x ? String(parseField({ key: k, label, type: 'phone', max: 30 } as any, x)) : null; };
+  const email = cell(key, v, 'Email') ? String(parseField({ key: 'email', label: 'Email', type: 'email' } as any, cell(key, v, 'Email'))) : null;
+  const out = { salutation: salute(cell(key, v, 'Salute')), full_name: who, role: cell(key, v, 'Designation').slice(0, 80) || null,
+    phone: phone('Office phone', 'phone'), mobile: phone('Mobile', 'mobile'), email, remarks: cell(key, v, 'Remarks').slice(0, 500) || null };
+  if (!out.phone && !out.mobile && !out.email) throw bad('A phone (office or mobile) or an email is needed');
+  return out;
+}
 
 // ---------------------------------------------------------------- check (and import)
 /** Check the file (apply = false) or import it (apply = true). Both give the same row-by-row result. */
@@ -160,7 +183,7 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
   const field = (d: typeof custDef, k: string) => d.fields.find((f) => f.key === k)!;
 
   const sheets: Sheet[] = [];
-  const plan = { newCust: [] as any[], fillCust: [] as any[], owners: [] as any[], contacts: [] as any[], newVend: [] as any[], fillVend: [] as any[], coverage: [] as any[], teams: [] as any[] };
+  const plan = { newCust: [] as any[], fillCust: [] as any[], owners: [] as any[], contacts: [] as any[], newVend: [] as any[], fillVend: [] as any[], coverage: [] as any[], teams: [] as any[], agentContacts: [] as any[] };
   const fileCust = new Map<string, { key: string }>();       // customers in this file (by lower name) → key used to link
   const fileVend = new Map<string, true>();
 
@@ -215,30 +238,27 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
     const seen = new Set<string>();
     const primarySet = new Set<string>();
     for (const { row, v } of data.contacts) {
-      const cname = v[col('contacts', 0)], who = v[col('contacts', 1)];
+      const cname = cell('contacts', v, 'Customer name'), who = cell('contacts', v, 'Contact name');
       try {
         if (!canCust) throw bad('You cannot change customers');
         if (!cname) throw bad('Customer name is required');
-        if (!who) throw bad('Contact name is required');
         const target = fileCust.get(lc(cname))?.key ?? byName.get(lc(cname))?.id;
         if (!target) throw bad(`"${cname}" is not in the Customers sheet or in RFS CRM`);
-        const email = v[col('contacts', 4)] ? String(parseField({ key: 'email', label: 'Email', type: 'email' } as any, v[col('contacts', 4)])) : null;
-        const mobile = v[col('contacts', 3)] ? String(parseField({ key: 'mobile', label: 'Mobile', type: 'phone', max: 30 } as any, v[col('contacts', 3)])) : null;
-        if (who.length > 120) throw bad('Contact name is too long');
-        const yes = lc(v[col('contacts', 5)]);
+        const k = contactOf('contacts', v);
+        const yes = lc(cell('contacts', v, 'Main contact'));
         if (yes && !['yes', 'no', 'y', 'n'].includes(yes)) throw bad('Main contact: Yes or No');
-        const asRaw = lc(v[col('contacts', 6)]);
+        const asRaw = lc(cell('contacts', v, 'On emails'));
         const emailAs = !asRaw ? null : asRaw === 'to' ? 'to' : asRaw === 'cc' ? 'cc' : asRaw.startsWith('not') || asRaw === 'none' ? 'none' : (() => { throw bad('On emails: To, CC or Not by default'); })();
-        const dupKey = `${target}|${email ?? lc(who)}`;
+        const dupKey = `${target}|${k.email ?? lc(who)}`;
         if (seen.has(dupKey)) throw bad('This contact is listed twice in the file');
         seen.add(dupKey);
-        if (email && contacts.some((k) => k.customer_id === target && k.email === email)) { rows.push({ row, name: `${who} (${cname})`, status: 'exists', note: 'This email is already a contact of the customer — skipped' }); continue; }
+        if (k.email && contacts.some((x) => x.customer_id === target && x.email === k.email)) { rows.push({ row, name: `${who} (${cname})`, status: 'exists', note: 'This email is already a contact of the customer — skipped' }); continue; }
         let primary = yes.startsWith('y');
         const note: string[] = [];
-        if (primary && (primarySet.has(target) || contacts.some((k) => k.customer_id === target && k.is_primary))) { primary = false; note.push('the customer already has a main contact — added as a normal contact'); }
+        if (primary && (primarySet.has(target) || contacts.some((x) => x.customer_id === target && x.is_primary))) { primary = false; note.push('the customer already has a main contact — added as a normal contact'); }
         if (primary) primarySet.add(target);
-        plan.contacts.push({ cust: target, full_name: who, role: v[col('contacts', 2)].slice(0, 80) || null, mobile, email, is_primary: primary, email_as: emailAs, remarks: v[col('contacts', 7)].slice(0, 500) || null });
-        rows.push({ row, name: `${who} (${cname})`, status: 'new', note: [emailAs ? `on emails: ${emailAs === 'none' ? 'not by default' : emailAs.toUpperCase()}` : '', primary ? 'main contact' : '', ...note].filter(Boolean).join('; ') });
+        plan.contacts.push({ cust: target, ...k, is_primary: primary, email_as: emailAs });
+        rows.push({ row, name: `${k.salutation ? `${k.salutation}. ` : ''}${who} (${cname})`, status: 'new', note: [emailAs ? `on emails: ${emailAs === 'none' ? 'not by default' : emailAs.toUpperCase()}` : '', primary ? 'main contact' : '', ...note].filter(Boolean).join('; ') });
       } catch (e: any) { rows.push({ row, name: `${who || '(no name)'} (${cname || '?'})`, status: 'problem', note: e.message }); }
     }
     sheets.push({ name: SHEETS.contacts, rows });
@@ -355,6 +375,33 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
     sheets.push({ name: SHEETS.teams, rows });
   }
 
+  // 9 Dec: agent contacts — one row per person at an agent (like customer contacts)
+  if (data.agentContacts.length) {
+    const rows: RowResult[] = [];
+    const seen = new Set<string>();
+    const existing = await q('select vendor_id, lower(email) email, lower(full_name) n from vendor_contacts where deleted_at is null');
+    for (const { row, v } of data.agentContacts) {
+      const vname = cell('agentContacts', v, 'Agent name'), who = cell('agentContacts', v, 'Contact name');
+      try {
+        if (!canVend) throw bad('You cannot change agents');
+        const vk = String(vname).trim().toUpperCase();
+        if (!vk) throw bad('Agent name is required');
+        const vendor = vByName.get(vk)?.id ?? (fileVend.has(vk) && plan.newVend.some((x) => String(x.name).trim().toUpperCase() === vk) ? `newv:${vk}` : null);
+        if (!vendor) throw bad(`"${vname}" is not in the Agents sheet or in RFS CRM`);
+        const k = contactOf('agentContacts', v);
+        const dupKey = `${vendor}|${k.email ?? lc(who)}`;
+        if (seen.has(dupKey)) throw bad('This contact is listed twice in the file');
+        seen.add(dupKey);
+        if (existing.some((x) => x.vendor_id === vendor && (k.email ? x.email === k.email.toLowerCase() : x.n === lc(who)))) {
+          rows.push({ row, name: `${who} (${vname})`, status: 'exists', note: 'Already a contact of this agent — skipped' }); continue;
+        }
+        plan.agentContacts.push({ vendor, ...k });
+        rows.push({ row, name: `${k.salutation ? `${k.salutation}. ` : ''}${who} (${vname})`, status: 'new', note: [k.role, k.email].filter(Boolean).join(' · ') });
+      } catch (e: any) { rows.push({ row, name: `${who || '(no name)'} (${vname || '?'})`, status: 'problem', note: e.message }); }
+    }
+    sheets.push({ name: SHEETS.agentContacts, rows });
+  }
+
   const count = (s: RowResult['status']) => sheets.reduce((n, sh) => n + sh.rows.filter((r) => r.status === s).length, 0);
   const summary = { new: count('new'), exists: count('exists'), problems: count('problem') };
   if (!apply) return { checked: true, sheets, summary };
@@ -377,7 +424,7 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
       await c.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by) select * , $4::uuid from unnest($1::uuid[], $2::uuid[], $3::bool[]) on conflict do nothing`,
         [plan.owners.map((o) => idOf(o.cust)), plan.owners.map((o) => o.user), plan.owners.map((o) => o.main), actor.id]);
     if (plan.contacts.length) {
-      const ks = ['full_name', 'role', 'mobile', 'email', 'email_as', 'remarks'];
+      const ks = ['salutation', 'full_name', 'role', 'phone', 'mobile', 'email', 'email_as', 'remarks'];
       await c.query(`insert into customer_contacts (customer_id, is_primary, ${ks.join(', ')}) select * from unnest($1::uuid[], $2::bool[], ${ks.map((_, i) => `$${i + 3}::text[]`).join(', ')})`,
         [plan.contacts.map((x) => idOf(x.cust)), plan.contacts.map((x) => x.is_primary), ...ks.map((k) => plan.contacts.map((x) => x[k] ?? null))]);
     }
@@ -399,8 +446,11 @@ export async function bulkUpload(actor: Actor, b: any, apply: boolean) {
       if (t.id) await c.query(`update vendor_teams set name = $2, modes = $3, directions = $4, contact_person = $5, email = $6, cc_emails = $7, phone = $8, note = $9, is_active = true, updated_at = now() where id = $1`, [t.id, ...vals]);
       else await c.query(`insert into vendor_teams (vendor_id, name, modes, directions, contact_person, email, cc_emails, phone, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [idOf(t.vendor), ...vals, actor.id]);
     }
+    for (const x of plan.agentContacts)
+      await c.query(`insert into vendor_contacts (vendor_id, salutation, full_name, role, phone, mobile, email, remarks) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [idOf(x.vendor), x.salutation, x.full_name, x.role, x.phone, x.mobile, x.email, x.remarks]);
     await audit(c, actor, { entity_type: 'setting', entity_id: null, action: 'Bulk upload', sensitivity: 'admin',
-      new_value: `customers +${plan.newCust.length} (filled ${plan.fillCust.length}), contacts +${plan.contacts.length}, salesmen +${plan.owners.length}, agents +${plan.newVend.length} (filled ${plan.fillVend.length}), coverage +${plan.coverage.length}, teams ${plan.teams.length}; ${summary.problems} row(s) with problems skipped` });
+      new_value: `customers +${plan.newCust.length} (filled ${plan.fillCust.length}), contacts +${plan.contacts.length}, salesmen +${plan.owners.length}, agents +${plan.newVend.length} (filled ${plan.fillVend.length}), coverage +${plan.coverage.length}, teams ${plan.teams.length}, agent contacts +${plan.agentContacts.length}; ${summary.problems} row(s) with problems skipped` });
   });
   return { imported: true, sheets, summary };
 }

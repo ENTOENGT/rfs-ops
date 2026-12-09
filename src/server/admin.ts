@@ -55,13 +55,15 @@ export async function lookups(actor: Actor) {
     fx: Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)])),
     timezone: await getSetting('timezone', 'Asia/Dubai'),
     // Commercials (Part E): who can be Salesman / Coordinator on an enquiry
-    salesmen: await q(`select u.id, u.full_name name, u.division, u.coordinator_id from users u join roles r on r.id = u.role_id
+    salesmen: await q(`select u.id, u.full_name name, u.division, u.coordinator_id,
+      array(select sc.coordinator_id from salesman_coordinators sc where sc.salesman_id = u.id) coordinator_ids from users u join roles r on r.id = u.role_id
       where r.code = 'sales' and u.is_active and u.deleted_at is null order by u.full_name`),
     coordinators: await q(`select u.id, u.full_name name, u.division from users u join roles r on r.id = u.role_id
       where r.code = 'coordinator' and u.is_active and u.deleted_at is null order by u.full_name`),
     agent_coordinators: await q(`select u.id, u.full_name name from users u join roles r on r.id = u.role_id
       where r.code = 'agent_coordinator' and u.is_active and u.deleted_at is null order by u.full_name`),
     me_coordinator_id: (await one('select coordinator_id from users where id = $1', [actor.id]))?.coordinator_id ?? null,
+    me_coordinator_ids: (await q('select coordinator_id from salesman_coordinators where salesman_id = $1', [actor.id])).map((r) => r.coordinator_id),
     money_screens: (await getSetting('money_screens', true)) !== false,
     vendors: await q(`select id, name, vendor_type from vendors where deleted_at is null and is_active order by name`),
   };

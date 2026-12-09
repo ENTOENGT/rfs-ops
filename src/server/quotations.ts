@@ -1013,7 +1013,7 @@ export async function customerCopy(actor: Actor, id: string, how: 'print' | 'exc
        from quotations x join customers c on c.id = x.customer_id join users u on u.id = x.created_by where x.id = $1`, [id]),
     q('select description, charge_unit, quantity, sell_rate, sell_currency, sell_original, sell_fx, route_id, section, optional, note, vendor_request_id from quotation_lines where quotation_id = $1 order by sort_order', [id]),
   ]);
-  const view = customerView(raw, x.currency);                          // point 13: totals to the nearest 10 (per currency), no rounding line
+  const view = customerView(raw, x.currency);                          // point 13: totals to the nearest whole number (per currency), no rounding line
   const lines = view.lines;
   // Part G2: one section per route option (with its own total)
   const routes = x.job_file_id ? await q('select id, option_no, origin_city, pol, destination_city, pod, label from enquiry_routes where job_file_id = $1 order by option_no', [x.job_file_id]) : [];

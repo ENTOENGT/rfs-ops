@@ -55,24 +55,24 @@ test('point 1: the Salesman approves only below 5% margin or above AED 100,000; 
   assert.deepEqual([d.status, d.approvals.salesman, d.needs_manager], ['pending_approval', 'waiting', true], 'above AED 100,000: Salesman, then a manager');
 });
 
-test('point 13: the customer sees each total to the nearest 10, no rounding line; our lines and margin stay as they are', async () => {
+test('point 13: the customer sees each total to the nearest whole number, no rounding line; our lines and margin stay as they are', async () => {
   const r = customerRounded([{ quantity: '1', sell_rate: '4000' }, { quantity: '1', sell_rate: '312.40' }, { quantity: '1', sell_rate: '50', optional: true }]);
-  assert.deepEqual([r.lines[0].sell_rate, r.lines[1].sell_rate, r.lines[2].sell_rate, r.round_off], ['3997.60', '312.40', '50', -2.4]);
-  assert.equal(customerRounded([{ quantity: '1', sell_rate: '4316' }]).lines[0].sell_rate, '4320.00', 'up when nearer');
-  const two = customerRounded([{ quantity: '1', sell_rate: '105', route_id: 'a' }, { quantity: '1', sell_rate: '207', route_id: 'b' }]);
-  assert.deepEqual([two.lines[0].sell_rate, two.lines[1].sell_rate], ['110.00', '210.00'], 'each option on its own');
-  assert.equal(customerRounded([{ quantity: '7', sell_rate: '101' }]).round_off, 0, 'no line it fits into exactly: left as it is');
+  assert.deepEqual([r.lines[0].sell_rate, r.lines[1].sell_rate, r.lines[2].sell_rate, r.round_off], ['3999.60', '312.40', '50', -0.4]);
+  assert.equal(customerRounded([{ quantity: '1', sell_rate: '4315.60' }]).lines[0].sell_rate, '4316.00', 'up when nearer');
+  const two = customerRounded([{ quantity: '1', sell_rate: '105.40', route_id: 'a' }, { quantity: '1', sell_rate: '206.70', route_id: 'b' }]);
+  assert.deepEqual([two.lines[0].sell_rate, two.lines[1].sell_rate], ['105.00', '207.00'], 'each option on its own');
+  assert.equal(customerRounded([{ quantity: '7', sell_rate: '101.10' }]).round_off, 0, 'no line it fits into exactly: left as it is');
 
   const id = await mkQuote('4000', '4613.40');
   await qt.quotationAction(cora, id, { action: 'submit' });
   const d: any = await qt.getQuotation(cora, id);
   assert.equal(d.totals.sell_total, '4613.40', 'inside the CRM: the real figure');
-  assert.equal(d.round_off.total, -3.4);
+  assert.equal(d.round_off.total, -0.4);
   const copy: any = await qt.customerCopy(cora, id);
-  assert.deepEqual([copy.total, copy.lines.length], ['4610.00', 1], 'customer copy: rounded, no extra line');
+  assert.deepEqual([copy.total, copy.lines.length], ['4613.00', 1], 'customer copy: rounded, no extra line');
   const mail: any = await emailDraft(cora, { kind: 'quotation', id });
-  assert.match(mail.body, /AED 4,610\.00/);
-  assert.doesNotMatch(mail.body, /4,613/);
+  assert.match(mail.body, /AED 4,613\.00/);
+  assert.doesNotMatch(mail.body, /4,613\.40/);
 });
 
 test('point 10: agent lines in two currencies are all kept, each in its own currency, the total at the Settings rate', () => {

@@ -14,7 +14,7 @@ import { AiRecommend } from './AiRecommend';
 import { StatusDot, statusText } from './Presence';
 import { EmailButton } from './EmailButton';
 import { NewVendorRequest } from './NewVendorRequest';
-import { STAGES, PRE_CONFIRM, PREALERT_CHECKS, divisionName, rateSourceName, stageName, progressOf } from '@/lib/commercialRules';
+import { STAGES, PRE_CONFIRM, PREALERT_CHECKS, divisionName, rateSourceName, stageName, progressOf, partiesMissing } from '@/lib/commercialRules';
 import { routeLabel, BL_BEFORE_HANDOVER } from '@/lib/routingRules';
 
 import { uploadToShipment } from './upload';
@@ -257,10 +257,10 @@ export function BookingPanel({ d, act, reload }: { d: any; act: (b: any, done?: 
         <ul style={{ margin: '4px 0', paddingLeft: 18 }}>{d.customer_change.changes.map((x: any) => <li key={x.key}>{x.label}: <s>{x.old}</s> → <b>{x.new}</b></li>)}</ul>
         {d.customer_change.reason && <div>Reason: {d.customer_change.reason}</div>}
         <EmailButton kind="job_file" id={d.id} update="shipment_update:schedule_change" className="btn small primary" label="Tell the customer" /></div>}
-      {/* point 3: only the missing shipper / consignee is asked, by itself; the AI reads the answer */}
+      {/* point 3: only the missing shipper / consignee is asked — 9 Dec: by the person, never by itself; the AI reads the answer */}
       {d.parties_mail_at && <div className="msg ok small">Shipper / consignee details asked from the customer {fmtDateTime(d.parties_mail_at)} — the AI fills them in when they reply.</div>}
-      {!d.parties_mail_at && d.parties_mail_error && d.stage === 'customer_confirmed' && <div className="msg warn small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span>The customer was not asked for the shipper / consignee: {d.parties_mail_error}</span>
+      {!d.parties_mail_at && d.stage === 'customer_confirmed' && partiesMissing(d).length > 0 && <div className="msg warn small" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span>Still needed from the customer: {partiesMissing(d).map((x) => x.key.replace('_', ' ')).join(', ')}. Nothing is emailed by itself — send it when ready.</span>
         <EmailButton kind="job_file" id={d.id} update="shipment_update:parties_needed" className="btn small" label="Email customer" /></div>}
       {d.booking && <p className="small" style={{ marginTop: 0 }}>Booking request <Link href={`/vendor-requests/${d.booking.id}`}><b>{d.booking.request_no}</b></Link> with {d.booking.vendor_name}
         {' '}— {d.booking.status === 'confirmed' ? <>confirmed{d.booking.vendor_reference && <>, ref. <b>{d.booking.vendor_reference}</b></>}</> : d.booking.status}

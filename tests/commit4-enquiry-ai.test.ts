@@ -11,10 +11,11 @@ import * as vr from '../src/server/vendorreqs';
 import * as cm from '../src/server/commercial';
 import * as docs from '../src/server/jfdocs';
 import { localWrite } from '../src/server/storage';
-import { emailDraft } from '../src/server/emails';
+import { emailDraft, emailEml, priceFile } from '../src/server/emails';
 import { setAiNetwork } from '../src/server/ai';
 import { partiesMissing } from '../src/lib/commercialRules';
-import { partiesMail, partiesToAsk, partyReplies, readParties } from '../src/server/parties';
+import { partyReplies, readParties } from '../src/server/parties';
+import { runBackgroundReads } from '../src/server/inboxcron';
 
 let admin: Actor, cora: Actor, fileId: string, rate: any;
 const ai: Record<string, any> = {};
@@ -46,13 +47,13 @@ test('point 3: only the missing party is asked — an import asks for the shippe
   assert.doesNotMatch(d.body, /consignee/i, 'our customer is the consignee on an import — not asked');
 });
 
-test('point 3: asked by itself once after the customer confirms; without Outlook the reason shows; the reply is read and saved', async () => {
+test('point 3 (9 Dec): never emailed by itself after the customer confirms; the reply is read and saved', async () => {
   await q(`update job_files set stage = 'customer_confirmed', updated_at = now() where id = $1`, [fileId]);
-  assert.deepEqual((await partiesToAsk(5)).map((x: any) => x.id), [fileId]);
-  await partiesMail(cora, fileId);
+  const before = (await one('select count(*)::int n from email_messages where job_file_id = $1', [fileId])).n;
+  await runBackgroundReads(5).catch(() => {});
+  assert.equal((await one('select count(*)::int n from email_messages where job_file_id = $1', [fileId])).n, before, 'nothing sent by itself');
   const g: any = await getJobFile(cora, fileId);
-  assert.match(g.parties_mail_error, /Outlook is not connected/);
-  assert.equal((await partiesToAsk(5)).length, 0, 'not tried again and again');
+  assert.equal(g.parties_mail_at, null);
 
   const e = await one(`insert into email_messages (job_file_id, direction, status, from_addr, from_name, subject, body_text, source, created_at)
      values ($1, 'in', 'received', 'ops@entoen.ae', 'Entoen Ops', 'Re: shipment', 'Shipper: Ocean Grout Ltd, Unit 4 Shannon Industrial Estate, Co. Clare, Ireland, Mr Kelly +353 61 555 0199', 'mailbox', now()) returning id`, [fileId]);
@@ -88,6 +89,34 @@ test('point 8: the customer\'s documents are offered on the agent rate email; ou
   await up('Our quotation.pdf', 'agent_rate');
   const d: any = await emailDraft(cora, { kind: 'vendor_request', id: rate.id });
   assert.deepEqual(d.files.map((f: any) => [f.id, f.name]), [[pl, 'Packing list.pdf']]);
+});
+
+test('9 Dec (strict): our quotation never goes to an agent, an agent\'s rate never to the customer, one email never to both', async () => {
+  const up = async (name: string, doc_type: string) => {
+    const r = await docs.requestJfUpload(cora, fileId, { file_name: name, mime_type: 'application/pdf', size: 500, doc_type });
+    await localWrite(new URL('http://x' + r.upload.url).searchParams.get('key')!, Buffer.alloc(500, name.length), 'application/pdf');
+    return (await docs.confirmJfUpload(cora, fileId, { ticket: r.ticket })).uploaded_document_id as string;
+  };
+  // the customer answers our quotation and sends it back with their reply (our selling price is in it)
+  const reply = await one(`insert into email_messages (job_file_id, direction, status, from_addr, subject, source) values ($1,'in','received','ops@entoen.ae','RE: Quotation Q-1001','mailbox') returning id, party`, [fileId]);
+  assert.equal(reply.party, 'customer');
+  const ourQuote = await up('Quotation_Q-1001.pdf', 'correspondence');
+  await q('update jf_documents set email_id = $2 where id = $1', [ourQuote, reply.id]);
+  const theirRate = await up('DFA offer 20ft.pdf', 'correspondence');
+  await q(`update jf_documents set side = 'vendor' where id = $1`, [theirRate]);
+  const d: any = await emailDraft(cora, { kind: 'vendor_request', id: rate.id, update: 'target_rate_request' });
+  assert.deepEqual(d.files.map((f: any) => f.name), ['Packing list.pdf'], 'never our quotation, never an agent file');
+  // added by hand: refused
+  await assert.rejects(emailEml(cora, { kind: 'vendor_request', id: rate.id, update: 'target_rate_request', to: ['ops@dfa.ie'], extra_ids: [ourQuote] }), /can't be sent to an agent/);
+  await assert.rejects(emailEml(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:parties_needed', to: ['ops@entoen.ae'], extra_ids: [theirRate] }), /can't be sent to the customer/);
+  // one email to the agent and the customer together: refused, both ways
+  await assert.rejects(emailEml(cora, { kind: 'vendor_request', id: rate.id, update: 'target_rate_request', to: ['ops@dfa.ie'], cc: ['ops@entoen.ae'] }), /ops@entoen\.ae is the customer/);
+  await assert.rejects(emailEml(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:parties_needed', to: ['ops@entoen.ae', 'ops@dfa.ie'] }), /ops@dfa\.ie is an agent/);
+  // the right people with the right files still go
+  assert.ok(await emailEml(cora, { kind: 'vendor_request', id: rate.id, update: 'target_rate_request', to: ['ops@dfa.ie'], attach_ids: d.files.map((f: any) => f.id) }));
+  // names
+  for (const n of ['Quotation Q-1005.pdf', 'Q-1005 Rev. 1.pdf', 'quote_final.pdf', 'Rate sheet.xlsx', 'Proforma.pdf', 'Price list.pdf']) assert.ok(priceFile(n), n);
+  for (const n of ['Packing list.pdf', 'Commercial invoice.pdf', 'Certificate of origin.pdf', 'MSDS.pdf', 'BL draft.pdf']) assert.ok(!priceFile(n), n);
 });
 
 test('point 3: when the booking is confirmed the customer gets our origin agent\'s contact to coordinate the collection', async () => {

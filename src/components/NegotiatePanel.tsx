@@ -61,7 +61,7 @@ export function NegotiatePanel({ d, act }: { d: any; act: (b: any, done: string)
         {p.now.sell > p.target && <div className="grid g2" style={{ alignItems: 'start' }}>
           <div className="panel" style={{ margin: 0 }}><h3 style={{ marginTop: 0 }}>1. Match it from our margin</h3>
             <div className="small">New selling {n(p.match.sell)} · margin <b style={{ color: p.match.loss ? '#9B2C2C' : undefined }}>{n(p.match.margin)} ({p.match.margin_pct ?? '—'}%){p.match.loss && ' — LOSS'}</b></div>
-            <div className="small muted">{p.match.approvals.length ? `Needs approval by ${p.match.approvals.join(' and ')}.` : 'No approval needed.'} A new version is made; the customer sees totals to the nearest 10.</div>
+            <div className="small muted">{p.match.approvals.length ? `Needs approval by ${p.match.approvals.join(' and ')}.` : 'No approval needed.'} A new version is made; the customer sees totals to the nearest whole number.</div>
             {d.can.revise && <button className="btn small primary" style={{ marginTop: 6 }} disabled={busy} onClick={match}>Match the target</button>}
           </div>
           <div className="panel" style={{ margin: 0 }}><h3 style={{ marginTop: 0 }}>2. Ask the agent</h3>

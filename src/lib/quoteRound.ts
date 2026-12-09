@@ -1,12 +1,12 @@
 /**
- * Point 13 (1 Dec): the customer sees each total rounded to the nearest 10 (up or down), with no rounding line.
+ * Point 13 (1 Dec; 9 Dec: whole number, not 10): the customer sees each total rounded to the nearest whole number (no decimals), with no rounding line.
  * The difference goes into the biggest line it fits into exactly (quantity a whole number that divides it), so the lines still
  * add up to the total. Our own lines, cost and margin stay exactly as entered; the difference is shown inside the CRM.
  */
 type Line = { quantity: string | number; sell_rate: string | number; optional?: boolean | null; route_id?: string | null; sell_amount?: any };
 
 const fils = (v: unknown) => Math.round(Number(v ?? 0) * 100);
-export const roundTen = (f: number) => Math.round(f / 1000) * 1000;   // fils → nearest 10.00
+export const roundWhole = (f: number) => Math.round(f / 100) * 100;   // fils → nearest 1.00 (3125.40 → 3125)
 
 export function customerRounded<T extends Line>(lines: T[]): { lines: T[]; round_off: number; by_route: Record<string, number> } {
   const out = lines.map((l) => ({ ...l }));
@@ -17,7 +17,7 @@ export function customerRounded<T extends Line>(lines: T[]): { lines: T[]; round
   for (const [k, idx] of groups) {
     const amt = (i: number) => Math.round(Number(out[i].quantity) * fils(out[i].sell_rate));
     const total = idx.reduce((t, i) => t + amt(i), 0);
-    const diff = roundTen(total) - total;
+    const diff = roundWhole(total) - total;
     if (!diff) continue;
     const fits = idx.filter((i) => { const q = Number(out[i].quantity); return Number.isInteger(q) && q > 0 && diff % q === 0 && fils(out[i].sell_rate) + diff / q > 0; })
       .sort((a, b) => amt(b) - amt(a));

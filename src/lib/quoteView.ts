@@ -2,7 +2,7 @@ import { customerRounded } from './quoteRound';
 
 /**
  * 4 Dec (point 9): the quotation as the customer sees it — each line in its own currency (local charges in AED, freight in
- * USD), a total per currency (each rounded to the nearest 10), and one total in the quotation's currency at the stated rate.
+ * USD), a total per currency (each rounded to the nearest whole number), and one total in the quotation's currency at the stated rate.
  * Used by the email, the PDF, the print page and the answer page, so they all show the same figures.
  */
 export type ViewLine = { description: string; charge_unit?: string; quantity: string | number; sell_rate: string | number; sell_currency?: string | null;

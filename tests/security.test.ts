@@ -20,7 +20,8 @@ async function rejects(p: Promise<unknown>, code: string) {
   await assert.rejects(p, (e: any) => { assert.equal(e.code, code); return true; });
 }
 function assertNoCommercial(data: unknown, where: string) {
-  const json = JSON.stringify(data);
+  // ids are random: a UUID can contain "4321" by chance, so ids are blanked before checking
+  const json = JSON.stringify(data).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'id');
   for (const leak of [SELL, '4321', '"commercial":', 'add_commercial', 'net_revenue', 'gross_revenue', 'customer_total', 'vat_amount',
     'vat_rate', 'discount', 'profit', 'margin', 'revenue_types', 'Selling price'])
     assert.ok(!json.includes(leak), `${where} leaked "${leak}": ${json.slice(0, 400)}`);

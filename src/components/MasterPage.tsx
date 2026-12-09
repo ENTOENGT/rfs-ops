@@ -99,7 +99,7 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
   const canSendApp = entity === 'drivers' && (can('users.manage') || (can('users.manage_department') && me.department_side === 'transport'));
   const [appFor, setAppFor] = useState<any>(null);
   const [contactsFor, setContactsFor] = useState<string | null>(null);
-  const hasContacts = entity === 'customers';
+  const hasContacts = entity === 'customers' || entity === 'vendors';   // 9 Dec: agents have contacts too
   const hasCoverage = entity === 'vendors';
   const [coverageFor, setCoverageFor] = useState<string | null>(null);
   const [teamsFor, setTeamsFor] = useState<string | null>(null);   // migration 038
@@ -184,7 +184,7 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
               {canSendApp && <td>{APP_STATE[r.app ?? 'none']}</td>}
               {(canEdit || canSendApp || hasContacts || hasCoverage) && <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                 {canSendApp && <><button className="btn small" onClick={() => setAppFor(r)}>Send app link</button>{' '}</>}
-                {hasContacts && <><button className="btn small" onClick={() => setContactsFor(r.id)}>Contacts &amp; Salesmen</button>{' '}</>}
+                {hasContacts && <><button className="btn small" onClick={() => setContactsFor(r.id)}>{entity === 'customers' ? <>Contacts &amp; Salesmen</> : 'Contacts'}</button>{' '}</>}
                 {hasCoverage && <><button className="btn small" onClick={() => setCoverageFor(r.id)}>Coverage</button>{' '}</>}
                 {hasCoverage && <><button className="btn small" onClick={() => setTeamsFor(r.id)}>Teams</button>{' '}</>}
                 {canChange && <><button className="btn small" onClick={() => setEdit(r)}>Edit</button>{' '}</>}
@@ -201,7 +201,7 @@ export default function MasterPage({ entity, embedded }: { entity: string; embed
             <span className="small">Page {page} of {pages}</span>
             <button className="btn small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button></span>}</div>
       </div>
-      {contactsFor && <CustomerContacts customerId={contactsFor} onClose={() => setContactsFor(null)} />}
+      {contactsFor && <CustomerContacts customerId={contactsFor} kind={entity === 'vendors' ? 'agent' : 'customer'} onClose={() => setContactsFor(null)} />}
       {coverageFor && <AgentCoverage vendorId={coverageFor} onClose={() => setCoverageFor(null)} />}
       {teamsFor && <VendorTeams vendorId={teamsFor} onClose={() => setTeamsFor(null)} />}
       {appFor && <SendAppLink driverId={appFor.id} name={appFor.full_name} onClose={(ch) => { setAppFor(null); if (ch) load(); }} />}

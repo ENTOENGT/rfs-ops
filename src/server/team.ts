@@ -123,6 +123,25 @@ async function setCommercialFields(c: any, actor: Actor, userId: string, cur: an
     await c.query(`insert into user_assignments (user_id, field, old_value, new_value, old_label, new_label, reason, changed_by, changed_by_name)
       values ($1,'coordinator',$2,$3,$4,$5,$6,$7,$8)`, [userId, cur?.coordinator_id ?? null, coord, await name(cur?.coordinator_id ?? null), await name(coord), reason, actor.id, actor.full_name]);
   }
+  // 9 Dec: a Salesman can have several Coordinators. users.coordinator_id is the main one; coordinator_ids are the others.
+  const before: string[] = (await c.query('select coordinator_id from salesman_coordinators where salesman_id = $1', [userId])).rows.map((r: any) => r.coordinator_id);
+  const oldOthers = before.filter((x) => x !== (cur?.coordinator_id ?? null));
+  let others: string[] = b.coordinator_ids !== undefined
+    ? [...new Set<string>((Array.isArray(b.coordinator_ids) ? b.coordinator_ids : []).filter(Boolean).map(String))] : oldOthers;
+  others = roleCode === 'sales' ? others.filter((x) => x !== coord) : [];
+  if (others.length && !coord) throw bad('Choose the main Coordinator first');
+  for (const id of others) {
+    if (!UUID.test(id) || id === userId) throw bad('Choose the other Coordinators');
+    const k = await one(`select u.id from users u join roles r on r.id = u.role_id where u.id = $1 and r.code = 'coordinator' and u.is_active and u.deleted_at is null`, [id], c);
+    if (!k) throw bad('Every Coordinator must be an active user with the Coordinator role');
+  }
+  const all = coord ? [coord, ...others] : [];
+  await c.query('delete from salesman_coordinators where salesman_id = $1 and not (coordinator_id = any($2::uuid[]))', [userId, all]);
+  for (const id of all) await c.query('insert into salesman_coordinators (salesman_id, coordinator_id) values ($1,$2) on conflict do nothing', [userId, id]);
+  const names = async (ids: string[]) => ids.length ? (await c.query('select string_agg(full_name, \', \' order by full_name) n from users where id = any($1::uuid[])', [ids])).rows[0].n : null;
+  if ([...oldOthers].sort().join() !== [...others].sort().join())
+    await c.query(`insert into user_assignments (user_id, field, old_value, new_value, old_label, new_label, reason, changed_by, changed_by_name)
+      values ($1,'coordinators',$2,$3,$4,$5,$6,$7,$8)`, [userId, oldOthers.join(',') || null, others.join(',') || null, await names(oldOthers), await names(others), reason, actor.id, actor.full_name]);
 }
 
 /**
@@ -246,7 +265,9 @@ export async function listUsers(actor: Actor) {
       u.designation_id, (select g.name from designations g where g.id = u.designation_id) designation_name,
       (select count(*)::int from users s where s.manager_id = u.id and s.deleted_at is null and s.is_active) reports_count, u.full_name, u.email, u.mobile, u.is_active, u.must_change_password, u.last_login_at, u.created_at,
       u.division, u.coordinator_id, (select k.full_name from users k where k.id = u.coordinator_id) coordinator_name,
-      (select count(*)::int from users s where s.coordinator_id = u.id and s.deleted_at is null and s.is_active) salesmen_count,
+      array(select sc.coordinator_id from salesman_coordinators sc where sc.salesman_id = u.id and sc.coordinator_id is distinct from u.coordinator_id) coordinator_ids,
+      (select string_agg(k.full_name, ', ' order by k.full_name) from salesman_coordinators sc join users k on k.id = sc.coordinator_id where sc.salesman_id = u.id and sc.coordinator_id is distinct from u.coordinator_id) other_coordinators,
+      (select count(*)::int from salesman_coordinators sc join users s on s.id = sc.salesman_id where sc.coordinator_id = u.id and s.deleted_at is null and s.is_active) salesmen_count,
       d.is_active department_active, r.retired_at is not null role_retired,
       r.id role_id, r.code role_code, r.name role_name, r.is_manager, r.app_only, d.id department_id, d.name department_name, d.side department_side
     from users u join roles r on r.id = u.role_id left join departments d on d.id = u.department_id
@@ -355,7 +376,7 @@ export async function updateUser(actor: Actor, id: string, b: any) {
     }
     for (const [field, , val] of changes)
       await c.query(`update users set ${field} = $2, updated_at = now() where id = $1`, [id, val]);
-    if (b.division !== undefined || b.coordinator_id !== undefined || newRole !== cur.role_id) {
+    if (b.division !== undefined || b.coordinator_id !== undefined || b.coordinator_ids !== undefined || newRole !== cur.role_id) {
       const rc = (await one('select code from roles where id = $1', [newRole], c)).code;
       await setCommercialFields(c, actor, id, cur, b, rc);
     }

@@ -89,13 +89,13 @@ test('negotiated option → revised quotation with only that option at the negot
   // 3. the revised quotation: only option 2, at the new price, REVISED QUOTATION on top — print copy, download and email the same
   const copy: any = await qt.customerCopy(cora, id);
   assert.deepEqual([copy.options.map((o: any) => o.option_no), copy.revision.no], [[2], 1]);
-  assert.deepEqual(copy.options[0].totals.by_currency, [{ currency: 'USD', amount: '1610.00' }, { currency: 'AED', amount: '500.00' }]);
-  assert.ok(Math.abs(Number(copy.options[0].totals.consolidated.amount) - 1750) <= 5, 'all in ≈ the target (the freight is rounded to the nearest 10)');
+  assert.deepEqual(copy.options[0].totals.by_currency, [{ currency: 'USD', amount: '1614.00' }, { currency: 'AED', amount: '500.00' }]);
+  assert.ok(Math.abs(Number(copy.options[0].totals.consolidated.amount) - 1750) <= 5, 'all in ≈ the target (the freight is rounded to the nearest whole number)');
   s = await sendIt(id);
   const dl = text((await quotationPdf(cora, id)).bytes);
   for (const t of [s.pdf, dl]) {
     assert.match(t, /REVISED QUOTATION/); assert.match(t, /Revision 1/);
-    assert.match(t, /Option 2:/); assert.match(t, /1,610\.00/);
+    assert.match(t, /Option 2:/); assert.match(t, /1,614\.00/);
     assert.doesNotMatch(t, /Option [13]:|CNSHA|CNSZX|1,700\.00|1,500\.00|1,900\.00/);
   }
   assert.equal(s.pdf.replace(/\s+/g, ' '), dl.replace(/\s+/g, ' '), 'the emailed PDF is the downloaded PDF');

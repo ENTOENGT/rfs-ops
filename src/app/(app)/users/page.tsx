@@ -53,7 +53,8 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
       if (user) {
         await api(`/api/users/${user.id}`, { method: 'PATCH', body: { full_name: f.full_name, mobile: f.mobile, role_id: f.role_id,
           ...(all ? { department_id: f.department_id } : {}), overrides: f.overrides,
-          ...(commercial ? { division: f.division || null, coordinator_id: roleCode === 'sales' ? (f.coordinator_id || null) : undefined } : {}),
+          ...(commercial ? { division: f.division || null, coordinator_id: roleCode === 'sales' ? (f.coordinator_id || null) : undefined,
+            coordinator_ids: roleCode === 'sales' && f.coordinator_id ? (f.coordinator_ids ?? []) : undefined } : {}),
           designation_id: f.designation_id || null, ...((f.manager_id ?? '') !== (user.manager_id ?? '') ? { manager_id: f.manager_id || null } : {}),
           assignment_reason: f.assignment_reason } });
         onDone(`Changes saved for ${f.full_name}. They will be asked to sign in again if their access changed.`);
@@ -90,9 +91,18 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
           {commercial && !docsDept && <label className="f"><span>Division (optional — empty means every division)</span>
             <select value={f.division ?? ''} onChange={set('division')}><option value="">All divisions</option>
               {data.divisions.map(([k, n]: [string, string]) => <option key={k} value={k}>{n}</option>)}</select></label>}
-          {roleCode === 'sales' && <label className="f"><span>Dedicated Coordinator</span>
+          {roleCode === 'sales' && <label className="f"><span>Main Coordinator</span>
             <select value={f.coordinator_id ?? ''} onChange={set('coordinator_id')}><option value="">Not assigned yet</option>
               {data.coordinators.map((c: any) => <option key={c.id} value={c.id}>{c.full_name}{c.division ? ` — ${data.divisions.find(([k]: [string]) => k === c.division)?.[1]}` : ''}</option>)}</select></label>}
+          {/* 9 Dec: one Salesman can have several Coordinators */}
+          {roleCode === 'sales' && f.coordinator_id && <div className="f span2"><span>Other Coordinators (optional)</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px' }}>
+              {data.coordinators.filter((c: any) => c.id !== f.coordinator_id).map((c: any) => {
+                const on = (f.coordinator_ids ?? []).includes(c.id);
+                return <label key={c.id} style={{ display: 'flex', gap: 6, alignItems: 'center', fontWeight: 400 }}>
+                  <input type="checkbox" checked={on} onChange={() => setF({ ...f, coordinator_ids: on ? f.coordinator_ids.filter((x: string) => x !== c.id) : [...(f.coordinator_ids ?? []), c.id] })} />{c.full_name}</label>;
+              })}
+              {data.coordinators.length < 2 && <span className="muted small">No other Coordinators yet.</span>}</div></div>}
           {coordChanged && <label className="f span2"><span>Reason for changing the Coordinator <em>*</em></span><input value={f.assignment_reason ?? ''} onChange={set('assignment_reason')} /></label>}
           <label className="f"><span>Designation</span><select value={f.designation_id ?? ''} onChange={set('designation_id')}>
             <option value="">No title yet</option>
@@ -106,7 +116,7 @@ function UserForm({ user, data, onDone, onClose }: { user?: any; data: any; onDo
         {user && <p className="small" style={{ marginTop: 6 }}>{history === null
           ? <button className="linkish" onClick={() => api(`/api/users/${user.id}/assignments`).then(setHistory).catch((e) => setErr(e.message))}>Show assignment history</button>
           : history.length === 0 ? <span className="muted">No changes to the reporting line, title, division or Coordinator yet.</span>
-          : history.map((h, i) => <span key={i} style={{ display: 'block' }}>{new Date(h.at).toLocaleDateString('en-GB')} — {({ coordinator: 'Coordinator', division: 'Division', manager: 'Reports to', designation: 'Designation', role: 'Role', department: 'Department' } as Record<string, string>)[h.field] ?? h.field}: {h.old_label ?? 'none'} → {h.new_label ?? 'none'}
+          : history.map((h, i) => <span key={i} style={{ display: 'block' }}>{new Date(h.at).toLocaleDateString('en-GB')} — {({ coordinator: 'Coordinator', coordinators: 'Other Coordinators', division: 'Division', manager: 'Reports to', designation: 'Designation', role: 'Role', department: 'Department' } as Record<string, string>)[h.field] ?? h.field}: {h.old_label ?? 'none'} → {h.new_label ?? 'none'}
             {h.reason && <> ({h.reason})</>} · {h.changed_by_name}</span>)}</p>}
         {user && showSell && <label className="f" style={{ marginTop: 14 }}><span>Selling price, revenue and profit</span>
           <select value={sell} onChange={(e) => setSell(e.target.value)}>
@@ -351,7 +361,7 @@ export default function Users() {
             <td>{u.department_name ?? <span className="flag">No department</span>}{u.department_name && u.department_active === false && <div className="flag">Department retired — move this user</div>}</td>
             <td>{u.role_name}{u.is_manager && <span className="badge outline" style={{ marginLeft: 6 }}>Manager</span>}{u.role_retired && <div className="flag">Role retired — give this user a new role</div>}</td>
             <td className="small">{u.manager_name ?? <span className="muted">—</span>}{u.reports_count > 0 && <div className="muted">{u.reports_count} report{u.reports_count === 1 ? 's' : ''} to them</div>}</td>
-            <td className="small">{[...data.divisions, ...(data.docs_divisions ?? [])].find(([k]: [string]) => k === u.division)?.[1] ?? ''}{u.coordinator_name && <div>Coordinator: {u.coordinator_name}</div>}
+            <td className="small">{[...data.divisions, ...(data.docs_divisions ?? [])].find(([k]: [string]) => k === u.division)?.[1] ?? ''}{u.coordinator_name && <div>Coordinator: {u.coordinator_name}{u.other_coordinators && `, ${u.other_coordinators}`}</div>}
               {u.salesmen_count > 0 && <div className="muted">{u.salesmen_count} Salesm{u.salesmen_count === 1 ? 'an' : 'en'}</div>}</td>
             <td>{u.overrides.length ? <span className="flag">{u.overrides.length}</span> : '—'}</td>
             <td>{fmtDateTime(u.last_login_at)}</td>

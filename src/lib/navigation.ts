@@ -31,13 +31,14 @@ export const MODULES: NavModule[] = [
     { href: '/commercials/enquiries?view=c_enquiry', label: 'New Enquiries', section: 'Pipeline' },
     { href: '/commercials/enquiries?view=c_cargo', label: 'Awaiting Cargo Details', section: 'Pipeline' },   // 5 Dec
     { href: '/job-files/new', label: 'New enquiry', perm: 'jobfiles.create', section: 'Create' }] },
-  { key: 'rates', label: 'Rates', icon: 'scale', perm: ['vendors.requests', 'vendors.manage', 'rates.agent_coordination'], items: [
+  { key: 'rates', label: 'Rates', icon: 'scale', perm: ['vendors.requests', 'vendors.manage', 'rates.agent_coordination', 'rates.library'], items: [
     { href: '/vendor-requests?service=rate&rate_source=overseas_agent', label: 'Agent rate requests' },
     { href: '/vendor-requests?service=rate&rate_source=agent_coordinator', label: 'Via Agent Coordinator' },
     { href: '/vendor-requests?mine=assigned&status=requested', label: 'Assigned to me', perm: 'rates.agent_coordination' },
     { href: '/vendor-requests?service=rate&rate_source=shipping_line', label: 'Direct liner rates', section: 'Direct carriers' },
     { href: '/vendor-requests?service=rate&rate_source=airline', label: 'Direct airline rates', section: 'Direct carriers' },
-    { href: '/commercials/enquiries?view=c_quoting', label: 'Rate comparison', perm: COMMERCIAL, section: 'Compare' }] },
+    { href: '/commercials/enquiries?view=c_quoting', label: 'Rate comparison', perm: COMMERCIAL, section: 'Compare' },
+    { href: '/rate-library', label: 'Agent rates by port', perm: 'rates.library', section: 'Compare' }] },
   { key: 'quotations', label: 'Quotations', icon: 'quote', perm: 'quotes.view', items: [
     { href: '/quotations?status=open', label: 'Open quotations' },
     { href: '/quotations?status=pending_approval&my_approval=1', label: 'Waiting for my approval', perm: 'quotes.salesman_approve' },

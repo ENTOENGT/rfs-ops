@@ -52,13 +52,13 @@ test('customer target → agent comes down → the team is told, the quotation w
   await vr.vendorRequestAction(cora, r.id, { status: 'quoted', currency: 'USD', quoted_cost: '2750', rate_valid_until: D(10) });
   const id = (await qt.createQuotation(cora, { customer_id: cust, service_type: 'sea_fcl', job_file_id: f, currency: 'USD', valid_until: D(10), lines: [
     { description: 'Ocean freight', charge_unit: 'shipment', quantity: '1', cost_rate: '2750', margin_type: 'percent', margin_value: '10', vendor_request_id: r.id }] })).id;
-  assert.equal(await sell(id), 3060, 'the customer was sent USD 3,060 (3,055.56 rounded)');
+  assert.equal(await sell(id), 3056, 'the customer was sent USD 3,056 (3,055.56 rounded)');
   // the customer asks for USD 2,950
   await answerLinks(id, 1, [null]);
   const tok = (await one(`select token from quote_answers where quotation_id = $1 and version_no = 1`, [id])).token;
   await answerQuote(tok, { answer: 'negotiate', target_rate: '2950', comment: 'Our target is 2950' }, '1.2.3.4');
   let g: any = await qt.getQuotation(cora, id);
-  assert.deepEqual(g.customer_targets.map((x: any) => [x.target, x.now, x.below]), [[2950, 3060, false]]);
+  assert.deepEqual(g.customer_targets.map((x: any) => [x.target, x.now, x.below]), [[2950, 3056, false]]);
 
   // the vendor comes down to USD 2,500 → the team gets "quote the customer's target, not lower"
   await vr.vendorRequestAction(cora, r.id, { what: 'revise_rate', quoted_cost: '2500', note: 'Better rate for this customer' });
@@ -71,7 +71,7 @@ test('customer target → agent comes down → the team is told, the quotation w
   const x: any = await qt.getQuotation(cora, id);
   await qt.updateQuotation(cora, id, { lines: x.lines.map((l: any) => ({ ...l, cost_rate: '2500' })) });
   g = await qt.getQuotation(cora, id);
-  assert.deepEqual(g.customer_targets.map((t: any) => [t.target, t.below, t.gap]), [[2950, true, 170]], 'warned: USD 170 below what the customer asked');
+  assert.deepEqual(g.customer_targets.map((t: any) => [t.target, t.below, t.gap]), [[2950, true, 172]], 'warned: USD 172 below what the customer asked');
   // one click: raised to exactly the customer's target, in place (no extra revision), approved again inside the cap
   await qt.quotationAction(cora, id, { action: 'match_target', target: '2950', raise: true });
   g = await qt.getQuotation(cora, id);

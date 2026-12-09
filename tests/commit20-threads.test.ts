@@ -194,3 +194,15 @@ test('the Emails tab: each email under its party; a vendor\'s email the CRM coul
   const d: any = await emailDraft(cora, { kind: 'job_file', id: fileId });
   assert.equal(d.thread.with, 'the customer');
 });
+
+test('9 Dec: an agent\'s contact (other company domain) is that agent in the email threads; contacts need agent rights', async () => {
+  const { saveAgentContact, listAgentContacts } = await import('../src/server/contacts');
+  await assert.rejects(saveAgentContact(sally, agentA, { full_name: 'Ana', email: 'ana@alpha-group.example' }), (e: any) => e.code === 'FORBIDDEN');
+  const r: any = await saveAgentContact(admin, agentA, { salutation: 'ms', full_name: 'Ana Silva', role: 'Pricing', phone: '+44 20 7946 0000', email: 'ana@alpha-group.example' });
+  assert.deepEqual(r.contacts.map((c: any) => [c.salutation, c.full_name, c.role, c.phone]), [['Ms', 'Ana Silva', 'Pricing', '+44 20 7946 0000']]);
+  await assert.rejects(saveAgentContact(admin, agentA, { full_name: 'Nobody' }), /phone number or an email/);
+  await arrives('cora', 'ana@alpha-group.example', 'Space update for your booking', null, cora);
+  const e = await one(`select party, party_vendor_id from email_messages where from_addr = 'ana@alpha-group.example'`);
+  assert.deepEqual([e.party, e.party_vendor_id], ['agent', agentA]);
+  assert.equal((await listAgentContacts(cora, agentA) as any).contacts.length, 1);
+});

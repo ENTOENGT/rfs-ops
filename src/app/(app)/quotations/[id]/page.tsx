@@ -297,7 +297,7 @@ function ChargesPanel({ d, buyingView, sellingView, profitView }: { d: any; buyi
     <dl className="kv q-totals">
       {d.totals.cost_total !== undefined && <><dt>Total cost</dt><dd>{byCur(d.lines, costOf)}{allIn(d.lines, costOf, 'cost_amount', ' all in, at the rates used')}</dd></>}
       {seen && <><dt>Total to customer</dt><dd><b>{totalsText(seen.totals(undefined))}</b>
-        <div className="muted small">As the customer sees it (each currency to the nearest 10){seen.totals(undefined).consolidated ? ` · all in ${fmtMoney(seen.totals(undefined).consolidated!.amount, cur)} at ${ratesText(seen.totals(undefined))}` : ''}</div></dd></>}
+        <div className="muted small">As the customer sees it (each currency to the nearest whole number){seen.totals(undefined).consolidated ? ` · all in ${fmtMoney(seen.totals(undefined).consolidated!.amount, cur)} at ${ratesText(seen.totals(undefined))}` : ''}</div></dd></>}
       {d.totals.margin !== undefined && <><dt>Margin</dt><dd>{fmtMoney(d.totals.margin, cur)}{d.totals.margin_pct !== null && ` (${d.totals.margin_pct}%)`}
         {d.totals.margin_pct !== null && Number(d.totals.margin_pct) < d.min_margin_pct && <span className="flag" style={{ marginLeft: 8 }}>Below {d.min_margin_pct}% — needs approval</span>}</dd></>}
     </dl>

@@ -1,16 +1,26 @@
--- 9 Dec: email threading. Every email on an enquiry belongs to ONE conversation partner: the customer, one agent (vendor),
--- or someone else. The CRM continues that partner's own thread and never mixes them.
--- Safe to run twice; only adds columns, a function and a trigger, and fills the new columns of the emails already there.
+-- 9 Dec: contacts as in the old system's Party Maintenance (Salute, Name, Office phone, Mobile, Email, Designation — no fax):
+-- customer contacts get Salute and Office phone; agents get contacts of their own. Safe to run twice; nothing is deleted.
 
-alter table email_messages add column if not exists party text;
-alter table email_messages add column if not exists party_vendor_id uuid references vendors(id);
-alter table email_messages drop constraint if exists email_messages_party_check;
-alter table email_messages add constraint email_messages_party_check check (party is null or party in ('customer', 'agent', 'other'));
-create index if not exists em_party_idx on email_messages (job_file_id, party, party_vendor_id);
+alter table customer_contacts add column if not exists salutation text;
+alter table customer_contacts add column if not exists phone text;
 
--- Who an email is with. In order: the agent's rate request it belongs to; an exact address (agents and their teams, the
--- customer, its contacts, the people on this enquiry's customer emails); the earlier emails of the same Outlook conversation;
--- the same company domain (never Gmail and the like). Else 'other'.
+create table if not exists vendor_contacts (
+  id uuid primary key default gen_random_uuid(),
+  vendor_id uuid not null references vendors(id),
+  salutation text,                              -- Mr / Ms / Mrs / Dr
+  full_name text not null,
+  role text,                                    -- designation
+  phone text,                                   -- office
+  mobile text,
+  email text,
+  remarks text,
+  created_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+create index if not exists vendor_contacts_vendor_idx on vendor_contacts (vendor_id) where deleted_at is null;
+alter table vendor_contacts enable row level security;
+
+-- an email from / to an agent's contact belongs to that agent's conversation (migration 063)
 create or replace function email_party(p_file uuid, p_dir text, p_from text, p_to text, p_vr uuid, p_conv text, p_self uuid default null,
   out party text, out vendor_id uuid) language plpgsql stable as $$
 declare
@@ -28,6 +38,7 @@ begin
   foreach a in array addrs loop
     select v.id into vendor_id from vendors v
       where lower(v.email) = a
+         or exists (select 1 from vendor_contacts k where k.vendor_id = v.id and k.deleted_at is null and lower(k.email) = a)
          or exists (select 1 from vendor_teams t where t.vendor_id = v.id and (lower(t.email) = a
            or a = any (array(select lower(trim(y)) from unnest(regexp_split_to_array(coalesce(t.cc_emails, ''), '[,;]')) y))))
       order by exists (select 1 from vendor_requests r where r.vendor_id = v.id and r.job_file_id = p_file) desc limit 1;
@@ -52,6 +63,7 @@ begin
     select v.id into vendor_id from vendors v
       where lower(split_part(v.email, '@', 2)) = d
          or exists (select 1 from vendor_teams t where t.vendor_id = v.id and lower(split_part(t.email, '@', 2)) = d)
+         or exists (select 1 from vendor_contacts k where k.vendor_id = v.id and k.deleted_at is null and lower(split_part(k.email, '@', 2)) = d)
       order by exists (select 1 from vendor_requests r where r.vendor_id = v.id and r.job_file_id = p_file) desc limit 1;
     if vendor_id is not null then party := 'agent'; return; end if;
     if exists (select 1 from customers c where c.id = cust and lower(split_part(c.email, '@', 2)) = d)
@@ -62,30 +74,34 @@ begin
   party := 'other';
 end $$;
 
--- Worked out when an email is saved (unless the CRM already says who it is with), and again when it is linked to a rate request.
-create or replace function email_party_set() returns trigger language plpgsql as $$
-declare r record;
-begin
-  if new.job_file_id is null then return new; end if;
-  if tg_op = 'INSERT' and new.party is not null then return new; end if;
-  if tg_op = 'UPDATE' and new.vendor_request_id is not distinct from old.vendor_request_id and new.party is not null then return new; end if;
-  select * into r from email_party(new.job_file_id, new.direction, new.from_addr, new.to_addrs, new.vendor_request_id, new.conversation_id, new.id);
-  new.party := r.party; new.party_vendor_id := r.vendor_id;
-  return new;
-end $$;
-drop trigger if exists email_party_trg on email_messages;
-create trigger email_party_trg before insert or update of vendor_request_id, party on email_messages
-  for each row execute function email_party_set();
+insert into schema_migrations (name) values ('064_contacts.sql') on conflict do nothing;
+-- 9 Dec: one Salesman can have several Coordinators.
+-- users.coordinator_id stays as the Salesman's MAIN Coordinator; this table lists all of them (main included).
+-- Safe to run twice; only adds a table and copies the existing mapping.
+create table if not exists salesman_coordinators (
+  salesman_id uuid not null references users(id),
+  coordinator_id uuid not null references users(id),
+  added_at timestamptz not null default now(),
+  primary key (salesman_id, coordinator_id)
+);
+create index if not exists salesman_coordinators_coord_idx on salesman_coordinators (coordinator_id);
+alter table salesman_coordinators enable row level security;
 
--- the emails already there, oldest first (so a conversation's later emails follow its first one)
-do $$
-declare e record; r record;
-begin
-  for e in select id, job_file_id, direction, from_addr, to_addrs, vendor_request_id, conversation_id from email_messages
-      where party is null and job_file_id is not null order by coalesce(sent_at, created_at) loop
-    select * into r from email_party(e.job_file_id, e.direction, e.from_addr, e.to_addrs, e.vendor_request_id, e.conversation_id, e.id);
-    update email_messages set party = r.party, party_vendor_id = r.vendor_id where id = e.id;
-  end loop;
-end $$;
+insert into salesman_coordinators (salesman_id, coordinator_id)
+  select id, coordinator_id from users where coordinator_id is not null
+on conflict do nothing;
 
-insert into schema_migrations (name) values ('063_email_party.sql') on conflict do nothing;
+-- history line for the other Coordinators
+alter table user_assignments drop constraint if exists user_assignments_field_check;
+alter table user_assignments add constraint user_assignments_field_check
+  check (field in ('coordinator', 'coordinators', 'division', 'manager', 'designation', 'role', 'department'));
+
+insert into schema_migrations (name) values ('065_salesman_coordinators.sql') on conflict do nothing;
+-- 9 Dec: the agent rate library — every agent rate received, by port (POL → POD), across all enquiries.
+-- Given to nobody by default: the Super Admin ticks it for the chosen users (Users → the user → extra rights).
+-- Safe to run twice; only adds one permission.
+insert into permissions (code, module, name, sensitivity, action) values
+  ('rates.library', 'Rates', 'Agent rate library: see every agent rate by port, across all enquiries', 'cost', 'view')
+on conflict (code) do nothing;
+
+insert into schema_migrations (name) values ('066_rate_library.sql') on conflict do nothing;

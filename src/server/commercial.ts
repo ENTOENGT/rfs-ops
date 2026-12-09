@@ -99,7 +99,8 @@ export function customerScopeSql(a: Actor, params: unknown[], alias = 'c') {
   const me = `$${params.length}`;
   return ` and (not exists (select 1 from customer_salesmen o where o.customer_id = ${alias}.id and o.removed_at is null)
     or exists (select 1 from customer_salesmen o join users s on s.id = o.user_id where o.customer_id = ${alias}.id and o.removed_at is null
-      and (o.user_id = ${me} or s.coordinator_id = ${me})))`;
+      and (o.user_id = ${me} or s.coordinator_id = ${me}
+        or exists (select 1 from salesman_coordinators sc where sc.salesman_id = s.id and sc.coordinator_id = ${me}))))`;
 }
 export async function assertCustomerAllowed(a: Actor, customerId: string, db?: Db) {
   const p: unknown[] = [customerId];
@@ -175,7 +176,8 @@ export async function resolvePeople(actor: Actor, b: any, customerId: string, di
   if (salesmanId) {
     if (!isUuid(salesmanId)) throw bad('Choose the Salesman');
     // the owner is a Salesman — or the team manager creating it, who handles their own part of sales (feedback 17 Nov)
-    s = await one(`select u.id, u.full_name, u.division, u.coordinator_id from users u join roles r on r.id = u.role_id
+    s = await one(`select u.id, u.full_name, u.division, u.coordinator_id,
+      array(select sc.coordinator_id from salesman_coordinators sc where sc.salesman_id = u.id) coordinator_ids from users u join roles r on r.id = u.role_id
       where u.id = $1 and (r.code = 'sales' or (u.id = $2 and $3::boolean)) and u.is_active and u.deleted_at is null`, [salesmanId, actor.id, actor.role_is_manager], db);
     if (!s) throw bad('The owner must be an active Salesman, or yourself as a team manager');
     if (actor.role_code === 'coordinator' && s.coordinator_id && s.coordinator_id !== actor.id && !actor.has('commercial.manage')) {
@@ -183,8 +185,12 @@ export async function resolvePeople(actor: Actor, b: any, customerId: string, di
     }
     await claimCustomer(db, actor, customerId, salesmanId);
   }
-  let coordinatorId: string | null = s?.coordinator_id ?? (actor.role_code === 'coordinator' ? actor.id : null);
-  if (b.coordinator_id && (actor.has('commercial.manage') || actor.isSuperAdmin || actor.role_is_manager)) {
+  // 9 Dec: a Salesman can have several Coordinators — a Coordinator opening it for their Salesman keeps it; otherwise the main one
+  const mapped: string[] = s?.coordinator_ids ?? [];
+  let coordinatorId: string | null = actor.role_code === 'coordinator' && (mapped.includes(actor.id) || !s?.coordinator_id) ? actor.id
+    : s?.coordinator_id ?? (actor.role_code === 'coordinator' ? actor.id : null);
+  if (b.coordinator_id && mapped.includes(b.coordinator_id)) coordinatorId = b.coordinator_id;   // any of the Salesman's own Coordinators
+  else if (b.coordinator_id && (actor.has('commercial.manage') || actor.isSuperAdmin || actor.role_is_manager)) {
     if (!isUuid(b.coordinator_id) || !(await one(`select 1 from users u join roles r on r.id = u.role_id where u.id = $1 and r.code = 'coordinator' and u.is_active and u.deleted_at is null`, [b.coordinator_id], db)))
       throw bad('Choose an active Coordinator');
     coordinatorId = b.coordinator_id;

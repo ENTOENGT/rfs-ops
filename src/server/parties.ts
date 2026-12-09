@@ -1,6 +1,7 @@
 /**
  * Point 3 (1 Dec): after the customer confirms, the shipper / consignee details the booking needs.
- *  - Asked by itself, once, from the coordinator's Outlook — only what is still missing (partiesMissing).
+ *  - Asked by the person with "Email customer" → "Shipper / consignee details needed" (9 Dec: never sent by itself) —
+ *    only what is still missing (partiesMissing).
  *  - The customer's reply is read by the AI: what they give goes onto the shipment (never over a detail we already have),
  *    and everyone on the file is told. What is still missing stays on the Next step.
  */
@@ -10,33 +11,6 @@ import { aiConfig, askWithTool } from './ai';
 import { partiesMissing } from '../lib/commercialRules';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
-
-/** Confirmed shipments still missing a party and not asked yet (the last 3 days). */
-export async function partiesToAsk(n: number) {
-  const rows = await q(`select f.id, f.direction, f.shipper, f.consignee, f.notify_party, coalesce(f.coordinator_id, f.cs_handler_id) uid from job_files f
-     where f.stage = 'customer_confirmed' and f.parties_mail_at is null and f.parties_mail_error is null and f.deleted_at is null
-       and f.updated_at > now() - interval '3 days' and coalesce(f.coordinator_id, f.cs_handler_id) is not null order by f.updated_at desc limit 20`);
-  return rows.filter((f: any) => partiesMissing(f).length).slice(0, n);
-}
-
-/** The "details needed" email, from this person's Outlook, in the customer's thread. Once; the reason is kept if it cannot go. */
-export async function partiesMail(actor: Actor, fileId: string) {
-  const f = await one('select id, direction, shipper, consignee, notify_party, parties_mail_at from job_files where id = $1', [fileId]);
-  if (!f || f.parties_mail_at || !partiesMissing(f).length) return { sent: false };
-  const fail = async (why: string) => { await q('update job_files set parties_mail_error = $2 where id = $1', [fileId, why.slice(0, 300)]); return { sent: false, why }; };
-  try {
-    const { canSend } = await import('./outlook');
-    if (!(await canSend(actor.id))) return fail('Outlook is not connected — use "Email customer" → "Shipper / consignee details needed".');
-    const { emailDraft, emailSend } = await import('./emails');
-    const update = 'shipment_update:parties_needed';
-    const d = await emailDraft(actor, { kind: 'job_file', id: fileId, update });
-    const pick = (place: 'to' | 'cc') => d.recipients.filter((r) => r.picked && (r.place ?? 'to') === place).map((r) => r.email);
-    if (!pick('to').length) return fail('The customer has no email saved — add one under Customers → contacts.');
-    await emailSend(actor, { kind: 'job_file', id: fileId, update, to: pick('to'), cc: pick('cc'), subject: d.subject, body: d.body });
-    await q('update job_files set parties_mail_at = now(), parties_mail_error = null where id = $1', [fileId]);
-    return { sent: true };
-  } catch (e: any) { return fail(`Not sent: ${String(e?.message ?? e)}`); }
-}
 
 /** Customer emails on a confirmed shipment that still misses a party, not read yet (5 days). */
 export async function partyReplies(n: number) {

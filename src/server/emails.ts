@@ -43,11 +43,63 @@ const CUSTOMER_DOC_TYPES = ['commercial_invoice', 'packing_list', 'msds', 'sds',
 export async function customerDocs(fileId: string) {
   // 7 Dec (point 8): saved from the customer's emails now, not only by the background job half an hour later
   await (await import('./docsauto')).fetchCustomerFiles(fileId).catch(() => {});
-  return q<{ id: string; name: string; doc_type: string; size: number }>(`select d.id, d.file_name name, d.doc_type, d.size_bytes::int size from jf_documents d left join email_messages e on e.id = d.email_id
+  // 9 Dec (strict): only files the customer sent or we saved by hand — never an agent's file, our own sent files or a price paper
+  // (a customer often sends our quotation back with their reply: it must never be offered to an agent)
+  return (await q<{ id: string; name: string; doc_type: string; size: number }>(`select d.id, d.file_name name, d.doc_type, d.size_bytes::int size from jf_documents d left join email_messages e on e.id = d.email_id
      where d.job_file_id = $1 and d.deleted_at is null and d.replaced_at is null and coalesce(d.status, '') <> 'rejected'
-       and (d.doc_type = any($2) or d.doc_type = 'email_attachment' or (e.direction = 'in' and e.vendor_request_id is null))
-     order by d.created_at limit 30`, [fileId, CUSTOMER_DOC_TYPES]);
+       and coalesce(d.side, 'customer') <> 'vendor'
+       and (e.id is null or (e.direction = 'in' and e.vendor_request_id is null and coalesce(e.party, 'customer') <> 'agent'))
+       and (d.doc_type = any($2) or d.doc_type = 'email_attachment' or e.id is not null)
+     order by d.created_at limit 30`, [fileId, CUSTOMER_DOC_TYPES])).filter((d) => !priceFile(d.name));
 }
+
+/** 9 Dec: a file whose name says it holds prices — a quotation (Q-1005), offer, proforma, rate sheet, tariff, cost sheet or price list. */
+export function priceFile(name: string) {
+  return /\b(quot(e|es|ation|ations)|offers?|pro ?forma|rates?|tariffs?|costs?|costing|prices?|pricing)\b|\bq ?\d{3,}\b/.test(String(name).toLowerCase().replace(/[_\-.]+/g, ' '));
+}
+/** Papers of the shipment itself (no prices of ours or the agents'): these may go to the customer even when an agent sent them. */
+const SHIPMENT_DOCS = ['bill_of_lading', 'hbl', 'air_waybill', 'arrival_notice', 'delivery_order', 'prealert', 'certificate_of_origin', 'msds', 'sds',
+  'dg_declaration', 'packing_list', 'commercial_invoice', 'permit', 'photo'];
+const AGENT_KINDS = ['vendor_request', 'vendor_missing', 'clarify_vendor'];
+const CUSTOMER_KINDS = ['quotation', 'clarify_customer', 'enquiry_missing', 'job_file'];
+type Side = 'customer' | 'agent';
+
+/**
+ * 9 Dec (strict): our selling price never goes to an agent, and the agents' cost never to the customer.
+ * Who an email goes to — by what it is and by every address on it (To and CC) — and one email never goes to both.
+ */
+async function sidesOf(b: any): Promise<Set<Side>> {
+  const fileId = await draftFileId(b.kind, b.id);
+  const sides = new Set<Side>(AGENT_KINDS.includes(b.kind) ? ['agent'] : CUSTOMER_KINDS.includes(b.kind) ? ['customer'] : []);
+  if (b.kind === 'reply') {
+    const e = await one('select party, vendor_request_id from email_messages where id = $1', [b.id]);
+    if (e?.vendor_request_id || e?.party === 'agent') sides.add('agent'); else if (e?.party === 'customer') sides.add('customer');
+  }
+  const addrs = [...(Array.isArray(b.to) ? b.to : []), ...(Array.isArray(b.cc) ? b.cc : [])].map((x: unknown) => String(x).trim().toLowerCase()).filter((x) => EMAIL.test(x));
+  if (!fileId || !addrs.length) return sides;
+  const ours = new Set((await q(`select lower(email) e from users where email is not null union select lower(ms_email) from outlook_connections where ms_email is not null`)).map((r: any) => r.e));
+  for (const a of addrs.filter((x) => !ours.has(x))) {
+    const p = (await partyFor(fileId, [a])).party;
+    if (p !== 'customer' && p !== 'agent') continue;
+    const other: Side = p === 'agent' ? 'customer' : 'agent';
+    if (sides.has(other))
+      throw bad(`${a} is ${p === 'agent' ? 'an agent' : 'the customer'} on this enquiry. ${other === 'customer' ? 'This email is for the customer' : 'This email is for the agent'} — remove that address and send them a separate email (our selling price never goes to an agent, and the agent's cost never to the customer).`);
+    sides.add(p);
+  }
+  return sides;
+}
+
+/** A stored file that may not go to these people: the reason, or null. */
+function blockedFile(doc: { file_name: string; doc_type?: string | null; side?: string | null; from_agent?: boolean | null }, sides: Set<Side>) {
+  if (sides.has('agent') && priceFile(doc.file_name))
+    return `"${doc.file_name}" looks like a quotation or price paper — it can't be sent to an agent (it may show our selling price). Untick it.`;
+  const agentFile = doc.side === 'vendor' || !!doc.from_agent;
+  if (sides.has('customer') && agentFile && (!SHIPMENT_DOCS.includes(String(doc.doc_type)) || priceFile(doc.file_name)))
+    return `"${doc.file_name}" came from an agent and may show their cost — it can't be sent to the customer. Untick it.`;
+  return null;
+}
+const DOC_COLS = `d.storage_path, d.file_name, d.mime_type, d.doc_type, d.side,
+  (select e.vendor_request_id is not null or e.party = 'agent' from email_messages e where e.id = d.email_id) from_agent`;
 /** 7 Dec (point 8): the customer's emails whose files could not all be saved — said before sending, never left out silently. */
 export async function fileWarnings(fileId: string) {
   const rows = await q(`select e.subject, e.sent_at, e.attachment_notes, (select count(*)::int from jf_documents d where d.email_id = e.id and d.deleted_at is null) saved
@@ -356,7 +408,7 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
   if (!actor.fin.sellingView) throw new ApiError(403, 'FORBIDDEN', 'You need to see selling prices to send a quotation');
   const d: any = await getQuotation(actor, id);
   const { customerView, totalsText, ratesText, sectionsOf } = await import('../lib/quoteView');
-  // point 13: each total rounded to the nearest 10, no rounding line; 4 Dec (point 9): each line in its own currency, a total per currency
+  // point 13: each total rounded to the nearest whole number, no rounding line; 4 Dec (point 9): each line in its own currency, a total per currency
   const view = customerView(d.lines, d.currency);
   const T = (route?: string | null) => { const t = view.totals(route); return d.show_consolidated === false ? { ...t, consolidated: null } : t; };
   d.lines = view.lines;
@@ -686,21 +738,25 @@ export async function threadForSend(kind: string, id: string, to: string[]): Pro
 
 /** The files that go with an email: the quotation PDF (unless unticked), a stored file, and the customer documents left ticked. */
 async function attachmentsFor(actor: Actor, b: any, draft: Draft) {
+  const sides = await sidesOf(b);
+  const check = (doc: any) => { const why = blockedFile(doc, sides); if (why) throw bad(why); return doc; };
   // 23 Nov: the quotation PDF goes with it (unless unticked), and the charges as a table
   const attachments: { name: string; contentType: string; contentBytes: string }[] = draft.attach && b.attach_pdf !== false && b.kind === 'quotation'
     ? await (async () => { const { quotationPdf } = await import('./quotepdf'); const p = await quotationPdf(actor, b.id, draft.picked);
       return [{ name: p.filename, contentType: 'application/pdf', contentBytes: Buffer.from(p.bytes).toString('base64') }]; })()
     // 27 Nov: a stored file (the BL draft) goes as it is
     : draft.attach?.href && b.attach_pdf !== false ? await (async () => {
-      const doc = await one('select storage_path, file_name, mime_type from jf_documents where id = $1 and deleted_at is null', [draft.attach!.href!.split('/').pop()]);
+      const doc = await one(`select ${DOC_COLS} from jf_documents d where d.id = $1 and d.deleted_at is null`, [draft.attach!.href!.split('/').pop()]);
       if (!doc) return [];
+      check(doc);
       const { fileStore } = await import('./storage');
       return [{ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') }]; })() : [];
   // point 8: the customer documents the person left ticked (only ones offered with this draft)
   if (draft.files?.length && Array.isArray(b.attach_ids)) {
     const { fileStore } = await import('./storage');
     for (const fid of draft.files.filter((x) => b.attach_ids.includes(x.id)).map((x) => x.id)) {
-      const doc = await one('select storage_path, file_name, mime_type from jf_documents where id = $1 and deleted_at is null', [fid]);
+      const doc = await one(`select ${DOC_COLS} from jf_documents d where d.id = $1 and d.deleted_at is null`, [fid]);
+      if (doc) check(doc);
       if (doc) attachments.push({ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') });
     }
   }
@@ -710,8 +766,9 @@ async function attachmentsFor(actor: Actor, b: any, draft: Draft) {
     const fileId = await draftFileId(b.kind, b.id);
     const { fileStore } = await import('./storage');
     const seen = new Set(attachments.map((a) => a.name));
-    for (const doc of fileId ? await q('select storage_path, file_name, mime_type from jf_documents where id = any($1) and job_file_id = $2 and deleted_at is null', [extra, fileId]) : []) {
+    for (const doc of fileId ? await q(`select ${DOC_COLS} from jf_documents d where d.id = any($1) and d.job_file_id = $2 and d.deleted_at is null`, [extra, fileId]) : []) {
       if (seen.has(doc.file_name)) continue;
+      check(doc);
       seen.add(doc.file_name);
       attachments.push({ name: doc.file_name, contentType: doc.mime_type, contentBytes: (await fileStore().read(doc.storage_path)).toString('base64') });
     }
@@ -793,6 +850,9 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
     // 27 Nov: emailing the BL draft or the corrections moves the BL step on by itself (the person no longer types who it went to)
     if (sent && !failed && ((b.kind === 'job_file' && ['bl_draft_to_customer', 'bl_revised_to_customer'].includes(String(b.update)))
       || (b.kind === 'vendor_request' && b.update === 'bl_correction_request'))) blMail = { fileId: b.kind === 'job_file' ? b.id : (await one('select job_file_id from vendor_requests where id = $1', [b.id], c))?.job_file_id, to: to.join(', '), corr: b.kind === 'vendor_request' };
+    // 9 Dec: the shipper / consignee details are asked by the person (no longer by itself) — the AI then reads the answer
+    if (b.kind === 'job_file' && b.update === 'shipment_update:parties_needed' && !failed)
+      await c.query('update job_files set parties_mail_at = coalesce(parties_mail_at, now()), parties_mail_error = null where id = $1', [b.id]);
     // 27 Nov: the customer was told about the booking (by itself or with the button)
     if (b.kind === 'job_file' && b.update === 'shipment_update:booking_confirmed' && !failed)
       await c.query('update job_files set booking_mail_at = coalesce(booking_mail_at, now()), booking_mail_error = null where id = $1', [b.id]);

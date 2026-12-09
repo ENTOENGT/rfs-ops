@@ -1,16 +1,17 @@
-RFS CRM - update 20 (email threading)
-One continuous thread with the customer, one with each agent, never mixed, original subject kept.
+RFS CRM - Updates 21, 22, 23 and 24 together (upload after update 20)
 
-Before you start: update 19 must already be uploaded.
+1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run.
+   It only adds columns, tables and one permission. Safe to run twice.
+2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
+3. Wait for the Netlify deploy (3-5 minutes).
 
-1. Supabase > SQL Editor: open RUN-IN-SUPABASE.sql, paste it all, press Run.
-   (Safe to run twice. It only adds two columns, a function and a trigger, and fills the new columns
-    for the emails already there - nothing is deleted. It can take a few seconds.)
-2. GitHub > rfs-ops > Add file > Upload files:
-   drag in the folders "db", "src" and "tests" from this zip
-   (not RUN-IN-SUPABASE.sql or this file).
-3. Commit message: "Update 20 - email threading". Commit directly to main.
-4. Wait for Netlify to finish the deploy (about 3-5 minutes).
-5. Live check (see the report "RFS CRM - Email threading fix"): one test enquiry from an outside
-   address, rate requests to two agent addresses you control, quotation sent by a colleague who did
-   not receive the enquiry. Each mailbox must show one conversation with its own subject.
+Quick checks after the deploy:
+- Customers / Agents > Contacts: Salute, Designation, Office phone, Mobile, Email.
+- Bulk upload > Download template: "Customer contacts" and "Agent contacts" sheets.
+- Users > a Salesman: "Main Coordinator" plus "Other Coordinators".
+- A quotation: the customer total is a whole number (3,125.40 shows 3,125.00).
+- Email the agent: the quotation PDF is never in the files list.
+- Confirm a quotation: no email goes to the customer by itself.
+- Rates > Agent rates by port (Super Admin). To give it to a user:
+  Users > the user > "Exceptions to the role" >
+  "Agent rate library: see every agent rate by port, across all enquiries" > Always allow > Save.

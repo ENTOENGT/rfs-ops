@@ -33,7 +33,7 @@ let file = '';
 test('the template has the four sheets, the Read me and the salesmen list', async () => {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await template(cm) as any);
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Customers', 'Customer contacts', 'Agents', 'Agent coverage', 'Agent teams']);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Read me', 'Lists', 'Customers', 'Customer contacts', 'Agents', 'Agent contacts', 'Agent coverage', 'Agent teams']);
   const lists = wb.getWorksheet('Lists')!;
   assert.ok([2, 3, 4].map((r) => lists.getCell(r, 1).value).includes('samsales@x.ae'));
   await assert.rejects(template(await mkUser(admin, 'Mo Messenger', 'messenger', 'messengers', { mobile: '0501112233' })), (e: any) => e.code === 'FORBIDDEN');
@@ -49,11 +49,19 @@ test('check: row by row, nothing saved', async () => {
       ['Bad Mail Co', null, null, null, null, 'not-an-email', null, null, null, null, null],
     ],
     'Customer contacts': [
-      ['Eta Trading', 'Nina Shah', 'Logistics', '+971 50 111 2222', 'nina@eta.ae', 'Yes', 'To', null],
-      ['Eta Trading', 'Ravi Shah', 'Manager', null, 'ravi@eta.ae', 'No', 'CC', null],
-      ['Desert Retail', 'Old Info', null, null, 'info@desert.ae', 'No', 'Not by default', null],
-      ['Nobody Ltd', 'X', null, null, 'x@nobody.ae', null, null, null],
-      ['Eta Trading', 'Odd', null, null, 'odd@eta.ae', 'Maybe', null, null],
+      // 9 Dec: Customer, Salute, Name, Designation, Office phone, Mobile, Email, Main, On emails, Remarks
+      ['Eta Trading', 'Ms', 'Nina Shah', 'Logistics', '+971 4 222 3333', '+971 50 111 2222', 'nina@eta.ae', 'Yes', 'To', null],
+      ['Eta Trading', 'Mr.', 'Ravi Shah', 'Manager', null, null, 'ravi@eta.ae', 'No', 'CC', null],
+      ['Desert Retail', null, 'Old Info', null, null, null, 'info@desert.ae', 'No', 'Not by default', null],
+      ['Nobody Ltd', null, 'X', null, null, null, 'x@nobody.ae', null, null, null],
+      ['Eta Trading', null, 'Odd', null, null, null, 'odd@eta.ae', 'Maybe', null, null],
+      ['Eta Trading', 'Sir', 'Wrong Salute', null, null, null, 'ws@eta.ae', null, null, null],
+      ['Eta Trading', null, 'No Way To Reach', 'Clerk', null, null, null, null, null, null],
+    ],
+    'Agent contacts': [
+      ['Hamburg Logistics', 'Mr', 'Hans Weber', 'Sales manager', '+49 40 123456', '+49 170 1234567', 'hans@hamlog.example', null],
+      ['Hamburg Logistics', 'Mr', 'Hans Weber', 'Sales manager', null, null, 'hans@hamlog.example', null],          // twice
+      ['Unknown Agent', null, 'Y', null, null, null, 'y@unknown.example', null],
     ],
     Agents: [
       ['Hamburg Logistics', 'Overseas agent', null, 'Hans', '+49 40 123456', 'rates@hamlog.example', null, null],
@@ -85,13 +93,19 @@ test('check: row by row, nothing saved', async () => {
   assert.equal(row(r, 'Customer contacts', 'Old Info').status, 'new', 'the main email is not a contact yet');
   assert.match(row(r, 'Customer contacts', 'X (Nobody').note, /not in the Customers sheet/);
   assert.match(row(r, 'Customer contacts', 'Odd').note, /Yes or No/);
+  assert.match(row(r, 'Customer contacts', 'Wrong Salute').note, /Salute: Mr, Ms, Mrs, Miss, Dr/);
+  assert.match(row(r, 'Customer contacts', 'No Way To Reach').note, /phone \(office or mobile\) or an email/);
+  assert.equal(row(r, 'Customer contacts', 'Ms. Nina Shah').status, 'new');
+  assert.equal(row(r, 'Agent contacts', 'Mr. Hans Weber').status, 'new');
+  assert.match(r.sheets.find((x: any) => x.name === 'Agent contacts').rows[1].note, /listed twice/);
+  assert.match(row(r, 'Agent contacts', 'Y (Unknown').note, /not in the Agents sheet/);
   assert.equal(row(r, 'Agents', 'MSC').status, 'exists');
   assert.match(row(r, 'Agents', 'Weird Co').note, /not in the list/);
   assert.match(row(r, 'Agent coverage', 'Hamburg Logistics: ZZZZZ').note, /not found/);
   assert.match(row(r, 'Agent coverage', 'Unknown Agent').note, /not in the Agents sheet/);
   assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Air team').note, /Email/);
   assert.match(row(r, 'Agent teams', 'Hamburg Logistics: Odd team').note, /Direction "sideways"/);
-  assert.deepEqual(r.summary, { new: 9, exists: 2, problems: 10 });
+  assert.deepEqual(r.summary, { new: 10, exists: 2, problems: 14 });
   assert.equal(await one(`select 1 from customers where name = 'Eta Trading'`), null, 'nothing saved by Check');
 });
 
@@ -102,8 +116,11 @@ test('import: the good rows are saved, with salesmen, contacts To/CC and coverag
   assert.equal(eta.code, 'ETA01');
   const own = await q(`select u.full_name, o.is_main from customer_salesmen o join users u on u.id = o.user_id where o.customer_id = $1 and o.removed_at is null order by o.is_main desc`, [eta.id]);
   assert.deepEqual(own.map((o) => [o.full_name, o.is_main]), [['Sam Sales', true], ['Sara Sales', false]]);
-  const ks = await q(`select full_name, is_primary, email_as from customer_contacts where customer_id = $1 order by full_name`, [eta.id]);
-  assert.deepEqual(ks.map((k) => [k.full_name, k.is_primary, k.email_as]), [['Nina Shah', true, 'to'], ['Ravi Shah', false, 'cc']]);
+  const ks = await q(`select salutation, full_name, role, phone, is_primary, email_as from customer_contacts where customer_id = $1 order by full_name`, [eta.id]);
+  assert.deepEqual(ks.map((k) => [k.salutation, k.full_name, k.role, k.phone, k.is_primary, k.email_as]),
+    [['Ms', 'Nina Shah', 'Logistics', '+971 4 222 3333', true, 'to'], ['Mr', 'Ravi Shah', 'Manager', null, false, 'cc']]);
+  const vk = await one(`select k.salutation, k.full_name, k.role, k.phone, k.mobile, k.email from vendor_contacts k join vendors v on v.id = k.vendor_id where v.name = 'Hamburg Logistics'`);
+  assert.deepEqual(vk, { salutation: 'Mr', full_name: 'Hans Weber', role: 'Sales manager', phone: '+49 40 123456', mobile: '+49 170 1234567', email: 'hans@hamlog.example' });
   const dr = await one(`select email, contact_person, address from customers where id = $1`, [existing]);
   assert.deepEqual(dr, { email: 'info@desert.ae', contact_person: 'Omar', address: 'Al Quoz' }, 'existing email kept, empty fields filled');
   assert.equal((await one(`select address from vendors where name = 'MSC'`)).address, 'Geneva');
@@ -117,7 +134,8 @@ test('import: the good rows are saved, with salesmen, contacts To/CC and coverag
 
 test('the same file again: no duplicates at all', async () => {
   const n = async () => (await one(`select (select count(*) from customers) c, (select count(*) from customer_contacts) k, (select count(*) from vendors) v,
-    (select count(*) from agent_coverage) a, (select count(*) from customer_salesmen where removed_at is null) s, (select count(*) from vendor_teams) t`));
+    (select count(*) from agent_coverage) a, (select count(*) from customer_salesmen where removed_at is null) s, (select count(*) from vendor_teams) t,
+    (select count(*) from vendor_contacts) vk`));
   const before = await n();
   const r: any = await bulkUpload(cm, { file }, true);
   assert.equal(r.summary.new, 0);
@@ -133,4 +151,15 @@ test('a Salesman uploads their own customers; they cannot give customers to othe
   const own = await one(`select u.full_name from customer_salesmen o join users u on u.id = o.user_id join customers c on c.id = o.customer_id where c.name = 'Sam Own Co' and o.is_main`);
   assert.equal(own.full_name, 'Sam Sales');
   await assert.rejects(bulkUpload(sam, { file: 'bm90IGFuIGV4Y2VsIGZpbGU=' }, false), /not an Excel file/);
+});
+
+test('9 Dec: a template downloaded before (contacts with "Role", no Salute / Office phone) still uploads', async () => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Customer contacts');
+  ws.addRow(['Customer name*', 'Contact name*', 'Role', 'Mobile', 'Email', 'Main contact (Yes/No)', 'On emails (To / CC / Not by default)', 'Remarks']);
+  ws.addRow(['Eta Trading', 'Old Layout Person', 'Accounts', null, 'oldlayout@eta.ae', 'No', 'CC', null]);
+  const r: any = await bulkUpload(cm, { file: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') }, true);
+  assert.equal(row(r, 'Customer contacts', 'Old Layout Person').status, 'new');
+  const k = await one(`select role, email, email_as from customer_contacts where full_name = 'Old Layout Person'`);
+  assert.deepEqual(k, { role: 'Accounts', email: 'oldlayout@eta.ae', email_as: 'cc' });
 });
