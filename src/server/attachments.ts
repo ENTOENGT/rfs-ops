@@ -8,7 +8,7 @@
  */
 import { graph } from './outlook';
 
-const MAX_FILES = 3, MAX_BYTES = 3 * 1024 * 1024, MAX_TEXT = 16000;
+const MAX_FILES = 4, MAX_BYTES = 3 * 1024 * 1024, MAX_TEXT = 16000;
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/i;
 const ext = (n: string) => (n.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '');
 
@@ -47,13 +47,20 @@ async function docxText(buf: Buffer) {
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** The attachments of one message in this person's mailbox, ready for the AI. Never throws: problems become notes. */
+/** A pasted picture smaller than this is a logo or a signature icon, not a screenshot of details. */
+const INLINE_MIN = 20 * 1024;
+
+/** The attachments of one message in this person's mailbox — and the screenshots pasted into it — ready for the AI. Never throws: problems become notes. */
 export async function readAttachments(userId: string, msMessageId: string): Promise<Read> {
   const res: Read = { blocks: [], text: '', notes: [], names: [] };
   let list: any[] = [];
   try {
     const r: any = await graph(userId, `/me/messages/${encodeURIComponent(msMessageId)}/attachments?$select=id,name,contentType,size,isInline`);
-    list = (r?.value ?? []).filter((a: any) => a['@odata.type'] !== '#microsoft.graph.itemAttachment' && !a.isInline);
+    // 9 Dec: a screenshot pasted into the email is "inline" — read it too, but not logos / signature icons (small pictures);
+    // the files attached come first, then the pasted pictures, biggest first
+    const all = (r?.value ?? []).filter((a: any) => a['@odata.type'] !== '#microsoft.graph.itemAttachment');
+    list = [...all.filter((a: any) => !a.isInline),
+      ...all.filter((a: any) => a.isInline && IMAGE.test(String(a.contentType ?? '')) && Number(a.size) >= INLINE_MIN).sort((x: any, y: any) => Number(y.size) - Number(x.size))];
   } catch { res.notes.push('The attachments could not be opened from Outlook.'); return res; }
   const texts: string[] = [];
   for (const a of list.slice(0, MAX_FILES + 2)) {

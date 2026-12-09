@@ -151,3 +151,31 @@ Total   £ 750.00`);
   const a: any = (await readQuote(cora, emailId)).suggestion.answers;
   assert.deepEqual([a.quoted_cost, a.note, a.charges.length, a.charges[0].amount, a.charges[0].quantity], [750, null, 2, 2.9, 250]);
 });
+
+test('9 Dec Operinter: one option per airline (common FOB charges + that airline\'s extras + the agent\'s profit at its minimum); carrier never the agent', async () => {
+  const { emailId } = await airReply(`See our net-net quotation – Please add profit for our office. 0.10 EUR/KG Min 50 EUR.
+FOB CHARGES - 436.25 EUR – Attached details. AIRPORT CHARGES 192,50 P.N.S. AIRPORT SECURITY 68,75 INLAND NON STACKABLE 175,00
+FREIGHT RATES: Chargeable weight (CW) calculated as non-stackable – 332 kg
+AF/KLM: 0.27 EUR/KG FUEL + 0.03 EUR/KG WAR SURCHARGE + 72 EUR NON EAWB
+LH: BE (non eAWB) 50€ BP (Document Pouch Fee) 12 € DF (Manual Booking) 24€
+QR: CC 12€ CG 3€ DF 24€ NE 27€
+IBERIA: +0.30 EUR/KG ECC SURCHARGE +80 EUR NON EAWB`);
+  const fob = [{ section: 'origin', description: 'Airport charges', basis: 'per shipment', quantity: 1, amount: 192.5, currency: 'EUR' },
+    { section: 'origin', description: 'P.N.S. airport security', basis: 'per shipment', quantity: 1, amount: 68.75, currency: 'EUR' },
+    { section: 'origin', description: 'Inland non stackable', basis: 'per shipment', quantity: 1, amount: 175, currency: 'EUR' },
+    { section: 'other', description: 'Profit for the agent\'s office', basis: 'per kg', quantity: 332, amount: 0.1, minimum: 50, currency: 'EUR' }];
+  const kg = (d: string, a: number) => ({ section: 'freight', description: d, basis: 'per kg', quantity: 332, amount: a, currency: 'EUR' });
+  const one = (d: string, a: number) => ({ section: 'freight', description: d, basis: 'per shipment', quantity: 1, amount: a, currency: 'EUR' });
+  answer = { has_rate: true, total: 436.25, currency: 'EUR', carrier: 'CONNOISSEUR', charges: fob, options: [
+    { label: 'Air France-KLM', currency: 'EUR', carrier: 'Air France-KLM', charges: [...fob, kg('Fuel', 0.27), kg('War surcharge', 0.03), one('Non eAWB', 72)] },
+    { label: 'Lufthansa', currency: 'EUR', carrier: 'Lufthansa', charges: [...fob, one('BE (non eAWB)', 50), one('BP document pouch', 12), one('DF manual booking', 24)] },
+    { label: 'Qatar Airways', currency: 'EUR', carrier: 'Qatar Airways', charges: [...fob, one('CC', 12), one('CG', 3), one('DF', 24), one('NE paper AWB', 27)] },
+    { label: 'Iberia', currency: 'EUR', carrier: 'Iberia', charges: [...fob, kg('ECC surcharge', 0.3), one('Non eAWB', 80)] }] };
+  const a: any = (await readQuote(cora, emailId)).suggestion.answers;
+  assert.equal(a.carrier ?? null, null, 'the agent is not the carrier');
+  assert.deepEqual(a.options.map((o: any) => [o.label, o.carrier, o.quoted_cost]),
+    [['Air France-KLM', 'Air France-KLM', 657.85], ['Lufthansa', 'Lufthansa', 572.25], ['Qatar Airways', 'Qatar Airways', 552.25], ['Iberia', 'Iberia', 665.85]]);
+  const profit = a.options[0].charges.find((l: any) => /Profit/.test(l.description));
+  assert.deepEqual([profit.quantity, profit.amount], [1, 50]);   // 0.10 × 332 = 33.20 → minimum 50
+  assert.match(profit.description, /minimum; 0\.1 × 332 = 33\.2/);
+});

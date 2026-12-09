@@ -1,15 +1,16 @@
-RFS CRM - update 18
-Quotation details as a table (Carrier, Routing row) on the PDF, email and print page;
-Accept / Reject / Negotiate buttons on the PDF too; "via" shown for routings like MAD - AUH - DXB;
-Quotations list: Enquiry No. column, search by enquiry / Job No., Enquiry no. and Salesman filters.
+RFS CRM - update 19
+- Agent emails: one option per airline (common charges + that airline's extras + the agent's profit, with its minimum)
+- Carrier on the quotation is the airline / line, never the agent's own name
+- Local charges box on the quotation: change qty / cost, add your own charge; "Inside the all-in price" always works
+- Pictures in emails are read: screenshots pasted into the email (new enquiries, agent rates, customer replies)
 
-Before you start: update 17 must already be uploaded (you have done this).
+Before you start: update 18 must already be uploaded.
 No SQL this time.
 
 1. GitHub > rfs-ops > Add file > Upload files:
    drag in the folders "src" and "tests" from this zip.
-2. Commit message: "Update 18". Commit directly to main.
+2. Commit message: "Update 19". Commit directly to main.
 3. Wait for Netlify to finish the deploy (about 3-5 minutes).
 4. Check:
-   - Quotations list: Enquiry No. column; type an enquiry no. in Search.
-   - Download PDF of an approved quotation: details table, "via AUH" on the route drawing, Accept / Reject / Negotiate.
+   - Operinter rate request: one option per airline (AF/KLM, Lufthansa, Qatar Airways, Iberia) after it is read again.
+   - Quotation Q-1005: the customer's screenshot reply is read again by itself.

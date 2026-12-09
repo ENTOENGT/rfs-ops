@@ -184,7 +184,8 @@ export async function readBooking(actor: Actor, fileId: string, emailId: string)
   const old = await one(`select * from ai_suggestions where email_id = $1 and kind = 'booking'`, [emailId]);
   if (old) return { suggestion: old };                                    // read once
   const body = (await emailText(e)).slice(0, 12000);
-  const box = e.attachment_count && e.message_id
+  // 9 Dec: looked at even with no attachments counted — a screenshot pasted into the email is not counted as one
+  const box = e.message_id
     ? await one('select ms_message_id from outlook_inbox where user_id = $1 and internet_message_id = $2 limit 1', [e.created_by, e.message_id]) : null;
   const att = box ? await readAttachments(e.created_by, box.ms_message_id).catch(() => ({ blocks: [], text: '', notes: [], names: [] }))
     : { blocks: [] as any[], text: '', notes: [] as string[], names: [] as string[] };

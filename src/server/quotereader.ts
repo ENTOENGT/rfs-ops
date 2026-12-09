@@ -122,11 +122,12 @@ const TOOL = {
         description: { type: 'string' }, basis: { type: 'string', description: 'per container, per kg, per CBM, per BL, per shipment…' },
         quantity: { type: 'number', description: 'How many of the basis for this shipment (e.g. 2 containers). 1 when per shipment.' },
         amount: { type: 'number', description: 'The price for one basis unit.' }, currency: { type: 'string' },
+        minimum: { type: 'number', description: 'The minimum charge when they write one ("0.10 EUR/KG min 50 EUR" → 50). Leave out otherwise.' },
       }, required: ['section', 'description', 'amount', 'currency'] } },
       transit_days: { type: 'integer', description: 'As stated, or the days from ETD to ETA when both are given.' }, free_days: { type: 'integer', description: 'Free days at destination (detention / demurrage), when given.' },
       etd: { type: 'string', description: 'Next sailing / departure date, YYYY-MM-DD.' },
       routing: { type: 'string', description: 'Direct, or via which port (transhipment).' },
-      carrier: { type: 'string', description: 'The shipping line or airline (MSC, Maersk, Emirates…). A terminal / port operator (DP World, AD Ports) is NOT a carrier. Leave out when not named.' },
+      carrier: { type: 'string', description: 'The shipping line or airline, its full name (MSC, Maersk, Emirates; AF/KLM → Air France-KLM, LH → Lufthansa, QR → Qatar Airways, EY → Etihad). Never the agent / forwarder that wrote the email, and never a terminal / port operator (DP World, AD Ports). Leave out when no carrier is named or the choice is still open.' },
       valid_until: { type: 'string', description: 'Rate valid until, YYYY-MM-DD.' },
       vendor_reference: { type: 'string', description: 'The agent\'s OWN quote number. Never our numbers (ENQ-…, VR-…, our job no.). Leave out when they give none.' },
       inclusions: { type: 'string' }, exclusions: { type: 'string', description: 'What is not included (subject to, excluding…), short.' },
@@ -141,7 +142,7 @@ const TOOL = {
           transit_days: { type: 'integer' }, free_days: { type: 'integer' }, etd: { type: 'string', description: 'YYYY-MM-DD' }, valid_until: { type: 'string', description: 'YYYY-MM-DD' },
           port_of_loading: { type: 'string', description: 'The port / airport of loading of this choice, when the agent names it' }, port_of_discharge: { type: 'string', description: 'Only when it discharges at another port than asked' },
           charges: { type: 'array', items: { type: 'object', properties: { section: { type: 'string', enum: CHARGE_SECTIONS.map(([k]) => k) }, description: { type: 'string' }, basis: { type: 'string' },
-            quantity: { type: 'number' }, amount: { type: 'number' }, currency: { type: 'string' } }, required: ['section', 'description', 'amount', 'currency'] } },
+            quantity: { type: 'number' }, amount: { type: 'number' }, currency: { type: 'string' }, minimum: { type: 'number' } }, required: ['section', 'description', 'amount', 'currency'] } },
         }, required: ['label', 'currency'] } },
     },
     required: ['has_rate', 'summary'],
@@ -150,10 +151,22 @@ const TOOL = {
 
 /** A terminal or port operator is not the shipping line (22 Nov: "DP World" came back as the line). */
 const TERMINAL = /\b(dp\s*world|ad\s*ports?|abu\s*dhabi\s*ports?|khalifa\s*port|jebel\s*ali|port\s*rashid|terminal|cfs|gulftainer|psa|apm\s*terminals?|hutchison|icd)\b/i;
-export const lineOnly = (v: string | null) => (v && TERMINAL.test(v) ? null : v);
+export const lineOnly = (v: string | null, agent?: string | null) => (v && (TERMINAL.test(v) || sameCompany(v, agent)) ? null : v);
+/** 9 Dec: "Operinter" vs "OPERINTER VALENCIA S.L." — the agent's own name is never the carrier. */
+export function sameCompany(a: string | null | undefined, b: string | null | undefined) {
+  const k = (x: string) => x.toLowerCase().replace(/\b(s\.?l\.?|s\.?a\.?|l\.?l\.?c|ltd|limited|gmbh|inc|co|fze|fzco|llc)\b\.?/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!a || !b) return false;
+  const [x, y] = [k(a), k(b)];
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // the agent's name plus a place or company words ("operinter valencia", "connoisseur international distribution"),
+  // but not words of a carrier's own business ("emirates shipping agency", "msc agency", "etihad cargo")
+  const [short, long] = x.length < y.length ? [x, y] : [y, x], rest = long.startsWith(`${short} `) ? long.slice(short.length + 1).split(' ') : [];
+  return short.length >= 4 && rest.length > 0 && !rest.some((w) => /^(logistics|shipping|cargo|skycargo|freight|agency|agencies|airlines?|airways|lines?|express|transport|forwarding|group)$/.test(w));
+}
 
 /** Raised when the reading changes: suggestions read the old way (not yet saved) are read again. */
-const QUOTE_V = 5;                                                  // 5: per-kg on the highest weight, rate never the line total (9 Dec)
+const QUOTE_V = 6;                                                  // 6: one option per airline, agent's profit with its minimum, carrier never the agent (9 Dec)
 const NOT_SAID = /^\s*(not\s+(stated|mentioned|given|specified|provided|included)|n\/?a|none|nil|-+)\b/i;
 /** "Not stated in reply" and the like are no answer; "Direct (no transhipment stated)" → "Direct". */
 export const blank = (v: string | null) => { if (!v || NOT_SAID.test(v)) return null; const s = v.replace(/\s*\([^)]*\b(not|no)\b[^)]*\bstated\)/i, '').trim(); return s || null; };
@@ -218,7 +231,8 @@ export async function readQuote(actor: Actor, emailId: string) {
   const kg = chargeableKg(f?.mode, f?.gross_weight_kg, f?.volume_cbm, f?.chargeable_weight_kg);
 
   const body = (await emailText(e)).slice(0, 12000);
-  const box = e.attachment_count && e.message_id
+  // 9 Dec: looked at even with no attachments counted — a screenshot pasted into the email is not counted as one
+  const box = e.message_id
     ? await one('select ms_message_id from outlook_inbox where user_id = $1 and internet_message_id = $2 limit 1', [e.created_by, e.message_id]) : null;
   const att = box ? await readAttachments(e.created_by, box.ms_message_id).catch(() => ({ blocks: [], text: '', notes: [], names: [] }))
     : { blocks: [] as any[], text: '', notes: [] as string[], names: [] as string[] };
@@ -231,9 +245,11 @@ ${body || '(no text)'}`
     + (att.text ? `\n\n--- Attached files ---\n${att.text}` : '') + (att.blocks.length ? '\n\nThe attached PDF / pictures are included above: read them too.' : '');
   const { input: x, model } = await askWithTool(
     `You read an agent's or carrier's reply to a rate request from Reliance Freight Systems, a freight forwarder in Dubai, UAE.
-Pick out the price they offer for this shipment. Use only what the email and attachments say; never guess a price or fill from general knowledge.
+Pick out the price they offer for this shipment. Use only what the email and attachments say — pictures too (a screenshot of a rate sheet is read like the sheet); never guess a price or fill from general knowledge.
 Our own request text is often quoted below their reply: prices only count when the AGENT wrote them. Dates as YYYY-MM-DD (today is ${today()}; with no year, use the next such date).
 Copy numbers EXACTLY as the agent wrote them. Never calculate: no multiplying, no adding. A total is only a total / all-in figure the agent wrote; when they wrote none, leave total out — the system adds up the charge lines. A charge line's amount is the RATE PER UNIT as written (e.g. GBP 2.90 per kg), never the line total; quantity is the number of units (the chargeable weight given above for per-kg, the CBM for per-CBM, the container count for per-container). A charge written only as one amount is basis "per shipment", quantity 1.
+Charges the agent asks US to add for THEM ("please add profit for our office 0.10 EUR/KG min 50 EUR", handling fee for our office) are a cost to us: a charge line in every option (section "other"), with its minimum.
+When the agent gives charges common to all (e.g. FOB / origin charges) and then extra charges per airline or per line ("AF/KLM: 0.27 EUR/KG fuel + 72 EUR non-eAWB", "LH: …", "QR: …", "Iberia: …"): that is ONE OPTION PER AIRLINE — label "Air France-KLM", "Lufthansa"…, carrier that airline, charge lines = the common charges + that airline's own extras + any charge asked for the agent's office. Never put such per-airline charges under "not included".
 If they give several options (two carriers, direct and via, two loading ports…): the main fields are the FIRST option they list, and options lists every option (the first one too), each with its own charge lines (and its total only when they wrote one).
 "All in 4500, breakup: 500 + 75 + 3925" → total 4500 and three charge lines (the all-in line is NOT a charge line).
 Charges that apply to every option (e.g. origin charges listed once above several airline / carrier options) go into EVERY option's charge lines.
@@ -254,10 +270,13 @@ Leave a field out when the email does not say it — never write "not stated", "
     if (ours && ours > quantity) quantity = ours;
     return { ...l, amount, quantity };
   };
+  // 9 Dec: "0.10 EUR/KG min 50 EUR" — under the minimum, the line becomes the minimum (worked out here, never by the AI)
+  const atLeast = ({ minimum, ...l }: any) => (minimum && minimum > 0 && l.quantity * l.amount < minimum
+    ? { ...l, description: `${l.description} (minimum; ${l.amount} × ${l.quantity} = ${Math.round(l.quantity * l.amount * 100) / 100})`, basis: 'per shipment', quantity: 1, amount: minimum } : l);
   const chargesOf = (a: unknown) => (Array.isArray(a) ? a : []).slice(0, 40).map((l: any) => ({
     section: CHARGE_SECTIONS.some(([k]) => k === l?.section) ? l.section : 'other', description: txt(l?.description, 200) ?? 'Charge', basis: txt(l?.basis, 60),
-    quantity: num(l?.quantity) ?? 1, amount: num(l?.amount), currency: String(l?.currency ?? '').trim().toUpperCase().slice(0, 3) || null,
-  })).filter((l: any) => l.amount !== null).map(perUnit);
+    quantity: num(l?.quantity) ?? 1, amount: num(l?.amount), currency: String(l?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, minimum: num(l?.minimum),
+  })).filter((l: any) => l.amount !== null).map(perUnit).map(atLeast);
   const charges = chargesOf(x?.charges);
   // 8 Dec: a total that is nowhere in the email was worked out by the AI (and often wrong) — then the lines are added up instead.
   // shortcut: a PDF / picture attachment can't be searched here, so its totals are trusted as read.
@@ -275,7 +294,7 @@ Leave a field out when the email does not say it — never write "not stated", "
   if (ref && (ours.includes(ref.toUpperCase()) || /^(ENQ|VR|SI|SE|AI|AE)-/i.test(ref))) ref = null;
   const rate = hasRate ? {
     v: QUOTE_V, quoted_cost: total, currency, currency_ok: isCurrency(currency), charges: isCurrency(currency) ? t.lines : [], charges_seen: charges, note: t.note,
-    transit_days: int(x?.transit_days, 365), free_days: int(x?.free_days, 365), etd: date(x?.etd), routing: blank(txt(x?.routing, 300)), carrier: lineOnly(blank(txt(x?.carrier, 120))),
+    transit_days: int(x?.transit_days, 365), free_days: int(x?.free_days, 365), etd: date(x?.etd), routing: blank(txt(x?.routing, 300)), carrier: lineOnly(blank(txt(x?.carrier, 120)), r.vendor_name),
     rate_valid_until: date(x?.valid_until), vendor_reference: ref, inclusions: blank(txt(x?.inclusions, 2000)), exclusions: blank(txt(x?.exclusions, 2000)),
     quote: txt(x?.quote, 200), pol: blank(txt(x?.port_of_loading, 80)), origin: blank(txt(x?.origin, 120)),
   } : { v: QUOTE_V };
@@ -286,7 +305,7 @@ Leave a field out when the email does not say it — never write "not stated", "
       const ot = settleTotal(asWritten(num(o?.total), oc), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc, fx);
       return ot.total === null ? null : { label: txt(o?.label, 120) ?? 'Option', quoted_cost: ot.total, currency: ot.currency, currency_ok: isCurrency(ot.currency),
         charges: isCurrency(ot.currency) ? ot.lines : [], charges_seen: oc, note: ot.note,
-        carrier: lineOnly(blank(txt(o?.carrier, 120))), routing: blank(txt(o?.routing, 300)), transit_days: int(o?.transit_days, 365), free_days: int(o?.free_days, 365),
+        carrier: lineOnly(blank(txt(o?.carrier, 120)), r.vendor_name), routing: blank(txt(o?.routing, 300)), transit_days: int(o?.transit_days, 365), free_days: int(o?.free_days, 365),
         etd: date(o?.etd), rate_valid_until: date(o?.valid_until) ?? (rate as any).rate_valid_until, pol: blank(txt(o?.port_of_loading, 80)), pod: blank(txt(o?.port_of_discharge, 80)) };
     }).filter(Boolean);
     if (opts.length >= 2) (rate as any).options = opts;

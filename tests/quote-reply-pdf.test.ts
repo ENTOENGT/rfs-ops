@@ -132,3 +132,27 @@ test('declined (price) → not accepted with the reason, enquiry lost for the re
   assert.equal(s3.status, 'nothing');
   assert.deepEqual(await replyBox(fred, b.id), { allowed: false });
 });
+
+test('9 Dec: the answer is only a screenshot pasted into the email — the picture goes to the AI; an old reading of it is read again', async () => {
+  const { fileId, id } = await approvedQuote();
+  const e = await customerEmail(fileId, 'buy@habibi.ae', '[image]\n\nRegards, Omar');
+  await q(`update email_messages set message_id = '<shot@habibi>' where id = $1`, [e]);
+  await q(`insert into outlook_inbox (user_id, ms_message_id, internet_message_id, subject, status) values ($1, 'ms-shot', '<shot@habibi>', 'RE: Quotation', 'filed')`, [cora.id]);
+  ol.setNetwork((async (u: any) => {
+    const url = String(u);
+    if (/\/attachments\?/.test(url)) return Response.json({ value: [{ id: 'img', name: 'image001.png', contentType: 'image/png', size: 90000, isInline: true }] });
+    if (/\/attachments\/img/.test(url)) return Response.json({ id: 'img', contentBytes: Buffer.from('png').toString('base64') });
+    return Response.json({ value: [] });
+  }) as typeof fetch);
+  // a reading from before pictures were read: "nothing written" — counts as unread now and is read again
+  await q(`insert into ai_suggestions (job_file_id, email_id, kind, status, summary, answers, unclear) values ($1, $2, 'quote_reply', 'nothing', 'only an embedded image', $3, '[]')`,
+    [fileId, e, JSON.stringify({ quotation_id: id, decision: 'other' })]);
+  assert.ok((await replyBox(cora, id) as any).unread.some((m: any) => m.id === e));
+  let sent: any = null;
+  setAiNetwork((async (_u: any, init: any) => { sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_customer_answer', input: { decision: 'accepted', summary: 'Accepted in the screenshot', quote: 'Approved, please proceed' } }] }), { status: 200 }); }) as typeof fetch);
+  const s: any = (await readReply(cora, id, e)).suggestion;
+  assert.equal(s.answers.decision, 'accepted');
+  assert.ok(sent.messages[0].content.some((b: any) => b.type === 'image'), 'the picture went to the AI');
+  assert.equal((await one(`select count(*)::int n from ai_suggestions where email_id = $1 and kind = 'quote_reply'`, [e])).n, 1);
+});

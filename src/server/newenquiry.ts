@@ -222,7 +222,8 @@ export async function draftEnquiry(actor: Actor, id: string) {
     .catch((e) => { if (e instanceof ApiError && e.code === 'MS_GRAPH') return null; throw e; });
   const text = String(full?.body?.content ?? m.body_excerpt ?? '').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').slice(0, 12000);
   // the attachments too (customers often send the details in a sheet): Excel / CSV / Word as text, PDF / pictures as they are
-  const att = m.has_attachments ? await readAttachments(actor.id, m.ms_message_id) : { blocks: [], text: '', notes: [], names: [] };
+  // 9 Dec: always looked at — Outlook says "no attachments" when the details are only a screenshot pasted into the email
+  const att = await readAttachments(actor.id, m.ms_message_id);
   const emailText = `From: ${m.from_name ? `${m.from_name} <${m.from_addr}>` : m.from_addr}\nSubject: ${m.subject ?? ''}\nReceived: ${m.received_at ? new Date(m.received_at).toISOString().slice(0, 10) : ''}\n\n${text}`
     + (att.text ? `\n\n--- Attached files (read them too: they often hold the shipment details) ---\n${att.text}` : '')
     + (att.blocks.length ? '\n\nThe attached PDF / pictures are included above: read them too.' : '');

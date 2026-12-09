@@ -15,6 +15,7 @@ import { ApiError, bad, forbidden, notFound, one, q, tx } from './db';
 import { aiConfig, askWithTool } from './ai';
 import { emailText } from './agent';
 import { isBounce } from './quotereader';
+import { readAttachments } from './attachments';
 import { ownWords } from '../lib/opsRules';
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -44,10 +45,13 @@ export async function replyBox(actor: Actor, quotationId: string) {
   const sugs = await q(`select s.id, s.email_id, s.status, s.summary, s.answers, s.created_at, e.from_name, e.from_addr, e.subject, e.sent_at, u.full_name decided_by_name, s.decided_at
     from ai_suggestions s join email_messages e on e.id = s.email_id left join users u on u.id = s.decided_by
     where s.kind = 'quote_reply' and s.answers->>'quotation_id' = $1 order by e.sent_at desc nulls last`, [quotationId]);
-  const unread = theirs.filter((m) => !sugs.some((s: any) => s.email_id === m.id)).slice(0, 5);
+  // 9 Dec: a reading from before pictures were read (and not acted on) counts as unread — it is read again
+  const stale = (s: any) => Number(s.answers?.v ?? 1) < 2 && ['open', 'nothing'].includes(s.status);
+  const live = sugs.filter((s: any) => !stale(s));
+  const unread = theirs.filter((m) => !live.some((s: any) => s.email_id === m.id)).slice(0, 5);
   const routes = await q('select id, option_no, coalesce(pol, origin_city) pol, coalesce(pod, destination_city) pod, label from enquiry_routes where job_file_id = $1 order by option_no', [x.job_file_id]);
   return { allowed: true, watching: x.status === 'sent' || x.status === 'approved', configured: aiConfig().ready, status: x.status,
-    open: sugs.filter((s: any) => s.status === 'open'), done: sugs.filter((s: any) => s.status !== 'open').slice(0, 6), unread,
+    open: live.filter((s: any) => s.status === 'open'), done: live.filter((s: any) => s.status !== 'open').slice(0, 6), unread,
     routes: routes.length > 1 ? routes : [], reasons: REASONS };
 }
 
@@ -84,14 +88,23 @@ export async function readReply(actor: Actor, quotationId: string, emailId: stri
   const e = await one('select * from email_messages where id = $1', [emailId]);
   if (!e || e.job_file_id !== x.job_file_id || e.direction !== 'in' || e.vendor_request_id) throw bad('This email is not the customer\'s answer to this quotation');
   const old = await one(`select * from ai_suggestions where email_id = $1 and kind = 'quote_reply'`, [emailId]);
-  if (old) return { suggestion: old };
+  // 9 Dec (v2): pictures read too — an answer read before that, and not yet acted on, is read again
+  if (old && !(Number(old.answers?.v ?? 1) < 2 && ['open', 'nothing'].includes(old.status))) return { suggestion: old };
+  if (old) await q(`delete from ai_suggestions where id = $1`, [old.id]);
+  // the answer is often a screenshot pasted into the email, or a signed copy attached
+  const box = e.message_id ? await one('select ms_message_id from outlook_inbox where user_id = $1 and internet_message_id = $2 limit 1', [e.created_by, e.message_id]) : null;
+  const att = box ? await readAttachments(e.created_by, box.ms_message_id).catch(() => ({ blocks: [] as any[], text: '', notes: [] as string[], names: [] as string[] }))
+    : { blocks: [] as any[], text: '', notes: [] as string[], names: [] as string[] };
   const full = await emailText(e);
   const mine = ownWords(full);
   const lines = (x.lines ?? []).map((l: any) => `${l.description}: ${x.currency} ${l.sell_rate} ${l.unit_name ?? ''} × ${Number(l.quantity)}`).join('; ');
   const opts = (x.options ?? []).length > 1 ? `\nRoute options: ${x.options.map((o: any) => `Option ${o.option_no} ${[o.pol, o.pod].filter(Boolean).join(' to ')}${o.label ? ` (${o.label})` : ''} ${x.currency} ${o.sell_total}`).join('; ')}` : '';
+  const withPics = (t: string) => (att.blocks.length ? [...att.blocks, { type: 'text', text: t }] : t);
   const { input: a, model } = await askWithTool(
     `You read a customer's email about a freight quotation from Reliance Freight Systems, Dubai. Decide what they answer: accepted, wants changes, declined, a question, or not about the quotation. Read only what the customer wrote (our quotation may be quoted below their text). Be careful: "please send the booking details" or "go ahead" = accepted; "can you do better" / "too high" = changes; "we went with another forwarder" / "not going ahead" = declined. When unsure between accepted and something else, do not say accepted.`,
-    `Our quotation ${x.quote_no}: ${lines}. Total ${x.currency} ${x.totals?.sell_total}. Valid until ${x.valid_until}.${opts}\n\nThe customer's email — from ${e.from_name ? `${e.from_name} <${e.from_addr}>` : e.from_addr}, subject: ${e.subject ?? ''}\n\nWHAT THEY WROTE:\n${mine.slice(0, 6000) || '(empty)'}\n\n(Full email for context:)\n${full.slice(0, 4000)}`,
+    withPics(`Our quotation ${x.quote_no}: ${lines}. Total ${x.currency} ${x.totals?.sell_total}. Valid until ${x.valid_until}.${opts}\n\nThe customer's email — from ${e.from_name ? `${e.from_name} <${e.from_addr}>` : e.from_addr}, subject: ${e.subject ?? ''}\n\nWHAT THEY WROTE:\n${mine.slice(0, 6000) || '(empty)'}\n\n(Full email for context:)\n${full.slice(0, 4000)}`
+      + (att.text ? `\n\n--- Attached files ---\n${att.text.slice(0, 6000)}` : '')
+      + (att.blocks.length ? '\n\nThe customer\'s pictures / PDF (a screenshot pasted into the email, or an attached file) are included above: their answer may be written there — read them as what they wrote.' : '')),
     TOOL, 900, 8500);
   const decision = ['accepted', 'changes', 'declined', 'question'].includes(a?.decision) ? a.decision : 'other';
   const answers = {
@@ -105,6 +118,7 @@ export async function readReply(actor: Actor, quotationId: string, emailId: stri
     chosen_option: Number.isInteger(a?.chosen_option) ? a.chosen_option : null,
     shipper: String(a?.shipper ?? '').slice(0, 600) || null, consignee: String(a?.consignee ?? '').slice(0, 600) || null, notify_party: String(a?.notify_party ?? '').slice(0, 600) || null,
     quote: String(a?.quote ?? '').slice(0, 200) || null,
+    v: 2,
   };
   const s = await one(`insert into ai_suggestions (job_file_id, email_id, kind, status, summary, answers, unclear, model, read_by)
       values ($1, $2, 'quote_reply', $3, $4, $5, '[]', $6, $7) on conflict (email_id, kind) do nothing returning *`,

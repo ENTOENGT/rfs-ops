@@ -14,9 +14,11 @@ const TAG: Record<string, string> = { receipt: 'as per receipt' };
  */
 export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: any) => void; routes: any[]; cur: string }) {
   const [d, setD] = useState<any>(null);
+  const [rows, setRows] = useState<any[]>([]);                     // 9 Dec: the card's lines, with the quantities / costs changed here
+  const [own, setOwn] = useState({ description: '', quantity: '1', cost: '' });
   const [p, setP] = useState<any>({});
   const [on, setOn] = useState<Record<string, boolean>>({});
-  const [how, setHow] = useState<'lines' | 'all_in'>('lines');
+  const [how, setHow] = useState<'lines' | 'all_in'>(() => ((f.lines ?? []).some((l: any) => l.rate_mode === 'all_in') ? 'all_in' : 'lines'));
   const [err, setErr] = useState('');
   const [open, setOpen] = useState(false);
   const lines: any[] = f.lines ?? [];
@@ -25,8 +27,10 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
     setErr('');
     try {
       const r = await api('/api/local-charges/calc', { body: { file_id: f.job_file_id || undefined, currency: cur, mode: f.job_file_id ? undefined : f.service_type, direction: f.job_file_id ? undefined : f.direction,
-        port: f.job_file_id ? undefined : f.destination, kg: f.job_file_id ? undefined : f.chargeable_weight_kg || f.gross_weight_kg || undefined, ...(extra.fresh ? {} : p), ...extra, fresh: undefined } });
-      setD(r); setP({ ...r.params, card_id: r.card?.id ?? '' }); setOn(Object.fromEntries(r.lines.map((l: any) => [l.key, l.include])));
+        port: f.job_file_id ? undefined : f.destination, kg: f.job_file_id ? undefined : f.chargeable_weight_kg || f.gross_weight_kg || undefined, ...(extra.fresh ? {} : p), ...extra, fresh: undefined,
+        // 9 Dec: without an enquiry, the quotation's service / direction as they are now (changed after the box was opened)
+        ...(f.job_file_id ? {} : { mode: f.service_type || undefined, direction: f.direction || undefined }) } });
+      setD(r); setRows(r.lines); setP({ ...r.params, card_id: r.card?.id ?? '' }); setOn(Object.fromEntries(r.lines.map((l: any) => [l.key, l.include])));
     } catch (e: any) { setErr(e.message); }
   };
   // worked out by itself once, when there are no local charges yet
@@ -34,7 +38,22 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
   useEffect(() => { if (!lines.some((l) => l.section === 'local')) setOpen(true); }, []);
   if (!open) return <button type="button" className="btn small" onClick={() => setOpen(true)}>Local charges (clearance / transport)…</button>;
 
-  const picked = (d?.lines ?? []).filter((l: any) => on[l.key]);
+  const picked = rows.filter((l: any) => on[l.key]);
+  // 9 Dec: a quantity or cost changed here (cost in the card's currency) — the quotation figures follow at the card's exchange rate
+  const fx = Number(d?.fx ?? 1) || 1, fxs = Number(d?.fx_sell ?? d?.fx ?? 1) || 1;
+  const priced = (l: any, qty: string, cost: string, how: string) => {
+    const c = Number(cost) || 0, sellO = l.sell_only ? Number(l.sell_original) : c;
+    return { ...l, quantity: qty, cost_original: (l.sell_only ? 0 : c).toFixed(2), sell_original: sellO.toFixed(2), cost_rate: r2(l.sell_only ? 0 : c * fx), sell_rate: r2(sellO * fxs),
+      amount: r2((Number(qty) || 0) * sellO * fxs), how };
+  };
+  const change = (key: string, k: 'quantity' | 'cost', v: string) => setRows(rows.map((l) => (l.key !== key ? l
+    : priced(l, k === 'quantity' ? v : l.quantity, k === 'cost' ? v : l.cost_original, l.how.endsWith(' · changed here') ? l.how : `${l.how} · changed here`))));
+  const addOwn = () => {
+    if (!own.description.trim() || !(Number(own.cost) >= 0) || own.cost === '' || !(Number(own.quantity) > 0)) return setErr('Give the charge a name, a quantity and a cost');
+    const key = `own:${Date.now()}`;
+    setRows([...rows, priced({ key, description: own.description.trim(), charge_unit: 'shipment', optional: false, note: null }, own.quantity, own.cost, 'added here')]);
+    setOn({ ...on, [key]: true }); setOwn({ description: '', quantity: '1', cost: '' }); setErr('');
+  };
   const note = d?.card ? `From the card "${d.card.name}" (version ${d.card.version})` : '';
   const add = () => {
     if (!picked.length) return setErr('Tick at least one charge');
@@ -46,7 +65,25 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
     const toLineAed = (l: any, rid: string) => nativeLine(toLine(l, rid), d.card?.currency ?? 'AED', l.cost_original ?? l.cost_rate, l.sell_original ?? l.sell_rate, cur, d.fx ?? '1', d.fx_sell ?? d.fx ?? '1');
     const targets = routes.length > 1 ? routes.map((r: any) => r.id) : [''];
     let out = [...lines];
-    if (how === 'all_in' && allIn.length) {
+    if (how === 'all_in' && !allIn.length) {
+      // 9 Dec: no all-in line yet — each option's charges (agent's and these local ones) become ONE all-in line for the customer;
+      // "if applicable" lines stay separate (shown, not in the total); the breakup stays in the staff note
+      const inside = picked.filter((l: any) => !l.optional), sep = picked.filter((l: any) => l.optional);
+      for (const rid of targets) {
+        const mine = (l: any) => routes.length <= 1 || l.route_id === rid;
+        const keep = out.filter((l) => mine(l) && !l.optional && (l.description || Number(l.cost_rate) || Number(l.sell_rate)));
+        const sellOf = (l: any) => Number(l.margin_type && String(l.margin_value ?? '') !== '' ? sellFromMargin(l.cost_rate, l.margin_type, l.margin_value) : l.sell_rate || 0) || Number(l.cost_rate || 0);
+        const cost = keep.reduce((t, l) => t + Number(l.quantity || 1) * Number(l.cost_rate || 0), 0) + inside.reduce((t: number, l: any) => t + Number(l.quantity) * Number(l.cost_rate), 0);
+        const sell = keep.reduce((t, l) => t + Number(l.quantity || 1) * sellOf(l), 0) + inside.reduce((t: number, l: any) => t + Number(l.quantity) * Number(l.sell_rate), 0);
+        const first = keep.find((l) => l.vendor_request_id) ?? keep[0];
+        const breakup = [...keep.map((l) => `${l.description}: ${Number(l.quantity || 1)} × ${l.cost_rate}`), ...inside.map((l: any) => `${l.description}: ${l.how}`)].join('; ');
+        const one = { ...(first ?? {}), description: keep.length ? 'Freight and charges, clearance and delivery (all-in)' : 'Clearance and delivery (all-in)', charge_unit: 'shipment', quantity: '1',
+          cost_rate: r2(cost), cost_original: null, cost_currency: null, cost_fx: null, sell_original: null, sell_currency: null, sell_fx: null,
+          margin_type: 'amount', margin_value: r2(sell - cost), sell_rate: r2(sell), route_id: rid, section: keep.length ? 'freight' : 'local', optional: false, rate_mode: 'all_in', note: '',
+          internal_note: `All-in. Includes ${breakup}${note ? ` (local charges ${note})` : ''}` };
+        out = [...out.filter((l) => !keep.includes(l)), one, ...sep.map((l: any) => toLineAed(l, rid))];
+      }
+    } else if (how === 'all_in' && allIn.length) {
       // the passed-on costs (and our own selling charges) go into each all-in line; "if applicable" lines stay separate
       const inside = picked.filter((l: any) => !l.optional), sep = picked.filter((l: any) => l.optional);
       const cost = inside.reduce((t: number, l: any) => t + Number(l.quantity) * Number(l.cost_rate), 0);
@@ -89,22 +126,29 @@ export function LocalChargesBox({ f, setF, routes, cur }: { f: any; setF: (v: an
           <button type="button" className="btn small" onClick={() => calc({ card_id: p.card_id || undefined })}>Work out again</button>
         </div>
         {d.card && <p className="small muted" style={{ margin: '2px 0 6px' }}>{note}{d.card.notes ? ` — ${d.card.notes}` : ''}</p>}
-        {d.lines.length > 0 && <div className="table-wrap"><table className="t compact">
-          <thead><tr><th>Add</th><th>Charge</th><th>How it is worked out</th><th className="num">Qty</th><th className="num">Cost</th><th className="num">Amount</th></tr></thead>
-          <tbody>{d.lines.map((l: any) => <tr key={l.key} style={{ opacity: on[l.key] ? 1 : 0.6 }}>
+        {(rows.length > 0 || d.card) && <div className="table-wrap"><table className="t compact">
+          <thead><tr><th>Add</th><th>Charge</th><th>How it is worked out</th><th className="num">Qty</th><th className="num">Cost{d.card ? ` (${d.card.currency})` : ''}</th><th className="num">Amount</th></tr></thead>
+          <tbody>{rows.map((l: any) => <tr key={l.key} style={{ opacity: on[l.key] ? 1 : 0.6 }}>
             <td><input type="checkbox" style={{ width: 'auto' }} checked={!!on[l.key]} onChange={(e) => setOn({ ...on, [l.key]: e.target.checked })} aria-label={`Add ${l.description}`} /></td>
             <td>{l.description}{l.optional && <span className="badge" style={{ marginLeft: 6, background: '#6B7280' }}>If applicable</span>}
               {l.sell_only && <span className="badge" style={{ marginLeft: 6, background: '#2B6CB0' }}>Our selling charge</span>}
               {l.note && <div className="muted small">{l.note}</div>}</td>
-            <td className="small muted">{l.how}</td><td className="num">{Number(l.quantity)}</td>
-            <td className="num">{l.sell_only ? '—' : fmtMoney(l.cost_rate, '')}</td><td className="num">{fmtMoney(l.amount, d.currency)}</td></tr>)}</tbody></table></div>}
+            <td className="small muted">{l.how}</td>
+            <td className="num"><input value={l.quantity} inputMode="decimal" style={{ width: 70, textAlign: 'right' }} aria-label={`Quantity of ${l.description}`} onChange={(e) => change(l.key, 'quantity', e.target.value)} /></td>
+            <td className="num">{l.sell_only ? '—' : <input value={l.cost_original} inputMode="decimal" style={{ width: 86, textAlign: 'right' }} aria-label={`Cost of ${l.description}`} onChange={(e) => change(l.key, 'cost', e.target.value)} />}</td>
+            <td className="num">{fmtMoney(l.amount, d.currency)}</td></tr>)}
+            {d.card && <tr><td /><td><input value={own.description} placeholder="Add a charge of your own…" aria-label="New charge" onChange={(e) => setOwn({ ...own, description: e.target.value })} /></td>
+              <td className="small muted">for this quotation only</td>
+              <td className="num"><input value={own.quantity} inputMode="decimal" style={{ width: 70, textAlign: 'right' }} aria-label="New charge quantity" onChange={(e) => setOwn({ ...own, quantity: e.target.value })} /></td>
+              <td className="num"><input value={own.cost} inputMode="decimal" style={{ width: 86, textAlign: 'right' }} placeholder={d.card.currency} aria-label="New charge cost" onChange={(e) => setOwn({ ...own, cost: e.target.value })} /></td>
+              <td className="num"><button type="button" className="btn small" aria-label="Add this charge" onClick={addOwn}>+ Add</button></td></tr>}</tbody></table></div>}
         {d.missing.length > 0 && <div className="small" style={{ margin: '8px 0', color: '#B7791F' }}><b>Check:</b><ul style={{ margin: '2px 0 0 18px', padding: 0 }}>{d.missing.map((m: string, i: number) => <li key={i}>{m}</li>)}</ul></div>}
-        {d.lines.length > 0 && <>
+        {rows.length > 0 && <>
           <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', margin: '6px 0' }}>
             <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }} checked={how === 'lines'} onChange={() => setHow('lines')} />
               As separate lines (under "Local charges"){routes.length > 1 ? ' — on every option' : ''}</label>
-            <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }} disabled={!allIn.length} checked={how === 'all_in'} onChange={() => setHow('all_in')} />
-              Inside the all-in price (one figure for the customer){!allIn.length && ' — use an agent rate as all-in first'}</label>
+            <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" style={{ width: 'auto' }} checked={how === 'all_in'} onChange={() => setHow('all_in')} />
+              Inside the all-in price (one figure for the customer){!allIn.length && ' — each option\'s charges become one all-in line'}</label>
           </div>
           <p className="muted small" style={{ margin: '2px 0 6px' }}>Selling = cost (passed on); put your margin on the lines after. "If applicable" lines are shown to the customer but not counted in the total. What was added stays in each line's staff note.</p>
           <button type="button" className="btn small primary" onClick={add}>Add to the quotation</button>

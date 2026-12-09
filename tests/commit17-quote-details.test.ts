@@ -64,7 +64,31 @@ test('the quotation list: the enquiry no. on every row; search and filter by enq
   await q('update quotations set job_file_id = $2, salesman_id = $3 where id = $1', [id, f.id, sam.id]);
   const list = (p: Record<string, string>) => qt.listQuotations(admin, { status: '', ...p });
   assert.equal((await list({})).rows.find((r: any) => r.id === id).enquiry_ref, ref);
-  for (const p of [{ q: ref.toLowerCase() }, { enquiry: ref.slice(-5) }, { salesman_id: sam.id }]) assert.deepEqual((await list(p)).rows.map((r: any) => r.id), [id], JSON.stringify(p));
+  for (const p of [{ q: ref.toLowerCase() }, { enquiry: ref.slice(-5) }, { salesman_id: sam.id }] as Record<string, string>[]) assert.deepEqual((await list(p)).rows.map((r: any) => r.id), [id], JSON.stringify(p));
   assert.equal((await list({ enquiry: 'ENQ-NOPE' })).total, 0);
   assert.equal((await list({ salesman_id: cora.id })).total, 0);
+});
+
+test('9 Dec: a screenshot pasted into the email is read like an attached picture; logos / signature icons are not', async () => {
+  const ol = await import('../src/server/outlook');
+  const { readAttachments } = await import('../src/server/attachments');
+  Object.assign(process.env, { MS_TENANT_ID: 't', MS_CLIENT_ID: 'c', MS_CLIENT_SECRET: 's' });
+  await q(`insert into outlook_connections (user_id, ms_user_id, ms_email, ms_name, refresh_token_enc, access_token_enc, access_expires_at, scope)
+    values ($1, 'ms-1', 'cora@rfs.ae', 'Cora', $2, $3, now() + interval '1 hour', $4) on conflict do nothing`, [cora.id, ol.seal('r'), ol.seal('a'), ol.SCOPES]);
+  const png = Buffer.from('fake-png').toString('base64');
+  const list = [
+    { id: 'logo', name: 'image001.png', contentType: 'image/png', size: 4000, isInline: true },          // signature logo: skipped
+    { id: 'shot', name: 'image002.png', contentType: 'image/png', size: 180000, isInline: true },       // pasted screenshot: read
+    { id: 'pdf', name: 'Offer.pdf', contentType: 'application/pdf', size: 50000, isInline: false },     // a real attachment: read first
+  ];
+  ol.setNetwork((async (u: any) => {
+    const url = String(u);
+    if (/\/attachments\?/.test(url)) return Response.json({ value: list });
+    const id = /\/attachments\/([^/?]+)/.exec(url)?.[1];
+    if (id) return Response.json({ id, contentBytes: png });
+    return Response.json({});
+  }) as typeof fetch);
+  const att = await readAttachments(cora.id, 'msg-1');
+  assert.deepEqual(att.names, ['Offer.pdf', 'image002.png']);
+  assert.deepEqual(att.blocks.map((b: any) => b.type), ['document', 'image']);
 });
