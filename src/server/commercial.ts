@@ -112,7 +112,7 @@ export async function assertCustomerAllowed(a: Actor, customerId: string, db?: D
 async function claimCustomer(db: Db, actor: Actor, customerId: string, salesmanId: string) {
   const owners = await q('select user_id from customer_salesmen where customer_id = $1 and removed_at is null', [customerId], db);
   if (!owners.length) {
-    await db.query('insert into customer_salesmen (customer_id, user_id, is_main, created_by) values ($1,$2,true,$3) on conflict do nothing', [customerId, salesmanId, actor.id]);
+    await db.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by, coordinator_id) values ($1,$2,true,$3,(select coordinator_id from users where id = $2)) on conflict do nothing`, [customerId, salesmanId, actor.id]);
     const n = await one('select (select name from customers where id = $1) c, (select full_name from users where id = $2) s', [customerId, salesmanId], db);
     await audit(db, actor, { entity_type: 'customer', entity_id: customerId, action: 'Customer owner set', field: 'Salesman', new_value: `${n.s} (main) — first enquiry for ${n.c}` });
     return;
@@ -125,7 +125,7 @@ async function claimCustomer(db: Db, actor: Actor, customerId: string, salesmanI
 /** A Salesman who creates a customer becomes its main owner. */
 export async function ownNewCustomer(db: Db, actor: Actor, customerId: string) {
   if (actor.role_code !== 'sales') return;
-  await db.query('insert into customer_salesmen (customer_id, user_id, is_main, created_by) values ($1,$2,true,$2) on conflict do nothing', [customerId, actor.id]);
+  await db.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by, coordinator_id) values ($1,$2,true,$2,(select coordinator_id from users where id = $2)) on conflict do nothing`, [customerId, actor.id]);
 }
 
 export async function customerOwners(actor: Actor, customerId: string) {
@@ -168,7 +168,8 @@ export async function setCustomerOwners(actor: Actor, customerId: string, b: any
     for (const o of list) {
       const was = before.find((x) => x.user_id === o.user_id);
       await c.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by, coordinator_id, cover_coordinator_id, cover_until) values ($1,$2,$3,$4,$5,$6,$7)`,
-        [customerId, o.user_id, o.is_main, actor.id, was?.coordinator_id ?? null, was?.cover_coordinator_id ?? null, was?.cover_until ?? null]);
+        [customerId, o.user_id, o.is_main, actor.id, was?.coordinator_id ?? (await one('select coordinator_id from users where id = $1', [o.user_id], c))?.coordinator_id ?? null,
+          was?.cover_coordinator_id ?? null, was?.cover_until ?? null]);
     }
     const after = await q(`select o.user_id, o.is_main, u.full_name from customer_salesmen o join users u on u.id = o.user_id where o.customer_id = $1 and o.removed_at is null`, [customerId], c);
     if (fmt(before) !== fmt(after))
@@ -218,6 +219,51 @@ export async function setCustomerCoordinator(actor: Actor, customerId: string, b
   return customerOwners(actor, customerId);
 }
 
+/**
+ * 10 Dec: Commercials → Split customers. A Salesman with many customers gives each to one of his Coordinators, many at a time.
+ * The Salesman (his own), the Commercials Manager (anyone's) change it; a Coordinator sees the Salesmen they work for.
+ */
+export async function customerSplit(actor: Actor, salesmanId?: string) {
+  const manager = actor.has('commercial.manage') || actor.isSuperAdmin;
+  const salesmen = manager ? await q(`select u.id, u.full_name name from users u join roles r on r.id = u.role_id where r.code = 'sales' and u.is_active and u.deleted_at is null order by u.full_name`)
+    : actor.role_code === 'coordinator' ? await q(`select u.id, u.full_name name from salesman_coordinators sc join users u on u.id = sc.salesman_id
+        where sc.coordinator_id = $1 and u.is_active and u.deleted_at is null order by u.full_name`, [actor.id]) : [];
+  const sid = actor.role_code === 'sales' && !manager ? actor.id : salesmanId && salesmen.some((x) => x.id === salesmanId) ? salesmanId
+    : actor.role_code === 'sales' ? actor.id : salesmen[0]?.id ?? null;
+  if (!manager && actor.role_code !== 'sales' && actor.role_code !== 'coordinator') throw forbidden();
+  if (!sid) return { salesmen, salesman_id: null, coordinators: [], customers: [], can_edit: false };
+  return {
+    salesmen, salesman_id: sid, can_edit: manager || sid === actor.id,
+    coordinators: await q(`select k.id, k.full_name name, (select count(*)::int from customer_salesmen o join customers c on c.id = o.customer_id
+        where o.user_id = $1 and o.coordinator_id = k.id and o.removed_at is null and c.deleted_at is null) customers
+      from salesman_coordinators sc join users k on k.id = sc.coordinator_id where sc.salesman_id = $1 and k.is_active and k.deleted_at is null order by k.full_name`, [sid]),
+    customers: await q(`select c.id, c.name, c.code, o.is_main, o.coordinator_id, (select full_name from users where id = o.coordinator_id) coordinator_name,
+        case when o.cover_coordinator_id is not null and o.cover_until >= (now() at time zone 'Asia/Dubai')::date then (select full_name from users where id = o.cover_coordinator_id) end cover_name,
+        o.cover_until::text cover_until,
+        (select count(*)::int from job_files f where f.customer_id = c.id and f.salesman_id = $1 and f.stage not in ('lost', 'cancelled', 'handed_over') and f.deleted_at is null) open_files
+      from customer_salesmen o join customers c on c.id = o.customer_id where o.user_id = $1 and o.removed_at is null and c.deleted_at is null order by c.name`, [sid]),
+  };
+}
+export async function splitCustomers(actor: Actor, b: any) {
+  if (!isUuid(b.salesman_id) || !isUuid(b.coordinator_id)) throw bad('Choose the Coordinator');
+  const manager = actor.has('commercial.manage') || actor.isSuperAdmin;
+  if (!manager && b.salesman_id !== actor.id) throw forbidden('Only the Salesman or the Commercials Manager can split the customers');
+  const ids: string[] = Array.isArray(b.customer_ids) ? [...new Set<string>(b.customer_ids.map(String))] : [];
+  if (!ids.length || ids.some((x) => !isUuid(x))) throw bad('Tick the customers');
+  if (ids.length > 2000) throw bad('Up to 2,000 customers at a time');
+  await tx(async (c) => {
+    const k = await one(`select u.full_name, s.full_name salesman from salesman_coordinators sc join users u on u.id = sc.coordinator_id join users s on s.id = sc.salesman_id
+      where sc.salesman_id = $1 and sc.coordinator_id = $2 and u.is_active and u.deleted_at is null`, [b.salesman_id, b.coordinator_id], c);
+    if (!k) throw bad('Choose one of the Salesman\'s Coordinators');
+    const rows = await q(`update customer_salesmen o set coordinator_id = $3 from (select id, coordinator_id old from customer_salesmen where user_id = $1 and customer_id = any($2::uuid[]) and removed_at is null for update) x
+      where o.id = x.id and o.coordinator_id is distinct from $3 returning o.customer_id, x.old`, [b.salesman_id, ids, b.coordinator_id], c);
+    for (const r of rows)
+      await audit(c, actor, { entity_type: 'customer', entity_id: r.customer_id, action: 'Customer Coordinator changed', field: `Coordinator (${k.salesman})`,
+        old_value: r.old ? (await one('select full_name from users where id = $1', [r.old], c))?.full_name : null, new_value: k.full_name });
+  });
+  return customerSplit(actor, b.salesman_id);
+}
+
 // ------------------------------------------------------------ enquiry: Salesman, Coordinator, division
 /**
  * Salesman opens it  → they are the Responsible Salesman; the Coordinator comes from their mapping.
@@ -258,6 +304,9 @@ export async function resolvePeople(actor: Actor, b: any, customerId: string, di
   }
   if (actor.role_code === 'sales' && !coordinatorId)
     throw bad('No Coordinator is mapped to you yet. Ask the Commercials Manager to assign one.');
+  // 10 Dec: a customer's first enquiry — the customer now belongs to the Coordinator who handles it
+  if (s && coordinatorId && mapped.includes(coordinatorId) && !(await one('select 1 from job_files where customer_id = $1 limit 1', [customerId], db)))
+    await db.query('update customer_salesmen set coordinator_id = $3 where customer_id = $1 and user_id = $2 and removed_at is null', [customerId, s.id, coordinatorId]);
   // Step 4: one question on the enquiry — the division. Anyone opening the enquiry may pick it (it starts on the Salesman's own);
   // when only a direction is given, the division follows it.
   const fromDirection = divisionOfDirection(direction);

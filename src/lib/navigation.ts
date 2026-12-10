@@ -20,6 +20,7 @@ export const MODULES: NavModule[] = [
     { href: '/commercials?division=cross_trade', label: 'Cross Trade', section: 'Divisions', perm: COMMERCIAL },
     { href: '/settings/quote-terms', label: 'Quotation terms', section: 'Templates', perm: ['templates.manage', 'templates.view', 'templates.edit'] },
     { href: '/settings/email-templates', label: 'Email templates', section: 'Templates', perm: ['templates.manage', 'templates.view', 'templates.edit'] },
+    { href: '/commercials/customer-split', label: 'Split customers', section: 'Templates', perm: COMMERCIAL },   // 10 Dec
     { href: '/commercials/checklists', label: 'Checklists', section: 'Templates', perm: ['commercial.manage', 'settings.manage'] },   // migration 028
     { href: '/commercials/places', label: 'Ports & regions', section: 'Templates', perm: ['commercial.manage', 'settings.manage'] },
     { href: '/commercials/hs-codes', label: 'HS codes', section: 'Templates', perm: ['commercial.manage', 'settings.manage'] },   // migration 034

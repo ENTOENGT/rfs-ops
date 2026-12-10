@@ -138,6 +138,9 @@ async function setCommercialFields(c: any, actor: Actor, userId: string, cur: an
   const all = coord ? [coord, ...others] : [];
   await c.query('delete from salesman_coordinators where salesman_id = $1 and not (coordinator_id = any($2::uuid[]))', [userId, all]);
   for (const id of all) await c.query('insert into salesman_coordinators (salesman_id, coordinator_id) values ($1,$2) on conflict do nothing', [userId, id]);
+  // 10 Dec: every customer belongs to one of the Salesman's Coordinators — a removed Coordinator's customers go to the first one
+  await c.query(`update customer_salesmen set coordinator_id = $2 where user_id = $1 and removed_at is null
+    and (coordinator_id is null or not (coordinator_id = any($3::uuid[])))`, [userId, coord, all]);
   const names = async (ids: string[]) => ids.length ? (await c.query('select string_agg(full_name, \', \' order by full_name) n from users where id = any($1::uuid[])', [ids])).rows[0].n : null;
   if ([...oldOthers].sort().join() !== [...others].sort().join())
     await c.query(`insert into user_assignments (user_id, field, old_value, new_value, old_label, new_label, reason, changed_by, changed_by_name)

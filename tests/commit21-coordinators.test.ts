@@ -107,3 +107,33 @@ test('10 Dec: each customer has its own Coordinator; while they are away another
   const h = await qq(`select action from audit_log where entity_id = $1 and action like '%Coordinator%'`, [c1]);
   assert.ok(h.some((x: any) => x.action === 'Customer Coordinator changed') && h.some((x: any) => x.action === 'Coordinator cover set'));
 });
+
+test('10 Dec: Split customers — every customer belongs to one Coordinator; tick many and give them; a removed Coordinator\'s customers move', async () => {
+  const { customerSplit, splitCustomers } = await import('../src/server/commercial');
+  const s = await mkUser(admin, 'Sid Split', 'sales', undefined, { coordinator_id: cora.id, coordinator_ids: [carl.id] });
+  const ids: string[] = [];
+  for (const n of ['S1 Foods', 'S2 Foods', 'S3 Foods', 'S4 Foods']) ids.push((await createCustomer(s, { name: n })).id);
+  let d: any = await customerSplit(s);
+  assert.equal(d.salesman_id, s.id);
+  assert.ok(d.can_edit);
+  assert.deepEqual(d.customers.map((c: any) => c.coordinator_name), ['Cora Coord', 'Cora Coord', 'Cora Coord', 'Cora Coord'], 'new customers start with his first Coordinator');
+  d = await splitCustomers(s, { salesman_id: s.id, coordinator_id: carl.id, customer_ids: [ids[2], ids[3]] });
+  assert.deepEqual(d.customers.map((c: any) => c.coordinator_name), ['Cora Coord', 'Cora Coord', 'Carl Coord', 'Carl Coord']);
+  assert.deepEqual(d.coordinators.map((k: any) => [k.name, k.customers]), [['Carl Coord', 2], ['Cora Coord', 2]]);
+  const who = async (cust: string) => (await getJobFile(s, (await createJobFile(s, { ...enq, customer_id: cust })).id)).coordinator_name;
+  assert.equal(await who(ids[3]), 'Carl Coord');
+  assert.equal(await who(ids[0]), 'Cora Coord');
+  // only his own Coordinators; only the Salesman or the Commercials Manager; a Coordinator only looks
+  await assert.rejects(splitCustomers(s, { salesman_id: s.id, coordinator_id: colin.id, customer_ids: [ids[0]] }), /one of the Salesman's Coordinators/);
+  await assert.rejects(splitCustomers(sam, { salesman_id: s.id, coordinator_id: carl.id, customer_ids: [ids[0]] }), /Only the Salesman/);
+  const asCarl: any = await customerSplit(carl, s.id);
+  assert.equal(asCarl.salesman_id, s.id); assert.equal(asCarl.can_edit, false);
+  assert.ok((await customerSplit(mgr, s.id)).can_edit);
+  // a new customer's first enquiry: it belongs to the Coordinator Sid picks for it
+  const n5 = (await createCustomer(s, { name: 'S5 Foods' })).id;
+  await createJobFile(s, { ...enq, customer_id: n5, coordinator_id: carl.id });
+  assert.equal((await customerSplit(s)).customers.find((c: any) => c.id === n5).coordinator_name, 'Carl Coord');
+  // Carl is removed from Sid: his customers go to Cora, none is left without a Coordinator
+  await updateUser(mgr, s.id, { coordinator_ids: [] });
+  assert.ok((await customerSplit(s)).customers.every((c: any) => c.coordinator_name === 'Cora Coord'));
+});

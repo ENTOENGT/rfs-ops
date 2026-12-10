@@ -49,12 +49,12 @@ function CustomerCoordinator({ customerId, x, all, onSaved }: { customerId: stri
   const today = new Date().toISOString().slice(0, 10);
   return <div className="small" style={{ marginTop: 6 }}>
     {err && <div className="msg err">{err}</div>}
-    {!e ? <p style={{ margin: 0 }}><b>{x.full_name}</b>'s Coordinator for this customer: {x.coordinator_name ?? 'the main one'}
+    {!e ? <p style={{ margin: 0 }}><b>{x.full_name}</b>'s Coordinator for this customer: {x.coordinator_name ?? 'not split yet'}
       {x.cover_on && <> · <b>covered by {x.cover_name} until {x.cover_until}</b></>}
-      {x.can_edit && <> <button className="linkish" onClick={() => setE({ coordinator_id: x.coordinator_id ?? '', cover: !!x.cover_on, cover_coordinator_id: x.cover_on ? x.cover_coordinator_id : '', cover_until: x.cover_on ? x.cover_until : '', also_others: false })}>Change</button></>}</p>
+      {x.can_edit && <> <button className="linkish" onClick={() => setE({ coordinator_id: x.coordinator_id ?? x.coordinators[0]?.id ?? '', cover: !!x.cover_on, cover_coordinator_id: x.cover_on ? x.cover_coordinator_id : '', cover_until: x.cover_on ? x.cover_until : '', also_others: false })}>Change</button></>}</p>
     : <div className="panel" style={{ padding: 10 }}>
       <label className="f"><span>{x.full_name}'s Coordinator for this customer</span>
-        <select value={e.coordinator_id} onChange={(v) => setE({ ...e, coordinator_id: v.target.value })}><option value="">The main one</option>
+        <select value={e.coordinator_id} onChange={(v) => setE({ ...e, coordinator_id: v.target.value })}>
           {x.coordinators.map((k: any) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
       <label className="check"><input type="checkbox" checked={e.cover} onChange={(v) => setE({ ...e, cover: v.target.checked })} /> The Coordinator is away — another one covers this customer for now</label>
       {e.cover && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>

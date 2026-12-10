@@ -1,11 +1,11 @@
-RFS CRM - Update 26 (upload after update 25)
+RFS CRM - Update 27 (upload after update 26)
 
 1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run.
-   It only adds three columns. Safe to run twice.
+   It gives every customer its Salesman's first Coordinator. Safe to run twice.
 2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
 3. Wait for the Netlify deploy (3-5 minutes).
 
 Quick checks after the deploy:
-- Customers > a customer > Contacts > under Salesmen:
-  "<Salesman>'s Coordinator for this customer" > Change > choose the Coordinator > Save.
-- Away cover: tick "The Coordinator is away", choose who covers and until which date > Save.
+- Users > a Salesman: "Coordinators" — tick one or more.
+- Commercials > Split customers: choose the Salesman, tick customers, choose the Coordinator, Give.
+- Vacation: Customers > the customer > Contacts > Change > "The Coordinator is away" > who covers, until when > Save.
