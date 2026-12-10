@@ -16,6 +16,8 @@ import { EmailButton } from './EmailButton';
 import { NewVendorRequest } from './NewVendorRequest';
 import { STAGES, PRE_CONFIRM, PREALERT_CHECKS, divisionName, rateSourceName, stageName, progressOf, partiesMissing } from '@/lib/commercialRules';
 import { routeLabel, BL_BEFORE_HANDOVER } from '@/lib/routingRules';
+import { CURRENCY_CODES } from '@/lib/currency';
+import { ModalX } from '@/components/ModalX';
 
 import { uploadToShipment } from './upload';
 export { uploadToShipment };
@@ -163,7 +165,9 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
   const others = (d.vendor_requests ?? []).filter((r: any) => r.service !== 'rate');
   const groups: any[][] = [];
   for (const r of rates) { const g = r.rate_group && groups.find((x) => x[0].rate_group === r.rate_group); if (g) g.push(r); else groups.push([r]); }
-  const canAsk = d.can.ask_vendor && PRE_CONFIRM.includes(d.stage ?? 'enquiry');
+  // 10 Dec: also after the customer confirms, until it is booked (a quotation made without asking an agent first)
+  const canAsk = d.can.ask_vendor && (PRE_CONFIRM.includes(d.stage ?? 'enquiry') || (d.stage === 'customer_confirmed' && (!d.booking || d.booking.status === 'cancelled')));
+  const [ownRate, setOwnRate] = useState(false);
   // 25 Nov: offer any vendor's rate as its own option on the quotation (the label is what the customer sees)
   const ownOption = async (r: any) => {
     const label = prompt(`Offer ${r.vendor_name}'s rate as its own option.\nShort name the customer sees (never the agent's name), e.g. "MSC direct, 14 days":`,
@@ -213,7 +217,8 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
                   <button className="btn small" style={{ marginLeft: 4 }} title="Offer this rate to the customer as its own option, with its own total" onClick={() => ownOption(r)}>Own option</button>}</td>}</tr>)}</tbody></table></div>
         </div>)}</div>)}
         {others.length > 0 && <p className="small muted">Bookings and other requests: {others.map((r: any, i: number) => <span key={r.id}>{i ? ', ' : ''}<Link href={`/vendor-requests/${r.id}`}>{r.request_no}</Link> ({r.vendor_name}, {r.service})</span>)}</p>}
-        {canAsk && <button className="btn small" onClick={() => setAsk({})}>Ask agents / carriers for a rate</button>}
+        {canAsk && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><button className="btn small" onClick={() => setAsk({})}>Ask agents / carriers for a rate</button>
+          {cost && <button className="btn small" onClick={() => setOwnRate(true)}>Add a rate I already have</button>}</div>}
       </>}
       {d.quotations !== null && <>
         <h3 className="small" style={{ margin: '14px 0 6px' }}>Quotations</h3>
@@ -223,11 +228,51 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
           <span className="badge" style={{ background: x.status_color }}>{x.status_name}</span> <span className="muted">valid until {fmtDate(x.valid_until)}</span></div>)}
         {d.can.quote && <Link className="btn small primary" style={{ marginTop: 6 }} href={`/quotations/new?job_file=${d.id}`}>Make quotation</Link>}
       </>}
+      {ownRate && <OwnRate d={d} onClose={() => setOwnRate(false)} onDone={() => { setOwnRate(false); reload(); }} />}
       {ask && <NewVendorRequest jobFileId={d.id} jobNo={d.job_no ?? d.enquiry_ref} sameAs={ask.sameAs} routes={d.routes} routeId={ask.routeId}
         description={[d.origin ?? d.port_of_loading, d.destination ?? d.port_of_discharge].filter(Boolean).join(' → ') + (d.cargo_description ? ` — ${d.cargo_description}` : '') + (d.incoterm ? ` (${d.incoterm})` : '')}
         onClose={() => setAsk(null)} onDone={() => { setAsk(null); reload(); }} />}
     </div>
   );
+}
+
+/** 10 Dec: an agent's rate already known (phone, WhatsApp, an old email) — saved as received, so it can be quoted and booked. Nothing is emailed. */
+function OwnRate({ d, onClose, onDone }: { d: any; onClose: () => void; onDone: () => void }) {
+  const { lk } = useMe();
+  const routes: any[] = d.routes ?? [];
+  const [f, setF] = useState<any>({ vendor_id: '', quoted_cost: '', currency: 'USD', carrier: '', transit_days: '', free_days: '', rate_valid_until: '',
+    route_id: d.selected_route_id ?? '', description: [d.origin ?? d.port_of_loading, d.destination ?? d.port_of_discharge].filter(Boolean).join(' → ') + (d.cargo_description ? ` — ${d.cargo_description}` : '') });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const save = async () => {
+    setErr(''); setBusy(true);
+    try {
+      await api('/api/vendor-requests', { body: { ...f, quoted_cost: String(f.quoted_cost).replace(/,/g, ''), own: true, service: 'rate', job_file_id: d.id, vendor_ids: [f.vendor_id], route_id: f.route_id || undefined, rate_valid_until: f.rate_valid_until || undefined } });
+      onDone();
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return <div className="modal-bg"><div className="modal" role="dialog" aria-label="Add a rate I already have"><ModalX onClose={onClose} />
+    <h2>Add a rate I already have</h2>
+    <p className="muted small" style={{ marginTop: -6 }}>For a rate the agent already gave you (phone, WhatsApp, an earlier email). It is saved as received — nothing is emailed to the agent.</p>
+    {err && <div className="msg err">{err}</div>}
+    <div className="grid g2">
+      <label className="f"><span>Agent / carrier <em>*</em></span><select value={f.vendor_id} onChange={set('vendor_id')}><option value="">Choose</option>
+        {(lk.vendors ?? []).map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+      {routes.length > 1 && <label className="f"><span>Route option <em>*</em></span><select value={f.route_id} onChange={set('route_id')}><option value="">Choose</option>
+        {routes.map((r: any) => <option key={r.id} value={r.id}>{routeLabel(r)}</option>)}</select></label>}
+      <label className="f"><span>Agent's rate (total) <em>*</em></span><input value={f.quoted_cost} onChange={set('quoted_cost')} inputMode="decimal" /></label>
+      <label className="f"><span>Currency</span><select value={f.currency} onChange={set('currency')}>{CURRENCY_CODES.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <label className="f"><span>Carrier</span><input value={f.carrier} onChange={set('carrier')} placeholder="e.g. MSC, Emirates" /></label>
+      <label className="f"><span>Valid until</span><input type="date" value={f.rate_valid_until} onChange={set('rate_valid_until')} /></label>
+      <label className="f"><span>Transit (days)</span><input value={f.transit_days} onChange={set('transit_days')} inputMode="numeric" /></label>
+      <label className="f"><span>Free days</span><input value={f.free_days} onChange={set('free_days')} inputMode="numeric" /></label>
+      <label className="f span2"><span>What the rate is for <em>*</em></span><textarea rows={2} value={f.description} onChange={set('description')} /></label>
+    </div>
+    <p className="muted small">To add the split-up (freight, origin, destination charges), open the request after saving and use Revise rate.</p>
+    <div className="actions"><button className="btn" onClick={onClose}>Cancel</button>
+      <button className="btn primary" disabled={busy || !f.vendor_id || !f.quoted_cost || (routes.length > 1 && !f.route_id)} onClick={save}>Save rate</button></div>
+  </div></div>;
 }
 
 /** After the customer confirms: book with the chosen agent / carrier, then record the confirmation. */
@@ -266,7 +311,7 @@ export function BookingPanel({ d, act, reload }: { d: any; act: (b: any, done?: 
         {' '}— {d.booking.status === 'confirmed' ? <>confirmed{d.booking.vendor_reference && <>, ref. <b>{d.booking.vendor_reference}</b></>}</> : d.booking.status}
         {' '}<EmailButton kind="vendor_request" id={d.booking.id} className="btn small" label="Email booking" /></p>}
       {d.can.book && d.stage === 'customer_confirmed' && <>
-        {rates.length === 0 && <p className="muted small">No priced rate on this shipment. Ask an agent or carrier first.</p>}
+        {rates.length === 0 && <p className="muted small">No priced rate on this shipment yet. On the <b>Rates &amp; quotation</b> tab: <b>Ask agents / carriers for a rate</b>, or <b>Add a rate I already have</b>.</p>}
         {rates.length > 0 && <div className="grid g3">
           <label className="f span2"><span>Book with (the rate used)</span><select value={b.rate_request_id} onChange={(e) => setB({ ...b, rate_request_id: e.target.value })}>
             {rates.map((r: any) => <option key={r.id} value={r.id}>{r.vendor_name} — {r.request_no}{me.financial_access.buyingView && r.quoted_cost ? ` — ${fmtMoney(r.quoted_cost, r.currency)}` : ''}{r.lowest ? ' (lowest)' : ''}</option>)}</select></label>

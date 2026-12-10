@@ -174,7 +174,14 @@ export async function createVendorRequest(actor: Actor, b: any, client?: PoolCli
       assigned = b.assigned_to;
     }
     const cost = vendorIds.length === 1 && b.quoted_cost !== undefined && b.quoted_cost !== '' && actor.fin.buyingView ? money(b.quoted_cost) : null;
-    const currency = String((await one(`select value from settings where key = 'currency'`, [], c))?.value ?? 'AED');
+    // 10 Dec: "Add a rate I already have" — the agent's rate is already known (phone, WhatsApp, an old email): saved as received, nothing is emailed
+    const own = b.own === true;
+    if (own && (b.service !== 'rate' || vendorIds.length !== 1)) throw bad('Choose one agent for the rate you have');
+    if (own && !actor.fin.buyingView) throw forbidden('Only people who see buying prices can add an agent rate');
+    if (own && !(cost && Number(cost) > 0)) throw bad('Enter the agent\'s rate');
+    const ownCur = own && b.currency ? String(b.currency).trim().toUpperCase() : null;
+    if (ownCur && !isCurrency(ownCur)) throw bad(`Rate currency: ${currencyList()}`);
+    const currency = ownCur ?? String((await one(`select value from settings where key = 'currency'`, [], c))?.value ?? 'AED');
     if (!group && vendorIds.length > 1) group = (await one('select gen_random_uuid() id', [], c)).id;
     const made: { id: string; request_no: string }[] = [];
     const vtypes = await q('select id, vendor_type from vendors where id = any($1)', [vendorIds], c);
@@ -193,6 +200,12 @@ export async function createVendorRequest(actor: Actor, b: any, client?: PoolCli
         values ('VR-' || nextval('vendor_request_no_seq'), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id, request_no`,
         [vid, fileId, ['operations', 'documentation', 'commercial'].includes(actor.department_side ?? '') ? actor.department_id : null, b.service, description, b.needed_by || null, cost,
          currency, actor.id, b.rate_valid_until || null, group, b.service === 'rate' || b.service === 'booking' ? source : null, assigned, routeId, team?.id ?? null], c);
+      if (own) {
+        const days = (v: unknown) => v === undefined || v === null || v === '' ? null : Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 365 ? Number(v) : (() => { throw bad('Transit and free days are whole days'); })();
+        await c.query(`update vendor_requests set status = 'quoted', received_at = now(), carrier = $2, transit_days = $3, free_days = $4 where id = $1`,
+          [r.id, txt(b.carrier, 120), days(b.transit_days), days(b.free_days)]);
+        await evt(c, actor, r.id, 'Rate added by hand', `${money(cost)} ${currency} — the rate was already known; no email sent to the agent`);
+      } else
       await evt(c, actor, r.id, 'Request created', VR_SERVICES[b.service] + (group ? ' — sent to several agents for comparison' : '')
         + (assigned ? ' — assigned to the Agent Coordinator' : '') + (teamName ? ` — to the ${teamName}` : ''));
       if (assigned && !fileId) await c.query('insert into notifications (user_id, type, title) values ($1,$2,$3)', [assigned, 'vr.assigned', `Rate request ${r.request_no} assigned to you`]);
@@ -201,9 +214,9 @@ export async function createVendorRequest(actor: Actor, b: any, client?: PoolCli
     }
     if (fileId && b.service === 'rate') {
       const { setStage } = await import('./commercial');
-      await setStage(c, actor, fileId, 'rates_requested');
+      await setStage(c, actor, fileId, own ? 'rates_received' : 'rates_requested');
       const { event } = await import('./jobfiles');
-      await event(c, actor, fileId, { kind: 'link', title: `Rate request ${made.map((m) => m.request_no).join(', ')} sent`, new_value: assigned ? 'Through the Agent Coordinator' : null });
+      await event(c, actor, fileId, { kind: 'link', title: own ? `Agent rate ${made[0].request_no} added by hand` : `Rate request ${made.map((m) => m.request_no).join(', ')} sent`, new_value: assigned ? 'Through the Agent Coordinator' : null });
     }
     return { id: made[0].id, request_no: made[0].request_no, ids: made.map((m) => m.id), request_nos: made.map((m) => m.request_no), rate_group: group };
   };

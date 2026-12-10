@@ -1,11 +1,8 @@
-RFS CRM - Update 27 (upload after update 26)
+RFS CRM - Update 28 (upload after update 27)
 
-1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run.
-   It gives every customer its Salesman's first Coordinator. Safe to run twice.
-2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
-3. Wait for the Netlify deploy (3-5 minutes).
-
-Quick checks after the deploy:
-- Users > a Salesman: "Coordinators" — tick one or more.
-- Commercials > Split customers: choose the Salesman, tick customers, choose the Coordinator, Give.
-- Vacation: Customers > the customer > Contacts > Change > "The Coordinator is away" > who covers, until when > Save.
+No SQL this time.
+1. GitHub > rfs-ops > Upload files: drag in the src and tests folders. One commit.
+2. Wait for the Netlify deploy (3-5 minutes).
+3. Open the confirmed enquiry > Rates & quotation:
+   "Add a rate I already have" > agent, rate, currency > Save rate.
+4. Booking tab: the rate is now in "Book with".
