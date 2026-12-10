@@ -67,3 +67,43 @@ test('Enquiries: each of the Salesman\'s Coordinators handles their own; the Sal
   assert.ok((await names(carl)).includes('Multi Coord Trading'));
   assert.ok(!(await names(colin)).includes('Multi Coord Trading'));
 });
+
+test('10 Dec: each customer has its own Coordinator; while they are away another covers until a date', async () => {
+  const { setCustomerCoordinator, customerOwners } = await import('../src/server/commercial');
+  const { q: qq } = await import('../src/server/db');
+  // Sam now has Cora (main) and Carl; Colin is not his
+  const c1 = (await createCustomer(sam, { name: 'Alpha Foods' })).id;
+  const c2 = (await createCustomer(sam, { name: 'Beta Foods' })).id;
+  const c3 = (await createCustomer(sam, { name: 'Gamma Foods' })).id;
+  await setCustomerCoordinator(sam, c1, { salesman_id: sam.id, coordinator_id: carl.id });
+  await setCustomerCoordinator(sam, c2, { salesman_id: sam.id, coordinator_id: carl.id });
+  await setCustomerCoordinator(sam, c3, { salesman_id: sam.id, coordinator_id: cora.id });
+  const who = async (cust: string) => (await getJobFile(sam, (await createJobFile(sam, { ...enq, customer_id: cust })).id)).coordinator_name;
+  assert.equal(await who(c1), 'Carl Coord', 'Alpha goes to Carl');
+  assert.equal(await who(c3), 'Cora Coord', 'Gamma goes to Cora');
+  // not his Coordinator; another Salesman; a past date — refused
+  await assert.rejects(setCustomerCoordinator(sam, c1, { salesman_id: sam.id, coordinator_id: colin.id }), /one of Sam Sales's Coordinators/);
+  await assert.rejects(setCustomerCoordinator(sue, c1, { salesman_id: sam.id, coordinator_id: cora.id }), /Only the Salesman/);
+  await assert.rejects(setCustomerCoordinator(sam, c1, { salesman_id: sam.id, coordinator_id: carl.id, cover_coordinator_id: colin.id, cover_until: '2020-01-01' }), /until which date/);
+  // Carl is on vacation: Colin (not even Sam's Coordinator) covers Alpha — and, ticked, Beta too — until a date
+  const until = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const d: any = await setCustomerCoordinator(sam, c1, { salesman_id: sam.id, coordinator_id: carl.id, cover_coordinator_id: colin.id, cover_until: until, also_others: true });
+  assert.ok(d.owners[0].cover_on && d.owners[0].cover_name === 'Colin Coord');
+  assert.equal(await who(c1), 'Colin Coord');
+  assert.equal(await who(c2), 'Colin Coord', 'the same cover for all of Carl\'s customers');
+  assert.equal(await who(c3), 'Cora Coord', 'Cora\'s customers are not touched');
+  assert.ok((((await lookups(colin)) as any).customers.map((x: any) => x.name)).includes('Alpha Foods'), 'the cover sees the customer');
+  // the cover ends by itself after the date
+  await qq(`update customer_salesmen set cover_until = current_date - 1 where customer_id = $1`, [c1]);
+  assert.equal(await who(c1), 'Carl Coord');
+  assert.ok(!(await customerOwners(sam, c1)).owners[0].cover_on);
+  // or ended by hand
+  await setCustomerCoordinator(sam, c2, { salesman_id: sam.id, coordinator_id: carl.id, cover_coordinator_id: null });
+  assert.equal(await who(c2), 'Carl Coord');
+  // the Commercials Manager changing the owners keeps each Coordinator
+  const { setCustomerOwners } = await import('../src/server/commercial');
+  await setCustomerOwners(mgr, c3, { owners: [{ user_id: sam.id, is_main: true }] });
+  assert.equal(await who(c3), 'Cora Coord');
+  const h = await qq(`select action from audit_log where entity_id = $1 and action like '%Coordinator%'`, [c1]);
+  assert.ok(h.some((x: any) => x.action === 'Customer Coordinator changed') && h.some((x: any) => x.action === 'Coordinator cover set'));
+});

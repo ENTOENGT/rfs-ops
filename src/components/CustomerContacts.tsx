@@ -20,6 +20,7 @@ function Owners({ customerId }: { customerId: string }) {
     {!edit && <p className="small" style={{ margin: 0 }}>{o.owners.length ? o.owners.map((x: any) => `${x.full_name}${x.is_main ? ' (main)' : ''}`).join(', ')
       : 'Nobody yet — the first Salesman to open an enquiry for this customer becomes the main owner.'}
       {o.can_manage && <> <button className="linkish" onClick={() => setEdit(o.owners.map((x: any) => ({ user_id: x.user_id, is_main: x.is_main })))}>Change</button></>}</p>}
+    {!edit && o.owners.map((x: any) => <CustomerCoordinator key={x.user_id} customerId={customerId} x={x} all={o.all_coordinators} onSaved={setO} />)}
     {edit && <>
       {edit.map((x, i) => <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
         <select value={x.user_id} onChange={(e) => setEdit(edit.map((y, j) => j === i ? { ...y, user_id: e.target.value } : y))} style={{ flex: 1 }}>
@@ -30,6 +31,42 @@ function Owners({ customerId }: { customerId: string }) {
         <span className="spacer" /><button className="btn small" onClick={() => setEdit(null)}>Cancel</button>
         <button className="btn small primary" disabled={edit.some((x) => !x.user_id)} onClick={save}>Save Salesmen</button></div>
     </>}
+  </div>;
+}
+
+/**
+ * 10 Dec: a Salesman with several Coordinators — which one handles this customer, and who covers until a date while they are away.
+ * The Salesman of the customer (or the Commercials Manager) changes it; everyone else sees it.
+ */
+function CustomerCoordinator({ customerId, x, all, onSaved }: { customerId: string; x: any; all: any[]; onSaved: (v: any) => void }) {
+  const [e, setE] = useState<any>(null);
+  const [err, setErr] = useState('');
+  if (!x.coordinators.length && !x.coordinator_id && !x.cover_on) return null;
+  const save = async (body: any) => {
+    setErr('');
+    try { onSaved(await api(`/api/customers/${customerId}/owners`, { method: 'POST', body: { salesman_id: x.user_id, ...body } })); setE(null); } catch (er: any) { setErr(er.message); }
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  return <div className="small" style={{ marginTop: 6 }}>
+    {err && <div className="msg err">{err}</div>}
+    {!e ? <p style={{ margin: 0 }}><b>{x.full_name}</b>'s Coordinator for this customer: {x.coordinator_name ?? 'the main one'}
+      {x.cover_on && <> · <b>covered by {x.cover_name} until {x.cover_until}</b></>}
+      {x.can_edit && <> <button className="linkish" onClick={() => setE({ coordinator_id: x.coordinator_id ?? '', cover: !!x.cover_on, cover_coordinator_id: x.cover_on ? x.cover_coordinator_id : '', cover_until: x.cover_on ? x.cover_until : '', also_others: false })}>Change</button></>}</p>
+    : <div className="panel" style={{ padding: 10 }}>
+      <label className="f"><span>{x.full_name}'s Coordinator for this customer</span>
+        <select value={e.coordinator_id} onChange={(v) => setE({ ...e, coordinator_id: v.target.value })}><option value="">The main one</option>
+          {x.coordinators.map((k: any) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
+      <label className="check"><input type="checkbox" checked={e.cover} onChange={(v) => setE({ ...e, cover: v.target.checked })} /> The Coordinator is away — another one covers this customer for now</label>
+      {e.cover && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>
+        <label className="f"><span>Covered by</span><select value={e.cover_coordinator_id} onChange={(v) => setE({ ...e, cover_coordinator_id: v.target.value })}>
+          <option value="">Choose</option>{all.filter((k) => k.id !== e.coordinator_id).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
+        <label className="f"><span>Until (back on the next day)</span><input type="date" min={today} value={e.cover_until} onChange={(v) => setE({ ...e, cover_until: v.target.value })} /></label>
+        {e.coordinator_id && <label className="check"><input type="checkbox" checked={e.also_others} onChange={(v) => setE({ ...e, also_others: v.target.checked })} /> Same cover for all {x.full_name}'s customers handled by {x.coordinators.find((k: any) => k.id === e.coordinator_id)?.name}</label>}
+      </div>}
+      <div style={{ display: 'flex', gap: 6, marginTop: 8 }}><span className="spacer" /><button className="btn small" onClick={() => setE(null)}>Cancel</button>
+        <button className="btn small primary" disabled={e.cover && (!e.cover_coordinator_id || !e.cover_until)}
+          onClick={() => save({ coordinator_id: e.coordinator_id || null, cover_coordinator_id: e.cover ? e.cover_coordinator_id : null, cover_until: e.cover ? e.cover_until : null, also_others: e.also_others })}>Save</button></div>
+    </div>}
   </div>;
 }
 

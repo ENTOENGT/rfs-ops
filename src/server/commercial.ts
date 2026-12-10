@@ -99,7 +99,8 @@ export function customerScopeSql(a: Actor, params: unknown[], alias = 'c') {
   const me = `$${params.length}`;
   return ` and (not exists (select 1 from customer_salesmen o where o.customer_id = ${alias}.id and o.removed_at is null)
     or exists (select 1 from customer_salesmen o join users s on s.id = o.user_id where o.customer_id = ${alias}.id and o.removed_at is null
-      and (o.user_id = ${me} or s.coordinator_id = ${me}
+      and (o.user_id = ${me} or s.coordinator_id = ${me} or o.coordinator_id = ${me}
+        or (o.cover_coordinator_id = ${me} and o.cover_until >= (now() at time zone 'Asia/Dubai')::date)
         or exists (select 1 from salesman_coordinators sc where sc.salesman_id = s.id and sc.coordinator_id = ${me}))))`;
 }
 export async function assertCustomerAllowed(a: Actor, customerId: string, db?: Db) {
@@ -130,9 +131,20 @@ export async function ownNewCustomer(db: Db, actor: Actor, customerId: string) {
 export async function customerOwners(actor: Actor, customerId: string) {
   if (!isUuid(customerId)) throw notFound('Customer');
   if (restrictedCustomers(actor)) await assertCustomerAllowed(actor, customerId);
+  const manager = actor.has('commercial.manage') || actor.isSuperAdmin;
+  const owners = await q(`select o.user_id, u.full_name, u.division, o.is_main, o.created_at,
+      o.coordinator_id, (select full_name from users where id = o.coordinator_id) coordinator_name,
+      o.cover_coordinator_id, (select full_name from users where id = o.cover_coordinator_id) cover_name, o.cover_until::text cover_until,
+      (o.cover_coordinator_id is not null and o.cover_until >= (now() at time zone 'Asia/Dubai')::date) cover_on,
+      coalesce((select json_agg(json_build_object('id', k.id, 'name', k.full_name) order by k.full_name) from salesman_coordinators sc join users k on k.id = sc.coordinator_id
+        where sc.salesman_id = o.user_id and k.is_active and k.deleted_at is null), '[]') coordinators
+    from customer_salesmen o join users u on u.id = o.user_id
+    where o.customer_id = $1 and o.removed_at is null order by o.is_main desc, u.full_name`, [customerId]);
+  for (const o of owners) o.can_edit = manager || o.user_id === actor.id;
   return {
-    owners: await q(`select o.user_id, u.full_name, u.division, o.is_main, o.created_at from customer_salesmen o join users u on u.id = o.user_id
-      where o.customer_id = $1 and o.removed_at is null order by o.is_main desc, u.full_name`, [customerId]),
+    owners,
+    all_coordinators: owners.some((o) => o.can_edit) ? await q(`select u.id, u.full_name name from users u join roles r on r.id = u.role_id
+      where r.code = 'coordinator' and u.is_active and u.deleted_at is null order by u.full_name`) : [],
     salesmen: actor.has('commercial.manage') || actor.isSuperAdmin ? await q(`select u.id, u.full_name, u.division from users u join roles r on r.id = u.role_id
       where r.code = 'sales' and u.is_active and u.deleted_at is null order by u.full_name`) : [],
     can_manage: actor.has('commercial.manage') || actor.isSuperAdmin,
@@ -150,14 +162,58 @@ export async function setCustomerOwners(actor: Actor, customerId: string, b: any
     if (!(await one('select 1 from customers where id = $1 and deleted_at is null', [customerId], c))) throw notFound('Customer');
     const ok = await q(`select u.id from users u join roles r on r.id = u.role_id where u.id = any($1) and r.code = 'sales' and u.deleted_at is null`, [list.map((o) => o.user_id)], c);
     if (ok.length !== list.length) throw bad('Owners must be Salesmen');
-    const before = await q(`select o.user_id, o.is_main, u.full_name from customer_salesmen o join users u on u.id = o.user_id where o.customer_id = $1 and o.removed_at is null`, [customerId], c);
+    const before = await q(`select o.user_id, o.is_main, u.full_name, o.coordinator_id, o.cover_coordinator_id, o.cover_until from customer_salesmen o join users u on u.id = o.user_id where o.customer_id = $1 and o.removed_at is null`, [customerId], c);
     const fmt = (l: any[]) => l.map((o) => o.full_name + (o.is_main ? ' (main)' : '')).sort().join(', ') || 'none';
     await c.query('update customer_salesmen set removed_at = now(), removed_by = $2 where customer_id = $1 and removed_at is null', [customerId, actor.id]);
-    for (const o of list)
-      await c.query('insert into customer_salesmen (customer_id, user_id, is_main, created_by) values ($1,$2,$3,$4)', [customerId, o.user_id, o.is_main, actor.id]);
+    for (const o of list) {
+      const was = before.find((x) => x.user_id === o.user_id);
+      await c.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by, coordinator_id, cover_coordinator_id, cover_until) values ($1,$2,$3,$4,$5,$6,$7)`,
+        [customerId, o.user_id, o.is_main, actor.id, was?.coordinator_id ?? null, was?.cover_coordinator_id ?? null, was?.cover_until ?? null]);
+    }
     const after = await q(`select o.user_id, o.is_main, u.full_name from customer_salesmen o join users u on u.id = o.user_id where o.customer_id = $1 and o.removed_at is null`, [customerId], c);
     if (fmt(before) !== fmt(after))
       await audit(c, actor, { entity_type: 'customer', entity_id: customerId, action: 'Customer owners changed', field: 'Salesmen', old_value: fmt(before), new_value: fmt(after) });
+  });
+  return customerOwners(actor, customerId);
+}
+
+/**
+ * 10 Dec: a Salesman with several Coordinators — which Coordinator handles this customer, and who covers while they are away
+ * (until a date; after it, enquiries go back by themselves). The Salesman for their own customers, or the Commercials Manager.
+ * also_others: the same cover for every other customer of this Salesman handled by the same Coordinator.
+ */
+export async function setCustomerCoordinator(actor: Actor, customerId: string, b: any) {
+  if (!isUuid(customerId) || !isUuid(b.salesman_id)) throw bad('Choose the Salesman');
+  const manager = actor.has('commercial.manage') || actor.isSuperAdmin;
+  if (!manager && b.salesman_id !== actor.id) throw forbidden('Only the Salesman of this customer or the Commercials Manager can change its Coordinator');
+  const coordinator = b.coordinator_id || null, cover = b.cover_coordinator_id || null;
+  const until = cover ? String(b.cover_until ?? '') : null;
+  await tx(async (c) => {
+    const row = await one(`select o.id, o.coordinator_id, o.cover_coordinator_id, o.cover_until::text cover_until, s.full_name salesman, cu.name customer
+      from customer_salesmen o join users s on s.id = o.user_id join customers cu on cu.id = o.customer_id
+      where o.customer_id = $1 and o.user_id = $2 and o.removed_at is null for update of o`, [customerId, b.salesman_id], c);
+    if (!row) throw bad('This Salesman is not a Salesman of this customer');
+    const active = async (id: string) => isUuid(id) && !!(await one(`select 1 from users u join roles r on r.id = u.role_id where u.id = $1 and r.code = 'coordinator' and u.is_active and u.deleted_at is null`, [id], c));
+    if (coordinator && !(await one('select 1 from salesman_coordinators where salesman_id = $1 and coordinator_id = $2', [b.salesman_id, coordinator], c)))
+      throw bad(`Choose one of ${row.salesman}'s Coordinators`);
+    if (cover) {
+      if (!(await active(cover))) throw bad('The cover must be an active Coordinator');
+      if (cover === coordinator) throw bad('The cover must be another Coordinator');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(until!) || until! < new Date().toISOString().slice(0, 10)) throw bad('Say until which date (today or later)');
+    }
+    const name = async (id: string | null) => id ? (await one('select full_name from users where id = $1', [id], c))?.full_name : null;
+    const rows = b.also_others && cover && coordinator
+      ? await q(`select o.id, cu.id customer_id, cu.name customer, o.cover_coordinator_id, o.cover_until::text cover_until from customer_salesmen o join customers cu on cu.id = o.customer_id
+          where o.user_id = $1 and o.coordinator_id = $2 and o.removed_at is null and cu.deleted_at is null and o.id <> $3`, [b.salesman_id, coordinator, row.id], c) : [];
+    await c.query('update customer_salesmen set coordinator_id = $2, cover_coordinator_id = $3, cover_until = $4 where id = $1', [row.id, coordinator, cover, until]);
+    for (const r of rows) await c.query('update customer_salesmen set cover_coordinator_id = $2, cover_until = $3 where id = $1', [r.id, cover, until]);
+    const coverText = async (id: string | null, d: string | null) => id ? `${await name(id)} until ${d}` : 'none';
+    if (coordinator !== row.coordinator_id)
+      await audit(c, actor, { entity_type: 'customer', entity_id: customerId, action: 'Customer Coordinator changed', field: `Coordinator (${row.salesman})`, old_value: await name(row.coordinator_id), new_value: await name(coordinator) });
+    for (const r of [{ ...row, customer_id: customerId }, ...rows])
+      if (cover !== r.cover_coordinator_id || until !== r.cover_until)
+        await audit(c, actor, { entity_type: 'customer', entity_id: r.customer_id, action: cover ? 'Coordinator cover set' : 'Coordinator cover ended', field: `Cover (${row.salesman})`,
+          old_value: await coverText(r.cover_coordinator_id, r.cover_until), new_value: await coverText(cover, until) });
   });
   return customerOwners(actor, customerId);
 }
@@ -187,8 +243,13 @@ export async function resolvePeople(actor: Actor, b: any, customerId: string, di
   }
   // 9 Dec: a Salesman can have several Coordinators — a Coordinator opening it for their Salesman keeps it; otherwise the main one
   const mapped: string[] = s?.coordinator_ids ?? [];
+  // 10 Dec: the customer's own Coordinator — or who covers for them until a date
+  const own = s ? await one(`select case when o.cover_coordinator_id is not null and o.cover_until >= (now() at time zone 'Asia/Dubai')::date
+      and k.is_active and k.deleted_at is null then o.cover_coordinator_id end cover, o.coordinator_id
+    from customer_salesmen o left join users k on k.id = o.cover_coordinator_id where o.customer_id = $1 and o.user_id = $2 and o.removed_at is null`, [customerId, s.id], db) : null;
+  const forCustomer: string | null = own?.cover ?? (own?.coordinator_id && mapped.includes(own.coordinator_id) ? own.coordinator_id : null);
   let coordinatorId: string | null = actor.role_code === 'coordinator' && (mapped.includes(actor.id) || !s?.coordinator_id) ? actor.id
-    : s?.coordinator_id ?? (actor.role_code === 'coordinator' ? actor.id : null);
+    : forCustomer ?? s?.coordinator_id ?? (actor.role_code === 'coordinator' ? actor.id : null);
   if (b.coordinator_id && mapped.includes(b.coordinator_id)) coordinatorId = b.coordinator_id;   // any of the Salesman's own Coordinators
   else if (b.coordinator_id && (actor.has('commercial.manage') || actor.isSuperAdmin || actor.role_is_manager)) {
     if (!isUuid(b.coordinator_id) || !(await one(`select 1 from users u join roles r on r.id = u.role_id where u.id = $1 and r.code = 'coordinator' and u.is_active and u.deleted_at is null`, [b.coordinator_id], db)))

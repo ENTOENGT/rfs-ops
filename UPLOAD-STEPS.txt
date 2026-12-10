@@ -1,7 +1,11 @@
-RFS CRM - Update 25 (upload after update 24)
+RFS CRM - Update 26 (upload after update 25)
 
-No SQL this time.
-1. GitHub > rfs-ops > Upload files: drag in the src and tests folders. One commit.
-2. Wait for the Netlify deploy (3-5 minutes).
-3. Check: Bulk upload has two buttons, "Customers template" and "Agents template".
-   The contact person is on the same row as the customer / agent.
+1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run.
+   It only adds three columns. Safe to run twice.
+2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
+3. Wait for the Netlify deploy (3-5 minutes).
+
+Quick checks after the deploy:
+- Customers > a customer > Contacts > under Salesmen:
+  "<Salesman>'s Coordinator for this customer" > Change > choose the Coordinator > Save.
+- Away cover: tick "The Coordinator is away", choose who covers and until which date > Save.
