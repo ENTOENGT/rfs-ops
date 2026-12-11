@@ -32,7 +32,7 @@ export default function CustomerSplit() {
   return (
     <div className="page">
       <div className="page-head"><h1>Split customers</h1></div>
-      <p className="muted small" style={{ marginTop: -6 }}>Each customer belongs to one of the Salesman's Coordinators — new enquiries for it go to that Coordinator.
+      <p className="muted small" style={{ marginTop: -6 }}>Each customer belongs to one of the Salesman's Coordinators — new enquiries for it go to that Coordinator, and only that Coordinator sees it.
         A Coordinator on leave: open the customer → Contacts → Change → "The Coordinator is away".</p>
       {msg && <div className={`msg ${msg[0]}`}>{msg[1]}</div>}
       <div className="panel" style={{ marginBottom: 12 }}><div className="grid g4">
@@ -46,6 +46,18 @@ export default function CustomerSplit() {
       {!d.salesman_id ? <p className="muted">No Salesman to show.</p>
       : !d.coordinators.length ? <p className="msg warn">This Salesman has no Coordinator yet. Ask the Commercials Manager (Users → the Salesman → Coordinators).</p>
       : <div className="panel">
+        {/* 10 Dec: a Coordinator sees only their own customers — unless the Salesman lets them see all */}
+        {d.only_mine && <p className="muted small" style={{ marginTop: 0 }}>You see only the customers given to you.</p>}
+        {d.can_edit && <div className="small" style={{ display: 'flex', gap: '4px 18px', flexWrap: 'wrap', marginBottom: 10 }}>
+          <span className="muted">Who sees what:</span>
+          {d.coordinators.map((k: any) => <label key={k.id} className="check" style={{ fontWeight: 400 }}>
+            <input type="checkbox" checked={!!k.sees_all} disabled={busy} onChange={async (e) => {
+              setBusy(true); setMsg(null);
+              try { setD(await api('/api/customer-split', { method: 'POST', body: { what: 'sees_all', salesman_id: d.salesman_id, coordinator_id: k.id, sees_all: e.target.checked } })); }
+              catch (er: any) { setMsg(['err', er.message]); }
+              setBusy(false);
+            }} /> {k.name} sees all customers</label>)}
+          <span className="muted">(not ticked: only their own)</span></div>}
         {d.can_edit && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
           <b>{ticked.size} ticked</b><span>→ give to</span>
           <select value={to} onChange={(e) => setTo(e.target.value)} style={{ width: "auto", minWidth: 220 }}><option value="">Choose Coordinator</option>

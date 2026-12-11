@@ -164,7 +164,7 @@ test('15–19. BL draft → customer → correction → revised draft → confir
   assert.equal(g.bl_status, 'correction_required');
   assert.equal((await notes(sales, 'bl_correction')).length, 1);
   const agentMail = await em.emailDraft(coord, { kind: 'vendor_request', id: g.booking.id, update: 'bl_correction_request' });
-  assert.match(agentMail.body, /corrections to BL MSCUNB1:\n\nConsignee address: Al Quoz 3/);
+  assert.match(agentMail.body, /amend BL MSCUNB1 as below:\n\nConsignee address: Al Quoz 3/);
   await rt.blAction(coord, fileId, { step: 'correction_sent', sent_to: 'MSC Ningbo docs' });
   const d2 = await upload(coord, fileId, 'bl-draft-2.pdf', 'bl_draft');
   g = await rt.blAction(coord, fileId, { step: 'receive', document_id: d2 });

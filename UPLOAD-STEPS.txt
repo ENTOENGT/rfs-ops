@@ -1,8 +1,13 @@
-RFS CRM - Update 28 (upload after update 27)
+RFS CRM - Updates 29 and 30 together (upload after update 28)
 
-No SQL this time.
-1. GitHub > rfs-ops > Upload files: drag in the src and tests folders. One commit.
-2. Wait for the Netlify deploy (3-5 minutes).
-3. Open the confirmed enquiry > Rates & quotation:
-   "Add a rate I already have" > agent, rate, currency > Save rate.
-4. Booking tab: the rate is now in "Book with".
+1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run. Safe to run twice.
+2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
+3. Wait for the Netlify deploy (3-5 minutes).
+
+Quick checks after the deploy:
+- Email the agent / customer: the text is short (greeting, 1-2 lines, details, Thanks and Regards).
+- Type an agent's name or cost into a customer email and press Send: a yellow
+  "Please check before it goes" box lists it. "Edit the email" or "It is fine — send anyway".
+- Put two different agents in To / CC: Send stops — one agent per email.
+- Settings > Email templates: a template your team saved there before keeps its own text.
+  To use the new short text instead: open that saved template, untick "In use", Save.

@@ -406,7 +406,9 @@ export async function addCustomer(c: any, actor: Actor, nc: any, salesmanId: unk
   if (vals.email || vals.contact_number) await c.query(`insert into customer_contacts (customer_id, full_name, email, mobile, is_primary, email_as) values ($1, $2, $3, $4, true, $5)`,
     [id, vals.contact_person || vals.name, vals.email, vals.contact_number, vals.email ? 'to' : null]);
   const owner = isUuid(salesmanId) ? salesmanId : actor.role_code === 'sales' ? actor.id : null;
-  if (owner) await c.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by) values ($1, $2, true, $3) on conflict do nothing`, [id, owner, actor.id]);
+  // 10 Dec: a Coordinator who adds the customer keeps it (they see only their own customers); otherwise the Salesman's first Coordinator
+  if (owner) await c.query(`insert into customer_salesmen (customer_id, user_id, is_main, created_by, coordinator_id) values ($1, $2, true, $3, $4) on conflict do nothing`,
+    [id, owner, actor.id, actor.role_code === 'coordinator' ? actor.id : null]);
   await audit(c, actor, { entity_type: 'customers', entity_id: id, action: walkIn ? `${how} — walk-in` : how, new_value: vals.name });
   return { id, created: vals.name };
 }

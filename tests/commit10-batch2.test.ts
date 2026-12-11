@@ -72,7 +72,7 @@ test('rate request sent → 2 working hours without a reply → the owners are t
   assert.ok((await one('select chase_from from vendor_requests where id = $1', [reqId])).chase_from, 'the clock started');
   // 8 Dec (point 2): a person may send a reminder before the automatic one is due — it does not touch the automatic sequence
   const early: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });
-  assert.match(early.body, /kind reminder of our rate request VR-\d+ \(reminder 1\)/);
+  assert.match(early.body, /Gentle reminder on our rate request VR-\d+ \(reminder 1\)/);
   await emailSend(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder', to: ['rates@hhfreight.de'], cc: [], subject: early.subject, body: early.body, new_thread: true });
   assert.equal((await one('select reminders_sent from vendor_requests where id = $1', [reqId])).reminders_sent, 0, 'the automatic count is untouched');
   // Monday 09:00 sent; 11:01 → due
@@ -87,7 +87,7 @@ test('rate request sent → 2 working hours without a reply → the owners are t
   // reminder 1: same subject (same conversation — 9 Dec: as a reply in the agent's thread), says which reminder
   const r1: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });
   assert.equal(r1.subject, `RE: ${d.subject}`);
-  assert.match(r1.body, /kind reminder of our rate request VR-\d+ \(reminder 2\)/, 'numbered with every reminder this agent got');
+  assert.match(r1.body, /Gentle reminder on our rate request VR-\d+ \(reminder 2\)/, 'numbered with every reminder this agent got');
   await emailSend(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder', to: ['rates@hhfreight.de'], cc: [], subject: r1.subject, body: r1.body, new_thread: true });
   assert.equal((await one('select reminders_sent from vendor_requests where id = $1', [reqId])).reminders_sent, 1);
   const again: any = await emailDraft(cora, { kind: 'vendor_request', id: reqId, update: 'agent_reminder' });   // by hand, any time

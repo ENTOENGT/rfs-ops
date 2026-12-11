@@ -75,14 +75,20 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
   // (plain text only) — it comes down as an email file that opens in Outlook ready to send, formatted and with the files attached
   const rich = !!(d?.blocks || d?.attach || d?.files?.length || added.length);
   const [made, setMade] = useState('');
-  const open = async () => {
+  // 11 Dec: what the check found before the email goes (an agent's cost to the customer, our price to an agent…)
+  const [check, setCheck] = useState<null | { warnings: string[]; again: () => void }>(null);
+  const open = async (checked = false) => {
     if (!rich) { window.location.href = mailto; log(); return; }
-    setErr(''); setMade('');
+    setErr(''); setMade(''); setCheck(null);
     try {
       const res = await fetch('/api/email-send', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eml: true, kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf,
+        body: JSON.stringify({ eml: true, kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf, checked,
           attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)), extra_ids: extraIds() }) });
-      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error?.message ?? 'The email could not be made'); }
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        if (j.error?.code === 'CHECK_EMAIL') return void setCheck({ warnings: j.error.details?.warnings ?? [], again: () => open(true) });
+        throw new Error(j.error?.message ?? 'The email could not be made');
+      }
       const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
       a.href = url; a.download = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'Email.eml';
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -90,11 +96,11 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
     } catch (e: any) { setErr(e.message); }
   };
   const ticks = canSend || rich;
-  const send = async () => {
-    setSending(true); setErr('');
-    try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf, new_thread: newThread,
+  const send = async (checked = false) => {
+    setSending(true); setErr(''); setCheck(null);
+    try { const r = await api('/api/email-send', { body: { kind, id, update: d.update, options: d.picked, to, cc, subject: d.subject, body: d.body, attach_pdf: attachPdf, new_thread: newThread, checked,
       attach_ids: (d.files ?? []).map((f: any) => f.id).filter((x: string) => !off.includes(x)), extra_ids: extraIds() } }); setSentTo(r.to); onLogged?.({ status: 'sent', to: r.to }); }
-    catch (e: any) { setErr(e.message); }
+    catch (e: any) { if (e.code === 'CHECK_EMAIL') setCheck({ warnings: e.details?.warnings ?? [], again: () => send(true) }); else setErr(e.message); }
     setSending(false);
   };
   const copy = async () => {
@@ -105,6 +111,10 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
     {d && <div className="modal-bg"><div className="modal wide" role="dialog" aria-label="Email"><ModalX onClose={() => setD(null)} />
       <h2>Email</h2>
       {err && <div className="msg err">{err}</div>}
+      {check && <div className="msg warn" role="alert"><b>Please check before it goes — this email may share what the other side must not see:</b>
+        <ul style={{ margin: '6px 0' }}>{check.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+        <div style={{ display: 'flex', gap: 8 }}><button className="btn small" onClick={() => setCheck(null)}>Edit the email</button>
+          <button className="btn small danger" onClick={check.again}>It is fine — send anyway</button></div></div>}
       {sentTo && <div className="msg ok">Sent from your Outlook ({outlook?.ms_email}) to {sentTo.join(', ')}{d.attach && attachPdf ? `, with ${d.attach.name}` : ''}. It is in your Sent Items too.</div>}
       {!d.error && !sentTo && <>
         {canSend && <p className="muted small" style={{ margin: '0 0 8px' }}>Sends from your Outlook: <b>{outlook.ms_email}</b></p>}
@@ -166,8 +176,8 @@ export function EmailButton({ kind, id, label = 'Email', className = 'btn', upda
       </>}
       <div className="actions"><button className="btn" onClick={() => setD(null)}>Close</button>
         {!d.error && !sentTo && <><button className="btn" onClick={copy}>Copy text</button>
-          <button className={canSend ? 'btn' : 'btn primary'} disabled={to.length === 0} title={to.length ? '' : 'Choose or type at least one email address'} onClick={open}>Open in my email</button>
-          {canSend && <button className="btn primary" disabled={to.length === 0 || sending} title={to.length ? '' : 'Choose or type at least one email address'} onClick={send}>{sending ? 'Sending…' : 'Send from my Outlook'}</button>}</>}</div>
+          <button className={canSend ? 'btn' : 'btn primary'} disabled={to.length === 0} title={to.length ? '' : 'Choose or type at least one email address'} onClick={() => open()}>Open in my email</button>
+          {canSend && <button className="btn primary" disabled={to.length === 0 || sending} title={to.length ? '' : 'Choose or type at least one email address'} onClick={() => send()}>{sending ? 'Sending…' : 'Send from my Outlook'}</button>}</>}</div>
     </div></div>}
   </>;
 }

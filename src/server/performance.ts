@@ -6,6 +6,7 @@ import { Actor } from './auth';
 import { ApiError, forbidden, notFound, one, q } from './db';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const COMMERCIAL_ROLES = ['sales', 'coordinator', 'agent_coordinator', 'commercials_manager'];
 const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const round = (n: number | null, d = 1) => (n === null || !Number.isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
 const money = (n: number) => Math.round(n * 100) / 100;
@@ -29,6 +30,8 @@ export function kindOf(u: { role_code: string; dept_code: string | null; dept_si
 async function canView(viewer: Actor, target: any) {
   if (target.id === viewer.id || viewer.isSuperAdmin || viewer.has('users.manage')) return true;
   if (viewer.has('users.manage_department') && viewer.department_id && viewer.department_id === target.department_id) return true;
+  // 10 Dec: the Commercials Manager opens any Salesman's or Coordinator's report
+  if (viewer.has('commercial.manage') && COMMERCIAL_ROLES.includes(target.role_code)) return true;
   return !!(await one('select 1 from user_team($1) t where t = $2', [viewer.id, target.id]));
 }
 
@@ -100,6 +103,12 @@ export async function performance(viewer: Actor, p: Record<string, string>) {
     lines = [{ key: 'enquiries', label: 'Enquiries' }, { key: 'confirmed', label: 'Confirmed' }];
     const reasons = new Map<string, number>();
     for (const r of lost) reasons.set(r.cancel_reason || 'No reason given', (reasons.get(r.cancel_reason || 'No reason given') ?? 0) + 1);
+    // 10 Dec: a Coordinator's share of the customers (Split customers) and a Salesman's customers
+    if (u.role_code === 'coordinator' || u.role_code === 'sales') {
+      const n = (await one(`select count(distinct o.customer_id)::int n from customer_salesmen o join customers c on c.id = o.customer_id
+        where o.removed_at is null and c.deleted_at is null and ${u.role_code === 'sales' ? 'o.user_id' : 'o.coordinator_id'} = $1`, [u.id])).n;
+      cards.push({ key: 'customers', label: u.role_code === 'sales' ? 'Customers' : 'Customers given', value: n });
+    }
     if (reasons.size) cards.push({ key: 'reasons', label: 'Why not confirmed', value: [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k} ×${n}`).join(' · ') });
     cols = [{ key: 'ref', label: 'Enquiry' }, { key: 'date', label: 'Date' }, { key: 'customer', label: 'Customer' }, { key: 'route', label: 'Route' }, { key: 'stage', label: 'Stage' },
       ...(viewer.fin.sellingView ? [{ key: 'sell', label: 'Sales (company currency)' }] : []), ...(viewer.fin.profitView ? [{ key: 'profit', label: 'Profit' }] : [])];
@@ -176,9 +185,11 @@ export async function performance(viewer: Actor, p: Record<string, string>) {
     } catch { department = null; }
   }
 
-  const team = await q(`select u.id, u.full_name from users u where u.is_active and u.deleted_at is null and (u.id = $1
-      or u.id in (select user_team($1)) or ($2::boolean and u.department_id = $3::uuid) or $4::boolean) order by (u.id = $1) desc, u.full_name`,
-    [viewer.id, viewer.has('users.manage_department'), viewer.department_id, viewer.isSuperAdmin || viewer.has('users.manage')]);
+  // 10 Dec: with the role, so a manager can pick e.g. a Coordinator by name
+  const team = await q(`select u.id, u.full_name, r.name role_name from users u join roles r on r.id = u.role_id where u.is_active and u.deleted_at is null and (u.id = $1
+      or u.id in (select user_team($1)) or ($2::boolean and u.department_id = $3::uuid) or $4::boolean or ($5::boolean and r.code = any($6)))
+    order by (u.id = $1) desc, r.name, u.full_name`,
+    [viewer.id, viewer.has('users.manage_department'), viewer.department_id, viewer.isSuperAdmin || viewer.has('users.manage'), viewer.has('commercial.manage'), COMMERCIAL_ROLES]);
   return {
     person: { id: u.id, name: u.full_name, role: u.role_name, department: u.dept_name, designation: u.designation, kind, kind_name: KIND_NAMES[kind] },
     period: { from: p.from, to: p.to, unit }, cards, lines,

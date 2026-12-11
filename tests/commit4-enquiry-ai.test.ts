@@ -43,7 +43,7 @@ test('point 3: only the missing party is asked — an import asks for the shippe
   assert.deepEqual(partiesMissing({ direction: 'export', consignee: 'Gulf Co, Riyadh' }).map((x) => x.key), []);
   assert.deepEqual(partiesMissing({ direction: 'cross_trade' }).map((x) => x.key), ['shipper', 'consignee', 'notify_party']);
   const d: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:parties_needed' });
-  assert.match(d.body, /we still need:\n- The shipper \/ supplier/);
+  assert.match(d.body, /please share:\n- The shipper \/ supplier/);
   assert.doesNotMatch(d.body, /consignee/i, 'our customer is the consignee on an import — not asked');
 });
 
@@ -119,10 +119,34 @@ test('9 Dec (strict): our quotation never goes to an agent, an agent\'s rate nev
   for (const n of ['Packing list.pdf', 'Commercial invoice.pdf', 'Certificate of origin.pdf', 'MSDS.pdf', 'BL draft.pdf']) assert.ok(!priceFile(n), n);
 });
 
-test('point 3: when the booking is confirmed the customer gets our origin agent\'s contact to coordinate the collection', async () => {
+test('point 3 (11 Dec: only when chosen): the customer gets our origin agent\'s contact to coordinate the collection', async () => {
   await vr.vendorRequestAction(admin, rate.id, { status: 'quoted', quoted_cost: '1500', currency: 'USD' });
   await cm.requestBooking(cora, fileId, { rate_request_id: rate.id, consignee: 'Entoen Trading, Dubai' });
-  const d: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:booking_confirmed' });
+  const plain: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:booking_confirmed' });
+  assert.doesNotMatch(plain.body, /Dublin Freight|dfa\.ie/, 'the agent is not named unless chosen');
+  const d: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:booking_confirmed_agent' });
   assert.match(d.body, /our origin agent is Dublin Freight Agents \(Sean Byrne, ops@dfa\.ie, \+353 1 555 0100\)\. Please share these details with your supplier/);
   assert.doesNotMatch(d.body, /1,500|USD/, 'never a price');
+});
+
+test('11 Dec: before an email goes — the agent\'s cost / name to the customer, the customer to an agent, two agents together: flagged or refused', async () => {
+  const { amountIn } = await import('../src/server/emails');
+  assert.ok(amountIn('Rate USD 1,500 all in', 1500) && amountIn('total 1500.00', 1500) && amountIn('1,500.00', 1500));
+  assert.ok(!amountIn('ref 21500', 1500) && !amountIn('1,500.50', 1500) && !amountIn('USD 15', 15));
+  const warned = (re: RegExp) => (e: any) => e.code === 'CHECK_EMAIL' && e.details.warnings.some((w: string) => re.test(w));
+  // the customer: an agent's cost and name
+  const toCustomer = { kind: 'job_file', id: fileId, update: 'shipment_update:general', to: ['ops@entoen.ae'], subject: 'Update' };
+  await assert.rejects(emailEml(cora, { ...toCustomer, body: 'Dear Entoen,\n\nThe agent asks USD 1,500.\n\nThanks' }), warned(/agent's cost \(USD 1,500 from Dublin Freight Agents\)/));
+  await assert.rejects(emailEml(cora, { ...toCustomer, body: 'Dear Entoen,\n\nOur agent Dublin Freight Agents will collect.\n\nThanks' }), warned(/agent "Dublin Freight Agents" is named/));
+  await assert.rejects(emailEml(cora, { ...toCustomer, body: 'Dear Entoen,\n\nOur margin is thin.\n\nThanks' }), warned(/cost, margin or profit/));
+  assert.ok(await emailEml(cora, { ...toCustomer, body: 'Dear Entoen,\n\nOur agent Dublin Freight Agents will collect.\n\nThanks', checked: true }), 'sent anyway after checking');
+  assert.ok(await emailEml(cora, { ...toCustomer, body: 'Dear Entoen,\n\nYour shipment departed.\n\nThanks' }), 'a clean email goes');
+  // an agent: the customer's name while asking a rate
+  await assert.rejects(emailEml(cora, { kind: 'vendor_request', id: rate.id, update: 'target_rate_request', to: ['ops@dfa.ie'], subject: 'Rate',
+    body: 'Dear Sean,\n\nFor Entoen Trading we need a better rate.\n\nThanks' }), warned(/customer's name "Entoen Trading"/));
+  // two different agents on one email: refused
+  const other = (await createMaster(admin, 'vendors', { name: 'Cork Logistics', vendor_type: 'overseas_agent', email: 'rates@cork.ie' })).id;
+  await vr.createVendorRequest(admin, { vendor_id: other, service: 'rate', job_file_id: fileId, description: '1x20 Dublin → Jebel Ali' });
+  await assert.rejects(emailEml(cora, { kind: 'vendor_request', id: rate.id, update: 'agent_rate_request', to: ['ops@dfa.ie'], cc: ['rates@cork.ie'], subject: 'Rate', body: 'x', checked: true }),
+    /two different agents/);
 });

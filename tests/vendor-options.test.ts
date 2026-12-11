@@ -250,7 +250,7 @@ test('26 Nov: after the customer approves, the agent of that rate is asked for s
   // the draft to that same vendor: their quote reference, routing and the agreed rate
   const d: any = await emailDraft(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check' });
   assert.deepEqual(d.recipients.filter((x: any) => x.side !== 'ours').map((x: any) => x.email), ['k2@klang.my']);   // 7 Dec: the owner is in CC too
-  assert.match(d.body, /confirm that space and your rate are still available/);
+  assert.match(d.body, /confirm space and rate are still available/);
   assert.match(d.body, /ref\. Q-MSC · our request .* · MSC · via Singapore · USD 900\.00/);
   await emailPrepared(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check', to: ['k2@klang.my'], subject: d.subject, body: d.body });
   g = await getJobFile(cora, fileId);
@@ -272,7 +272,7 @@ test('26 Nov: after the customer approves, the agent of that rate is asked for s
   const f2: any = await emailDraft(cora, { kind: 'vendor_request', id: b.id, update: 'availability_followup' });
   assert.match(f2.body, /next available sailing or an alternative routing/);
   const c2: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:space_unavailable' });
-  assert.match(c2.body, /the originally quoted sailing is currently unavailable/);
+  assert.match(c2.body, /the quoted sailing is no longer available/);
   // ask again → confirmed by the person
   await emailPrepared(cora, { kind: 'vendor_request', id: b.id, update: 'availability_check', to: ['k2@klang.my'], subject: d.subject, body: d.body });
   await assert.rejects(av.availabilityAction(cora, fileId, { result: 'unavailable' }), /what the agent said/);

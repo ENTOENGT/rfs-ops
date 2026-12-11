@@ -1,4 +1,5 @@
 // Part G1: email templates and quotation terms — shared by the server and the screens.
+// 11 Dec: the built-in texts made short and direct (greeting, one or two lines, the details, the action, Thanks and Regards).
 
 /** Who an email goes to decides which details it may use: agents and carriers never get the customer's name or selling prices. */
 export type EmailContext = 'vendor' | 'quotation' | 'shipment';
@@ -6,56 +7,56 @@ export type EmailContext = 'vendor' | 'quotation' | 'shipment';
 /** key, name, context, built-in subject, built-in body. Built-ins are used until a Commercials Manager saves a template. */
 export const EMAIL_TEMPLATES: [string, string, EmailContext, string, string][] = [
   ['enquiry_ack', 'Enquiry acknowledgement', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for your enquiry. Our reference is {{EnquiryReference}}; please keep it in the subject of your replies.\n\n{{ShipmentDetails}}\n\nYour Coordinator {{CoordinatorName}} is collecting the rates and will send you our quotation shortly.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for your enquiry.\n\nWe have received your request (our ref. {{EnquiryReference}}) and our team is working on it. We will update you shortly.\n\n{{Signature}}'],
   ['agent_rate_request', 'Agent rate request', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease send us your best rate for the shipment below.\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nPlease include: freight and all local charges at origin and destination, free days, transit time, routing and how long the rate is valid.\n{{NeededBy}}\nPlease keep the subject of this email in your reply.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease share your best rates for the below shipment:\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nKindly share your rates with transit time, free days and validity.\n{{NeededBy}}\n\n{{Signature}}'],
   // 7 Dec (point 11): the follow-up when the agent has not answered (two at most, only when due)
   ['agent_reminder', 'Reminder — rate request not answered', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThis is a kind reminder of our rate request {{RequestNumber}} (reminder {{ReminderNumber}}). We have not received your rate yet.\n\nCould you please send it, or let us know when we can expect it?\n\n{{ShipmentDetails}}\n\nPlease keep the subject of this email in your reply.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nGentle reminder on our rate request {{RequestNumber}} (reminder {{ReminderNumber}}) for the below shipment.\n\n{{ShipmentDetails}}\n\nKindly share your rates at the earliest, or advise when we can expect them.\n\n{{Signature}}'],
   ['liner_rate_request', 'Direct shipping line rate request', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease quote your rate for the shipment below.\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nPlease include: ocean freight and surcharges, free days at destination, transit time, routing, sailing schedule and validity.\n{{NeededBy}}\nPlease keep the subject of this email in your reply.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease share your best rates for the below shipment:\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nKindly include ocean freight with surcharges, free days, transit time, sailing schedule and validity.\n{{NeededBy}}\n\n{{Signature}}'],
   ['booking_instruction', 'Booking instruction', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nOur customer has confirmed. Please go ahead and book the shipment below at your rate.\n\nConfirmed: {{BookedOption}}\n\nShipper (cargo collection): {{Shipper}}\nConsignee: {{Consignee}}\nNotify party: {{NotifyParty}}\n\n{{ShipmentDetails}}\n\nPlease send the booking confirmation with the vessel, voyage, ETD, ETA and the cut-off dates.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease proceed with the booking for the below shipment at your rate.\n\nConfirmed: {{BookedOption}}\n\n- Shipper (cargo collection): {{Shipper}}\n- Consignee: {{Consignee}}\n- Notify party: {{NotifyParty}}\n\n{{ShipmentDetails}}\n\nKindly send the booking confirmation with vessel, voyage, ETD, ETA and cut-off dates.\n\n{{Signature}}'],
   // 27 Nov: the booking confirmation differs from what we asked, or misses something
   ['booking_query', 'Booking confirmation — please check', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for the booking confirmation. Before we proceed, please check the following:\n\n{{BookingQuestions}}\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for the booking confirmation. Please check the below before we proceed:\n\n{{BookingQuestions}}\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   // 27 Nov: the cut-off / loading date has passed and no BL draft has come
   ['bl_release_instruction', 'BL release instruction', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nOur customer has confirmed the BL release for booking {{BookingReference}} (BL {{BLNumber}}): {{BLRelease}}.\n\nPlease issue / release the BL accordingly and confirm.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease release the BL for booking {{BookingReference}} (BL {{BLNumber}}) as: {{BLRelease}}.\n\nKindly confirm once done.\n\n{{Signature}}'],
   ['bl_draft_followup', 'Loading status and BL draft', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease confirm the loading status of booking {{BookingReference}} (vessel {{VesselName}}, ETD {{ETD}}) and send us the BL draft for checking.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease confirm the loading status of booking {{BookingReference}} (vessel {{VesselName}}, ETD {{ETD}}) and share the BL draft for our checking.\n\n{{Signature}}'],
   ['booking_followup', 'Booking confirmation follow-up', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nWe are still waiting for your booking confirmation for the shipment below. Please send it today if possible.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nGentle reminder: we are awaiting your booking confirmation for the below shipment.\n\n{{ShipmentDetails}}\n\nKindly share it at the earliest.\n\n{{Signature}}'],
   ['vessel_details_request', 'Vessel details request', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease confirm the vessel name, voyage, ETD and ETA for booking {{BookingReference}}, and whether it is direct or via a transshipment port.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease confirm the vessel, voyage, ETD, ETA and routing (direct or transshipment) for booking {{BookingReference}}.\n\n{{Signature}}'],
   // 26 Nov (Point 13): before booking, the vendor who gave the approved rate confirms space and rate
   ['availability_check', 'Space and rate confirmation', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for your rate. Our customer has confirmed the shipment below at your quotation. Before we book, please confirm that space and your rate are still available.\n\n{{AgreedRate}}\n\n{{ShipmentDetails}}\n\nPlease reply with the vessel / flight, ETD and the cut-off for the next sailing.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nWe would like to proceed with your quotation for the below shipment. Please confirm space and rate are still available.\n\n{{AgreedRate}}\n\n{{ShipmentDetails}}\n\nKindly advise the vessel / flight, ETD and cut-off.\n\n{{Signature}}'],
   // 27 Nov: the customer asked to negotiate — ask the same vendor for a better rate
   ['target_rate_request', 'Rate revision (customer target)', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for your rate. Our customer has asked us to revise the price for the shipment below. To secure the business we need {{TargetRate}}.\n\nPlease check and send us your best possible rate.\n\n{{AgreedRate}}\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for your rate. To secure this shipment we need {{TargetRate}}.\n\nKindly review and share your best rate.\n\n{{AgreedRate}}\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   ['availability_followup', 'Next available sailing', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for letting us know that the quoted space is not available. Please send us the next available sailing or an alternative routing, with the rate, transit time and validity, so we can share it with our customer.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nNoted that the quoted space is not available. Please share the next available sailing or an alternative routing, with rate, transit time and validity.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   ['prealert_followup', 'Pre-alert follow-up', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease send the pre-alert for booking {{BookingReference}} (vessel {{VesselName}}, ETD {{ETD}}), with the BL copy and the container details.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease share the pre-alert for booking {{BookingReference}} (vessel {{VesselName}}, ETD {{ETD}}) with the BL copy and container details.\n\n{{Signature}}'],
   ['bl_correction_request', 'BL correction request', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThe shipper asks for the following corrections to BL {{BLNumber}}:\n\n{{CorrectionNotes}}\n\nPlease send the revised draft for approval.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease amend BL {{BLNumber}} as below:\n\n{{CorrectionNotes}}\n\nKindly share the revised draft for approval.\n\n{{Signature}}'],
   ['quotation_submission', 'Quotation submission', 'quotation', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for your enquiry {{EnquiryReference}}. Please find our quotation {{QuoteNumber}} below and attached.\n\n{{ShipmentDetails}}\n\nCharges:\n{{Charges}}\nTotal: {{Total}} (excluding VAT)\n\nRates valid until {{ValidUntil}}.\n{{Exclusions}}\n\nTo go ahead, please reply to confirm and we will arrange the booking.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for your enquiry. Please find our quotation {{QuoteNumber}} below and attached.\n\n{{ShipmentDetails}}\n\nCharges:\n{{Charges}}\nTotal: {{Total}} (excluding VAT)\n\nValid until {{ValidUntil}}.\n{{Exclusions}}\n\nKindly confirm to proceed with the booking.\n\n{{Signature}}'],
   ['quotation_revision', 'Quotation revision', 'quotation', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nAs discussed, please find our revised quotation {{QuoteNumber}} (version {{QuoteVersion}}).\n\nCharges:\n{{Charges}}\nTotal: {{Total}} (excluding VAT)\n\nRates valid until {{ValidUntil}}.\n{{Exclusions}}\n\nPlease reply to confirm and we will arrange the booking.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease find our revised quotation {{QuoteNumber}} (version {{QuoteVersion}}) below and attached.\n\nCharges:\n{{Charges}}\nTotal: {{Total}} (excluding VAT)\n\nValid until {{ValidUntil}}.\n{{Exclusions}}\n\nKindly confirm to proceed with the booking.\n\n{{Signature}}'],
   ['quotation_followup', 'Quotation follow-up', 'quotation', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nWe sent you our quotation {{QuoteNumber}} for {{Origin}} to {{Destination}}. The rates are valid until {{ValidUntil}}.\n\nCan we go ahead with the booking? Please let us know if you need any changes.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nFollowing up on our quotation {{QuoteNumber}} ({{Origin}} to {{Destination}}), valid until {{ValidUntil}}.\n\nKindly confirm if we may proceed with the booking, or let us know if you need any changes.\n\n{{Signature}}'],
   ['shipment_update', 'Shipment status update', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\n{{UpdateText}}\n\nShipment details:\n{{ShipmentDetails}}\n\nWe will keep you updated. Please contact us if you have any questions.\n\n{{Signature}}'],
+    '{{Greeting}}\n\n{{UpdateText}}\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
   ['bl_draft_to_customer', 'BL draft to customer', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease find attached the BL draft for your shipment (booking {{BookingReference}}, vessel {{VesselName}} {{VoyageNumber}}, ETD {{ETD}}).\n\nPlease check every detail and reply to confirm, or tell us what to correct.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease find attached the BL draft for booking {{BookingReference}} (vessel {{VesselName}} {{VoyageNumber}}, ETD {{ETD}}).\n\nKindly check and confirm, or advise any corrections.\n\n{{Signature}}'],
   ['bl_revised_to_customer', 'Revised BL draft to customer', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease find attached the revised BL draft with the corrections you asked for.\n\nPlease check it and reply to confirm.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease find attached the revised BL draft with your corrections.\n\nKindly check and confirm.\n\n{{Signature}}'],
   ['bl_final_confirmation', 'Final BL confirmation', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for confirming the BL draft. The final BL {{BLNumber}} will be issued on that basis.\n\nPlease confirm how you would like the BL to be released:\n- Original BL\n- Telex release\n- Sea waybill\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for confirming the BL draft. The final BL {{BLNumber}} will be issued accordingly.\n\nPlease confirm the BL release type:\n- Original BL\n- Telex release\n- Sea waybill\n\n{{Signature}}'],
   ['handover_notification', 'Handover notification', 'shipment', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nYour shipment is booked and has been handed over to our operations team under Job No. {{OperationalJobNumber}}. Please use this number with {{EnquiryReference}} in all messages.\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nYour shipment is booked and handed over to our operations team.\n\nJob No.: {{OperationalJobNumber}} (please quote it with {{EnquiryReference}} in all correspondence)\n\n{{ShipmentDetails}}\n\n{{Signature}}'],
 ];
 export const emailTemplateName = (k: string | null | undefined) => EMAIL_TEMPLATES.find((t) => t[0] === k)?.[1] ?? k ?? '';
 

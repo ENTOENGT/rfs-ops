@@ -31,8 +31,11 @@ export default function Performance() {
         {pkey === 'custom' && <>
           <input type="date" value={custom[0]} onChange={(e) => setCustom([e.target.value, custom[1]])} aria-label="From" />
           <input type="date" value={custom[1]} onChange={(e) => setCustom([custom[0], e.target.value])} aria-label="To" /></>}
+        {/* 10 Dec: managers pick anyone by role and name — e.g. Coordinator → Cora */}
         {d && d.people.length > 1 && <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Person">
-          {d.people.map((u: any) => <option key={u.id} value={u.id === me.id ? '' : u.id}>{u.id === me.id ? `Me (${u.full_name})` : u.full_name}</option>)}</select>}
+          <option value="">Me ({me.full_name})</option>
+          {[...new Set<string>(d.people.filter((u: any) => u.id !== me.id).map((u: any) => u.role_name))].map((role) => <optgroup key={role} label={role}>
+            {d.people.filter((u: any) => u.id !== me.id && u.role_name === role).map((u: any) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</optgroup>)}</select>}
       </div>
       {err && <div className="msg err">{err}</div>}
       {!d ? <p className="muted">Loading…</p> : <>

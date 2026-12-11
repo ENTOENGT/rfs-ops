@@ -95,7 +95,7 @@ export const MODULES: NavModule[] = [
   { key: 'documents', label: 'Documents', icon: 'folder', items: [
     { href: '/documents', label: 'Transport documents', perm: 'jobs.view' }] },
   { key: 'reports', label: 'Reports', icon: 'chart', items: [
-    { href: '/performance', label: 'My performance' },                       // migration 026: everyone
+    { href: '/performance', label: 'Performance (by person)' },                       // migration 026: everyone
     { href: '/reports', label: 'Reports', perm: 'reports.view' },
     { href: '/financials', label: 'Financials', perm: ['finance.buying.view', 'finance.selling.view'] },
     { href: '/lcl/reports', label: 'LCL reports', perm: LCL },

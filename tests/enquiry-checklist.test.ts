@@ -66,7 +66,7 @@ test('the email asks the customer for exactly what is missing, on the enquiry\'s
   assert.deepEqual(d.recipients.filter((r) => r.place !== 'cc').map((r) => r.email), ['nina@eta.ae']);
   assert.deepEqual(d.recipients.filter((r) => r.place === 'cc').map((r) => r.email), ['coracoord@x.ae'], 'our coordinator in CC (migration 033)');
   assert.match(d.subject, /^\[ENQ-IMP-/);
-  assert.match(d.body, /could you please share:/);
+  assert.match(d.body, /please share:/);
   assert.match(d.body, /- The total cargo weight/);
   assert.match(d.body, /- The HS code of the goods/);
   await emailPrepared(sam, { kind: 'enquiry_missing', id: f.id, to: ['nina@eta.ae'], subject: d.subject, body: d.body });

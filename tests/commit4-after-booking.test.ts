@@ -58,7 +58,7 @@ test('point 15: the BL release method is asked, read from the reply, never assum
   let g: any = await getJobFile(cora, fileId);
   assert.match(progressOf(g, D(0)).next!.text, /how the BL is released/);
   const ask: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'bl_final_confirmation' });
-  assert.match(ask.body, /how you would like the BL to be released:\n- Original BL\n- Telex release\n- Sea waybill/);
+  assert.match(ask.body, /BL release type:\n- Original BL\n- Telex release\n- Sea waybill/);
   await emailPrepared(cora, { kind: 'job_file', id: fileId, update: 'bl_final_confirmation', to: ['ops@entoen.ae'], subject: ask.subject, body: ask.body });
   assert.ok((await one('select bl_release_asked_at from job_files where id = $1', [fileId])).bl_release_asked_at);
   // two days, no answer → reminded
@@ -74,7 +74,7 @@ test('point 15: the BL release method is asked, read from the reply, never assum
   assert.equal(g.bl_release_method, 'telex');
   assert.match(progressOf(g, D(0)).next!.text, /Customer chose Telex release\. Send the release instruction to the agent/);
   const inst: any = await emailDraft(cora, { kind: 'vendor_request', id: g.booking_vendor_request_id, update: 'bl_release_instruction' });
-  assert.match(inst.body, /BL release .*: Telex release \(telex release\)/);
+  assert.match(inst.body, /release the BL .* as: Telex release \(telex release\)/);
   await emailPrepared(cora, { kind: 'vendor_request', id: g.booking_vendor_request_id, update: 'bl_release_instruction', to: ['ops@hl.example'], subject: inst.subject, body: inst.body });
   assert.ok((await getJobFile(cora, fileId)).bl_release_sent_at);
   await assert.rejects(blReleaseAction(cora, fileId, { method: 'other' }), /Say how/);

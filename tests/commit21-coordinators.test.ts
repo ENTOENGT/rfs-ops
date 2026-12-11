@@ -59,13 +59,22 @@ test('Enquiries: each of the Salesman\'s Coordinators handles their own; the Sal
   // Sam cannot pick a Coordinator who is not his
   const c = await createJobFile(sam, { ...enq, customer_id: cust, coordinator_id: colin.id });
   assert.equal((await getJobFile(sam, c.id)).coordinator_name, 'Cora Coord', 'not his — falls back to the main one');
+  // 10 Dec: the customer is Cora's — Carl does not see it until Sam lets him see all his customers
+  const names = async (a: Actor) => ((await lookups(a)) as any).customers.map((x: any) => x.name);
+  assert.ok(!(await names(carl)).includes('Multi Coord Trading'), 'not given to Carl');
+  await assert.rejects(createJobFile(carl, { ...enq, customer_id: cust, salesman_id: sam.id }), /another Salesman/);
+  const { splitCustomers, customerSplit } = await import('../src/server/commercial');
+  await assert.rejects(splitCustomers(carl, { what: 'sees_all', salesman_id: sam.id, coordinator_id: carl.id, sees_all: true }), /Only the Salesman/);
+  await splitCustomers(sam, { what: 'sees_all', salesman_id: sam.id, coordinator_id: carl.id, sees_all: true });
   // Carl opens one for Sam: it stays with Carl
   const d = await createJobFile(carl, { ...enq, customer_id: cust, salesman_id: sam.id });
   assert.equal((await getJobFile(carl, d.id)).coordinator_name, 'Carl Coord');
-  // Carl sees Sam's customer; Colin (removed) does not
-  const names = async (a: Actor) => ((await lookups(a)) as any).customers.map((x: any) => x.name);
   assert.ok((await names(carl)).includes('Multi Coord Trading'));
   assert.ok(!(await names(colin)).includes('Multi Coord Trading'));
+  assert.ok((await customerSplit(carl, sam.id)).customers.some((x: any) => x.name === 'Multi Coord Trading'), 'allowed: sees all on Split customers too');
+  await splitCustomers(sam, { what: 'sees_all', salesman_id: sam.id, coordinator_id: carl.id, sees_all: false });
+  assert.ok(!(await names(carl)).includes('Multi Coord Trading'), 'only his own again');
+  assert.ok(!(await customerSplit(carl, sam.id)).customers.some((x: any) => x.name === 'Multi Coord Trading'));
 });
 
 test('10 Dec: each customer has its own Coordinator; while they are away another covers until a date', async () => {
@@ -136,4 +145,14 @@ test('10 Dec: Split customers — every customer belongs to one Coordinator; tic
   // Carl is removed from Sid: his customers go to Cora, none is left without a Coordinator
   await updateUser(mgr, s.id, { coordinator_ids: [] });
   assert.ok((await customerSplit(s)).customers.every((c: any) => c.coordinator_name === 'Cora Coord'));
+});
+
+test('10 Dec: the Commercials Manager opens any Coordinator\'s performance, picked by role and name', async () => {
+  const { performance } = await import('../src/server/performance');
+  const p = { from: '2020-01-01', to: '2099-12-31' };
+  const d: any = await performance(mgr, { ...p, user_id: carl.id });
+  assert.equal(d.person.name, 'Carl Coord');
+  assert.ok(d.cards.some((c: any) => c.key === 'customers'), 'a Coordinator\'s customers given');
+  assert.ok(d.people.some((x: any) => x.id === cora.id && x.role_name), 'the picker lists Coordinators with their role');
+  await assert.rejects(performance(carl, { ...p, user_id: cora.id }), /your own performance/);
 });

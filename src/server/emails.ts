@@ -68,7 +68,7 @@ type Side = 'customer' | 'agent';
  * 9 Dec (strict): our selling price never goes to an agent, and the agents' cost never to the customer.
  * Who an email goes to — by what it is and by every address on it (To and CC) — and one email never goes to both.
  */
-async function sidesOf(b: any): Promise<Set<Side>> {
+async function sidesOf(b: any): Promise<{ sides: Set<Side>; fileId: string | null }> {
   const fileId = await draftFileId(b.kind, b.id);
   const sides = new Set<Side>(AGENT_KINDS.includes(b.kind) ? ['agent'] : CUSTOMER_KINDS.includes(b.kind) ? ['customer'] : []);
   if (b.kind === 'reply') {
@@ -76,17 +76,69 @@ async function sidesOf(b: any): Promise<Set<Side>> {
     if (e?.vendor_request_id || e?.party === 'agent') sides.add('agent'); else if (e?.party === 'customer') sides.add('customer');
   }
   const addrs = [...(Array.isArray(b.to) ? b.to : []), ...(Array.isArray(b.cc) ? b.cc : [])].map((x: unknown) => String(x).trim().toLowerCase()).filter((x) => EMAIL.test(x));
-  if (!fileId || !addrs.length) return sides;
+  if (!fileId || !addrs.length) return { sides, fileId };
+  const agents = new Map<string, string>();   // 11 Dec: one agent per email — agents never see each other's addresses
   const ours = new Set((await q(`select lower(email) e from users where email is not null union select lower(ms_email) from outlook_connections where ms_email is not null`)).map((r: any) => r.e));
   for (const a of addrs.filter((x) => !ours.has(x))) {
-    const p = (await partyFor(fileId, [a])).party;
+    const { party: p, vendor_id } = await partyFor(fileId, [a]);
     if (p !== 'customer' && p !== 'agent') continue;
+    if (p === 'agent' && vendor_id) {
+      const other = [...agents].find(([v]) => v !== vendor_id);
+      if (other) throw bad(`${other[1]} and ${a} are two different agents. Send each agent a separate email — agents never see each other's addresses or rates.`);
+      agents.set(vendor_id, a);
+    }
     const other: Side = p === 'agent' ? 'customer' : 'agent';
     if (sides.has(other))
       throw bad(`${a} is ${p === 'agent' ? 'an agent' : 'the customer'} on this enquiry. ${other === 'customer' ? 'This email is for the customer' : 'This email is for the agent'} — remove that address and send them a separate email (our selling price never goes to an agent, and the agent's cost never to the customer).`);
     sides.add(p);
   }
-  return sides;
+  return { sides, fileId };
+}
+
+/**
+ * 11 Dec: before an email goes, its subject and text are checked against this shipment — an agent must not see our selling prices,
+ * the customer's name (while asking rates) or another agent; the customer must not see an agent's name, cost or our margin.
+ * Nothing is removed: the person sees what was found and sends anyway (checked) or corrects it.
+ */
+const RATE_STAGE = ['agent_rate_request', 'agent_reminder', 'liner_rate_request', 'target_rate_request', 'availability_followup'];
+export function amountIn(text: string, amount: number) {
+  if (!(amount >= 20)) return false;
+  const two = amount.toFixed(2);
+  const forms = new Set([two, two.replace(/\.00$/, ''), Number(two).toLocaleString('en-US', { minimumFractionDigits: 2 }), Number(two).toLocaleString('en-US', { maximumFractionDigits: 2 })]);
+  return [...forms].some((f) => new RegExp(`(?<![\\d.,])${f.replace(/[.,]/g, (c) => '\\' + c)}(?![\\d]|[.,]\\d)`).test(text));
+}
+async function checkContent(b: any, sides: Set<Side>, fileId: string | null) {
+  if (b.checked === true || !fileId || !sides.size) return;
+  const text = `${b.subject ?? ''}\n${b.body ?? ''}`, low = text.toLowerCase();
+  const has = (name: unknown) => { const n = String(name ?? '').trim().toLowerCase(); return n.length >= 4 && low.includes(n); };
+  const warn: string[] = [];
+  const f = await one('select f.id, c.name customer_name from job_files f join customers c on c.id = f.customer_id where f.id = $1', [fileId]);
+  const agents = await q(`select distinct v.id, v.name, v.email from vendor_requests r join vendors v on v.id = r.vendor_id where r.job_file_id = $1`, [fileId]);
+  if (sides.has('agent')) {
+    const sells = await q(`select x.quote_no, x.currency, sum(l.quantity * l.sell_rate) total from quotations x join quotation_lines l on l.quotation_id = x.id
+      where x.job_file_id = $1 and x.deleted_at is null and not l.optional group by x.id`, [fileId]);
+    for (const x of sells)
+      if (amountIn(text, Number(x.total)) || amountIn(text, Math.round(Number(x.total))))
+        warn.push(`Our selling price to the customer (${x.currency} ${Number(x.total).toLocaleString('en-US', { maximumFractionDigits: 2 })}, quotation ${x.quote_no}) is in the email.`);
+    for (const x of sells) if (x.quote_no && low.includes(String(x.quote_no).toLowerCase())) warn.push(`Our quotation number ${x.quote_no} is in the email.`);
+    if (/\b(selling (price|rate)|our margin|margin|profit|mark-?up)\b/i.test(text)) warn.push('It mentions our selling price, margin or profit.');
+    if ((RATE_STAGE.includes(b.update) || b.kind === 'clarify_vendor' || b.kind === 'vendor_missing') && has(f?.customer_name))
+      warn.push(`The customer's name "${f.customer_name}" is in an email to an agent.`);
+    const to = new Set([...(b.to ?? []), ...(b.cc ?? [])].map((x: unknown) => String(x).toLowerCase()));
+    const mine = b.kind === 'vendor_request' || b.kind === 'vendor_missing'
+      ? (await one('select vendor_id from vendor_requests where id = $1', [b.id]))?.vendor_id : null;
+    for (const a of agents) if (a.id !== mine && !to.has(String(a.email ?? '').toLowerCase()) && has(a.name)) warn.push(`Another agent's name "${a.name}" is in the email.`);
+  }
+  if (sides.has('customer')) {
+    const costs = await q(`select r.request_no, r.quoted_cost, r.currency, v.name from vendor_requests r join vendors v on v.id = r.vendor_id
+      where r.job_file_id = $1 and r.quoted_cost is not null and r.status <> 'cancelled'`, [fileId]);
+    for (const x of costs) if (amountIn(text, Number(x.quoted_cost))) warn.push(`An agent's cost (${x.currency} ${Number(x.quoted_cost).toLocaleString('en-US', { maximumFractionDigits: 2 })} from ${x.name}) is in the email.`);
+    if (b.update !== 'shipment_update:booking_confirmed_agent')
+      for (const a of agents) if (has(a.name) || (a.email && low.includes(String(a.email).toLowerCase()))) warn.push(`The agent "${a.name}" is named in an email to the customer.`);
+    if (/\b(buying (price|rate)|cost price|our cost|margin|profit|mark-?up)\b/i.test(text)) warn.push('It mentions our cost, margin or profit.');
+    if (/\bVR-\d{3,}/i.test(text)) warn.push('Our internal agent request number (VR-…) is in the email.');
+  }
+  if (warn.length) throw new ApiError(409, 'CHECK_EMAIL', 'Please check this email before it goes', { warnings: [...new Set(warn)] });
 }
 
 /** A stored file that may not go to these people: the reason, or null. */
@@ -391,13 +443,13 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
   const subject = `${VR_SERVICES[r.service]} request – ${rr ? `${rr.label} ${rr.no} – ` : ''}Our ref. ${r.request_no}`;
   const body = [
     `Dear ${r.vendor_contact ? r.vendor_contact.split(' ')[0] : `${r.vendor_name} team`},`, '',
-    rate ? 'Please send us your best rate for the shipment below.' : `Please arrange the following ${VR_SERVICES[r.service].toLowerCase()} for us.`, '',
+    rate ? 'Please share your best rates for the below shipment:' : `Please arrange the below ${VR_SERVICES[r.service].toLowerCase()}:`, '',
     r.description, '', facts([['Job No.', r.job_no]]), '',
     // point 21: the transporter gets the transport cost we agreed (cost side of the quotation) — never our selling or margin
     ...(r.service === 'trucking' && r.job_file_id && actor.fin.buyingView ? await (async () => {
       const t = await (await import('./handover')).agreedTransportCost(r.job_file_id);
       return t ? [`Agreed rate: ${money(String(t.amount), t.currency)} (${t.lines.join(', ')}), as agreed.`, ''] : []; })() : []),
-    'Please confirm with your reference number.', r.needed_by ? `Needed by ${D(r.needed_by)}.` : '',
+    'Kindly confirm with your reference number.', r.needed_by ? `Needed by ${D(r.needed_by)}.` : '',
     `Please quote our reference ${r.request_no} in your reply.`, '', await signature(actor),
   ].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
   return { kind: 'vendor_request', id, recipients, subject, body, note };
@@ -496,7 +548,7 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
 }
 
 // ------------------------------------------------------------ shipment emails to the customer
-const UPDATES: [string, string][] = [['schedule_change', 'Change to your shipment'], ['parties_needed', 'Shipper / consignee details needed'], ['space_unavailable', 'Quoted sailing not available'], ['booking_confirmed', 'Booking confirmed'], ['departed', 'Departed'], ['arrived', 'Arrived'],
+const UPDATES: [string, string][] = [['schedule_change', 'Change to your shipment'], ['parties_needed', 'Shipper / consignee details needed'], ['space_unavailable', 'Quoted sailing not available'], ['booking_confirmed', 'Booking confirmed'], ['booking_confirmed_agent', 'Booking confirmed + our agent\'s contact (for the cargo collection)'], ['departed', 'Departed'], ['arrived', 'Arrived'],
   ['customs_cleared', 'Customs cleared'], ['delivered', 'Delivered'], ['documents_needed', 'Documents needed from customer'], ['general', 'General update']];
 async function jobFileDraft(actor: Actor, id: string, choice: string): Promise<Draft> {
   const g = await getJobFile(actor, id);
@@ -513,23 +565,25 @@ async function jobFileDraft(actor: Actor, id: string, choice: string): Promise<D
   const recipients = await customerRecipients(actor, f.customer_id, id);
   const missing = (g.checklist ?? []).filter((c: any) => c.status === 'missing' || c.status === 'rejected').map((c: any) => `- ${c.name}`);
   const opening: Record<string, string> = {
-    booking_confirmed: `We are pleased to confirm the booking for your shipment${f.etd ? `, planned to depart on ${D(f.etd)}` : ''}.${await agentContact(f)}`,
-    departed: `Your shipment has departed${f.atd ? ` on ${D(f.atd)}` : ''}${f.eta ? ` and is expected to arrive on ${D(f.eta)}` : ''}.`,
-    arrived: `Your shipment has arrived${f.ata ? ` on ${D(f.ata)}` : ''}.${f.needs_clearance ? ' We are now proceeding with customs clearance.' : ''}`,
-    customs_cleared: `Customs clearance for your shipment is complete.${f.needs_transport ? ' We will now arrange delivery and confirm the time with you.' : ''}`,
-    delivered: 'Your shipment has been delivered. Thank you for choosing us. If anything is not in order, please let us know.',
-    documents_needed: missing.length ? `To avoid delays, please send us the following documents for your shipment:\n${missing.join('\n')}` : 'Please send us the documents for your shipment.',
-    general: 'Please see the latest update on your shipment below.',
+    // 11 Dec: short; the agent's name and contact go to the customer only when chosen ("+ our agent's contact")
+    booking_confirmed: `Your booking is confirmed${f.etd ? `, ETD ${D(f.etd)}` : ''}.`,
+    booking_confirmed_agent: `Your booking is confirmed${f.etd ? `, ETD ${D(f.etd)}` : ''}.${await agentContact(f)}`,
+    departed: `Your shipment has departed${f.atd ? ` on ${D(f.atd)}` : ''}.${f.eta ? ` ETA: ${D(f.eta)}.` : ''}`,
+    arrived: `Your shipment has arrived${f.ata ? ` on ${D(f.ata)}` : ''}.${f.needs_clearance ? ' Customs clearance is in progress.' : ''}`,
+    customs_cleared: `Customs clearance is complete.${f.needs_transport ? ' We will arrange the delivery and confirm the time with you.' : ''}`,
+    delivered: 'Your shipment has been delivered. Thank you for your business.',
+    documents_needed: missing.length ? `Please share the below documents to avoid delays:\n${missing.join('\n')}` : 'Please share the documents for your shipment.',
+    general: 'Please find below the latest update on your shipment.',
     // 27 Nov: before booking — the shipper (collection) and notify party, asked once
     // point 16: what changed (old → new) and the reason the agent / line gave
-    schedule_change: (() => { const ch = f.customer_change; if (!ch?.changes?.length) return 'Please note a change to your shipment, as below.';
-      return `Please note the following change to your shipment:\n${ch.changes.map((x: any) => `- ${x.label}: ${/^\d{4}-\d{2}-\d{2}$/.test(String(x.old)) ? D(x.old) : x.old} → ${/^\d{4}-\d{2}-\d{2}$/.test(String(x.new)) ? D(x.new) : x.new}`).join('\n')}${ch.reason ? `\n\nReason given by the carrier / agent: ${ch.reason}` : ''}\n\nWe are following it closely and will update you on any further change.`; })(),
+    schedule_change: (() => { const ch = f.customer_change; if (!ch?.changes?.length) return 'Please note the below change to your shipment.';
+      return `Please note the below change to your shipment:\n${ch.changes.map((x: any) => `- ${x.label}: ${/^\d{4}-\d{2}-\d{2}$/.test(String(x.old)) ? D(x.old) : x.old} → ${/^\d{4}-\d{2}-\d{2}$/.test(String(x.new)) ? D(x.new) : x.new}`).join('\n')}${ch.reason ? `\n\nReason given by the carrier / agent: ${ch.reason}` : ''}\n\nWe are following it closely and will update you on any further change.`; })(),
     // point 3 (1 Dec): only what is still missing — never what we already have
     parties_needed: (() => { const m = partiesMissing(f); return m.length
-      ? `Thank you for confirming. To place the booking we still need:\n${m.map((x) => `- ${x.ask}`).join('\n')}`
-      : `Thank you for confirming. We have the shipper and consignee details and are placing the booking now.`; })(),
+      ? `Thank you for your confirmation. To proceed with the booking, please share:\n${m.map((x) => `- ${x.ask}`).join('\n')}`
+      : `Thank you for your confirmation. We are proceeding with the booking.`; })(),
     // 26 Nov (Point 13): polite note when the approved sailing is gone; the approved option is not changed
-    space_unavailable: 'Thank you for confirming the quotation. Unfortunately, the originally quoted sailing is currently unavailable. We are checking the next available option and will share an updated schedule and quotation shortly.',
+    space_unavailable: 'Thank you for your confirmation. Unfortunately, the quoted sailing is no longer available. We are checking the next available option and will revert shortly.',
   };
   const bl = await one('select bl_no from bl_drafts where job_file_id = $1 order by version desc limit 1', [id]);
   const vals = { ...(await shipmentVals(f, false)), UpdateText: upd ? opening[upd] : null, Greeting: dear(recipients, `${f.customer_name} team`), Signature: await signature(actor),
@@ -551,9 +605,9 @@ async function missingDraft(actor: Actor, id: string): Promise<Draft> {
   const gaps: { ask: string }[] = g.enquiry_gaps ?? [];
   const body = [
     dear(recipients, `${f.customer_name} team`), '',
-    'Thank you for your enquiry. To prepare an accurate quotation, could you please share:', '',
+    'Thank you for your enquiry. To quote accurately, please share:', '',
     ...(gaps.length ? gaps.map((x) => `- ${x.ask.charAt(0).toUpperCase()}${x.ask.slice(1)}`) : ['- [Nothing is missing — write your question here]']), '',
-    'Once we have these, we will send you our quotation.', '',
+    'We will send our quotation once received.', '',
     await signature(actor),
   ].join('\n');
   return { kind: 'enquiry_missing', id, recipients, subject: threadSubject({ ...f, ...g }), body, asked: gaps.map((x: any) => ({ key: x.key, label: x.label })),
@@ -579,8 +633,8 @@ async function clarifyDraft(actor: Actor, issueId: string, side: 'customer' | 'v
     if (!g.can.edit) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send emails on this shipment');
     const f = await shipment(i.job_file_id);
     const recipients = await customerRecipients(actor, f.customer_id, i.job_file_id);
-    const body = [dear(recipients, `${f.customer_name} team`), '', 'Thank you for your enquiry. Before we finalise our quotation, could you please confirm the following:', '',
-      ask, '', 'Thank you.', '', await signature(actor)].join('\n');
+    const body = [dear(recipients, `${f.customer_name} team`), '', 'Thank you for your enquiry. Before we finalise our quotation, please confirm:', '',
+      ask, '', await signature(actor)].join('\n');
     return { kind: 'clarify_customer', id: issueId, recipients, subject: threadSubject({ ...f, ...g }), body,
       note: recipients.length ? undefined : 'This customer has no email saved — add one under Customers → contacts.' };
   }
@@ -589,8 +643,8 @@ async function clarifyDraft(actor: Actor, issueId: string, side: 'customer' | 'v
   if (!r.can.update) throw new ApiError(403, 'FORBIDDEN', 'You can\'t send agent requests');
   const recipients = r.job_file_id ? withCc(vendorPeople(r), await ownersCc(r.job_file_id, actor.id)) : vendorPeople(r);   // 7 Dec (point 6)
   if (r.team_email) r.vendor_contact = r.team_contact || null;
-  const body = [`Dear ${r.vendor_contact ? String(r.vendor_contact).split(' ')[0] : `${r.vendor_name} team`},`, '', `Thank you for your rate (${r.request_no}). Before we can use it, could you please clarify:`, '',
-    ask, '', 'Thank you.', '', await signature(actor)].join('\n');
+  const body = [`Dear ${r.vendor_contact ? String(r.vendor_contact).split(' ')[0] : `${r.vendor_name} team`},`, '', `Thank you for your rate (${r.request_no}). Please clarify:`, '',
+    ask, '', await signature(actor)].join('\n');
   return { kind: 'clarify_vendor', id: issueId, recipients, subject: `[${r.request_no}] Clarification on your rate${r.job_no || r.enquiry_ref ? ` – ${r.job_no ?? r.enquiry_ref}` : ''}`, body,
     note: recipients.length ? undefined : `${r.vendor_name} has no email saved.` };
 }
@@ -617,10 +671,9 @@ async function vendorMissingDraft(actor: Actor, id: string): Promise<Draft> {
   }
   const body = [
     `Dear ${r.vendor_contact ? r.vendor_contact.split(' ')[0] : `${r.vendor_name} team`},`, '',
-    `Thank you for your rate (our ref. ${r.request_no}). To complete it, could you please also share:`, '',
+    `Thank you for your rate (our ref. ${r.request_no}). Please also share:`, '',
     ...(gaps.length ? gaps.map((x) => `- ${x.ask.charAt(0).toUpperCase()}${x.ask.slice(1)}`) : ['- [Nothing is missing — write your question here]']), '',
-    ...(ship ? ['For your reference, the shipment details:', ship, ''] : []),
-    `Please quote our reference ${r.request_no} in your reply.`, '',
+    ...(ship ? ['Shipment details:', ship, ''] : []),
     await signature(actor),
   ].join('\n');
   return { kind: 'vendor_missing', id, recipients, subject: f ? `${threadSubject(f)} – Our ref. ${r.request_no}` : `Rate request – Our ref. ${r.request_no}`, body,
@@ -636,7 +689,7 @@ async function caseDraft(actor: Actor, id: string): Promise<Draft> {
   const done = ['resolved', 'closed'].includes(k.status);
   const body = [
     k.contact_name ? `Dear ${String(k.contact_name).split(' ')[0]},` : dear(recipients, `${k.customer_name} team`), '',
-    `Thank you for contacting us about "${k.subject}"${k.job_no ? ` (Job ${k.job_no})` : ''}. Your case number is ${k.case_no}.`, '',
+    `Thank you for contacting us about "${k.subject}"${k.job_no ? ` (Job ${k.job_no})` : ''}. Case no.: ${k.case_no}.`, '',
     done ? (k.resolution ? `This has now been resolved: ${k.resolution}` : 'This has now been resolved.') : '[Write your reply here]', '',
     await signature(actor),
   ].join('\n');
@@ -738,7 +791,8 @@ export async function threadForSend(kind: string, id: string, to: string[]): Pro
 
 /** The files that go with an email: the quotation PDF (unless unticked), a stored file, and the customer documents left ticked. */
 async function attachmentsFor(actor: Actor, b: any, draft: Draft) {
-  const sides = await sidesOf(b);
+  const { sides, fileId: checkFile } = await sidesOf(b);
+  await checkContent(b, sides, checkFile);
   const check = (doc: any) => { const why = blockedFile(doc, sides); if (why) throw bad(why); return doc; };
   // 23 Nov: the quotation PDF goes with it (unless unticked), and the charges as a table
   const attachments: { name: string; contentType: string; contentBytes: string }[] = draft.attach && b.attach_pdf !== false && b.kind === 'quotation'
@@ -854,7 +908,7 @@ async function recordEmail(actor: Actor, b: any, draft: Draft, to: string[], cc:
     if (b.kind === 'job_file' && b.update === 'shipment_update:parties_needed' && !failed)
       await c.query('update job_files set parties_mail_at = coalesce(parties_mail_at, now()), parties_mail_error = null where id = $1', [b.id]);
     // 27 Nov: the customer was told about the booking (by itself or with the button)
-    if (b.kind === 'job_file' && b.update === 'shipment_update:booking_confirmed' && !failed)
+    if (b.kind === 'job_file' && String(b.update).startsWith('shipment_update:booking_confirmed') && !failed)
       await c.query('update job_files set booking_mail_at = coalesce(booking_mail_at, now()), booking_mail_error = null where id = $1', [b.id]);
     if (b.kind === 'vendor_request' && sent && !failed && (draft.update === 'agent_reminder' || ['agent_rate_request', 'liner_rate_request'].includes(String(draft.update))))
       await (await import('./chase')).chaseSent(c, b.id, draft.update === 'agent_reminder' && !!draft.reminder_due);   // the automatic follow-up clock (a reminder by hand leaves it)

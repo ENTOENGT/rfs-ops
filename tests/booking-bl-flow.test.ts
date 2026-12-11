@@ -47,7 +47,7 @@ before(async () => {
 
 test('booking: the shipper is asked when missing; the booking email has the confirmed rate and the parties; consignee = our customer', async () => {
   const ask: any = await emailDraft(cora, { kind: 'job_file', id: fileId, update: 'shipment_update:parties_needed' });
-  assert.match(ask.body, /we still need:\n- The shipper \/ supplier for the cargo collection/);   // 1 Dec point 3: only what is missing
+  assert.match(ask.body, /please share:\n- The shipper \/ supplier for the cargo collection/);   // 1 Dec point 3: only what is missing
   await cm.requestBooking(cora, fileId, { rate_request_id: rate.id, shipper: 'Ganesh Rice Mills, Plot 4, Navi Mumbai, Mr Rao +91 98 1234', consignee: 'Red Chief, Al Quoz 3, Dubai' });
   const g: any = await getJobFile(cora, fileId);
   assert.equal(g.shipper, 'Ganesh Rice Mills, Plot 4, Navi Mumbai, Mr Rao +91 98 1234');
@@ -78,7 +78,7 @@ test('booking confirmed: the customer is told by itself (or the reason shows); t
   assert.equal((await runShipmentReminders()).sent.bl_draft_late, 0, 'once');
   const f: any = await vr.getVendorRequest(cora, (await one('select booking_vendor_request_id b from job_files where id = $1', [fileId])).b);
   const ask: any = await emailDraft(cora, { kind: 'vendor_request', id: f.id, update: 'bl_draft_followup' });
-  assert.match(ask.body, /loading status of booking MSCBK1 .* send us the BL draft/);
+  assert.match(ask.body, /loading status of booking MSCBK1 .* share the BL draft/);
 });
 
 test('BL draft: goes to the customer with its file; the AI checks it and reads the customer\'s corrections; Record uses the normal step', async () => {
