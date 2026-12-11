@@ -211,7 +211,13 @@ export function toHtml(body: string, blocks: { text: string; html: string }[] = 
   const norm = (t: string) => t.replace(/\r/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
   let rest = norm(body), out = '';
   const b = blocks.map((x) => ({ ...x, text: norm(x.text) })).find((x) => x.text && rest.includes(x.text));
-  const para = (t: string) => t.split(/\n{2,}/).map((p) => p.trim() ? `<p style="margin:0 0 12px">${esc(p.trim()).replace(/\n/g, '<br>')}</p>` : '').join('');
+  // 11 Dec: a block of two or more "Label: value" lines (shipment details, shipper / consignee…) goes as a neat two-column table
+  const KV = /^(?:[-•]\s*)?([A-Za-z][^:\n]{0,40}):\s+(\S.*)$/;
+  const kv = (p: string) => { const ls = p.split('\n').map((l) => l.trim()).filter(Boolean); return ls.length >= 2 && ls.every((l) => KV.test(l) && !/https?:\/\//.test(l)) ? ls : null; };
+  const kvTable = (ls: string[]) => `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 12px;font-family:Arial,sans-serif;font-size:13px;width:100%;max-width:480px">`
+    + ls.map((l, i) => { const [, k, v] = l.match(KV)!; return `<tr style="background:${i % 2 ? '#f6f8fb' : '#ffffff'}"><td style="padding:5px 12px 5px 8px;color:#4b5563;white-space:nowrap;vertical-align:top;border-bottom:1px solid #edf2f7">${esc(k)}</td><td style="padding:5px 8px;color:#111827;font-weight:600;vertical-align:top;border-bottom:1px solid #edf2f7">${esc(v)}</td></tr>`; }).join('') + `</table>`;
+  const para = (t: string) => t.split(/\n{2,}/).map((p) => { const t2 = p.trim(); if (!t2) return ''; const k = kv(t2);
+    return k ? kvTable(k) : `<p style="margin:0 0 12px">${esc(t2).replace(/\n/g, '<br>')}</p>`; }).join('');
   if (b) {
     const i = rest.indexOf(b.text);
     // the table has its own heading row and total: a "Charges:" line just above and a "Total …" line just below go
@@ -225,7 +231,12 @@ export function toHtml(body: string, blocks: { text: string; html: string }[] = 
 const money = (v: any, cur: string) => `${cur} ${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** "Label: value" lines, skipping empty values. */
 const facts = (rows: [string, unknown][]) => rows.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '').map(([k, v]) => `${k}: ${v}`).join('\n');
-const routeOf = (f: any) => [f.origin, f.port_of_loading, f.port_of_discharge, f.destination].filter(Boolean).filter((v: any, i: number, a: any[]) => a.indexOf(v) === i).join(' → ');
+const routeOf = (f: any) => {
+  // 11 Dec: a place said twice ("Ningbo, China" then the port "Ningbo") is said once
+  const same = (a: string, b: string) => { const x = a.toLowerCase().trim(), y = b.toLowerCase().trim(); return x === y || x.startsWith(y + ',') || y.startsWith(x + ','); };
+  return [f.origin, f.port_of_loading, f.port_of_discharge, f.destination].filter(Boolean).map(String)
+    .filter((v, i, a) => !a.slice(0, i).some((w) => same(w, v))).join(' → ');
+};
 
 /**
  * The shipment's one email subject. Tags: the Enquiry Ref always, then the Job No. (or, before handover, the Shipping Ref).
@@ -406,7 +417,7 @@ async function vendorDraft(actor: Actor, id: string, key?: string): Promise<Draf
     const vals = { ...(await shipmentVals(f, true)), VendorName: r.vendor_name, RequestNumber: r.request_no, ReminderNumber: reminder ? String(reminder.no) : null,
       // 9 Dec: each agent's conversation has its own subject from the start — the shipment's, plus our ref. of THIS rate request
       ThreadSubject: threadSubject(f) + (many && opt ? ` – ${routeLabel(opt)}` : '') + ` – Our ref. ${r.request_no}`,
-      RequestDetails: [many && optText ? `Please quote for this option only:\n${optText}` : null, r.description, `Our request no. ${r.request_no}`].filter(Boolean).join('\n\n'),
+      RequestDetails: [many && optText ? `Please quote for this option only:\n${optText}` : null, `Request: ${String(r.description ?? '').replace(/\s*\n\s*/g, ' · ')}\nRequest no.: ${r.request_no}`].filter(Boolean).join('\n\n'),
       RouteOption: opt ? routeLabel(opt) : null, CorrectionNotes: bl?.correction_notes ?? null, BLNumber: bl?.bl_no ?? f.mbl_mawb ?? f.hbl_hawb,
       NeededBy: r.needed_by ? `We need your ${r.service === 'rate' ? 'rate' : 'reply'} by ${D(r.needed_by)}.` : '',
       // 27 Nov (booking): what the customer confirmed, at which rate, and the parties (empty ones are flagged before sending)
@@ -505,10 +516,15 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
   const answerText = (o?: any) => `To accept, reject or negotiate${multi ? ` option ${o.option_no}` : ''}: ${linkOf(o)}`;
   const answerHtml = (o?: any) => `<p style="margin:2px 0 14px">${([['accepted', 'Accept', '#22543d'], ['rejected', 'Reject', '#9b2c2c'], ['negotiate', 'Negotiate', '#1e3a5f']] as const)
     .map(([k, t, bg]) => `<a href="${esc(`${linkOf(o)}?a=${k}`)}" style="display:inline-block;padding:7px 16px;margin-right:8px;background:${bg};color:#ffffff;text-decoration:none;border-radius:4px;font-family:Arial,sans-serif;font-size:13px;font-weight:600">${t}${multi ? ` option ${o.option_no}` : ''}</a>`).join('')}</p>`;
+  // 11 Dec: one neat block — per option: heading, details, the charges, its total, "if applicable", the answer link;
+  // then once: validity (when not in the details), what is not included, the VAT note
+  const validText = d.details.some((x: any) => detailRows(x).some(([k]) => k === 'Valid until')) ? '' : d.valid_until ? `Valid until ${D(d.valid_until)}.` : '';
+  const footText = [validText, d.exclusions ? `Not included: ${d.exclusions}` : '', vat].filter(Boolean).join('\n');
+  const optText = (o: any, ls: any[], total: string) => [[o ? optName(o) : '', det(o)].filter(Boolean).join('\n'), `${listOf(ls)}\n${total}`, extraOf(ls), answerText(o)].filter(Boolean).join('\n\n');
   const vals = { ...base,
     QuoteNumber: d.quote_no, QuoteVersion: String(d.version_no ?? 1),
-    Charges: (multi ? opts.map((o) => { const ls = d.lines.filter((l: any) => l.route_id === o.id); return [`${optName(o)}${det(o) ? `\n${det(o)}` : ''}\n${listOf(ls)}\nOption ${o.option_no} total: ${totText(T(o.id))}`, extraOf(ls), answerText(o)].filter(Boolean).join('\n'); }).join('\n\n')
-      : [det(), listOf(d.lines), extraOf(d.lines), answerText()].filter(Boolean).join('\n')) + `\n${vat}`,
+    Charges: (multi ? opts.map((o) => optText(o, d.lines.filter((l: any) => l.route_id === o.id), `Option ${o.option_no} total: ${totText(T(o.id))} (excluding VAT)`)).join('\n\n')
+      : optText(undefined, d.lines, `Total: ${totText(T(undefined))} (excluding VAT)`)) + `\n\n${footText}`,
     Total: multi ? opts.map((o) => `Option ${o.option_no} ${totText(T(o.id))}`).join(' / ') : totText(T(undefined)),
     RouteOptions: multi ? opts.map((o) => `${optName(o)}: ${totText(T(o.id))}`).join('\n') : '', ValidUntil: D(d.valid_until), Exclusions: d.exclusions ? `Not included: ${d.exclusions}` : '',
     Greeting: dear(recipients, `${d.customer_name} team`), Signature: await signature(actor) };
@@ -536,7 +552,7 @@ async function quotationDraft(actor: Actor, id: string, key?: string, pick?: str
       + (routing ? `<tr><td colspan="${Math.max(cells.length, 1)}" style="${td};font-size:12.5px;border-top:1px solid #e2e8f0"><span style="color:#6b7280;font-size:11px">Routing&nbsp;&nbsp;</span>${esc(routing)}</td></tr>` : '')
       + `</table>`;
   };
-  const vatHtml = `<p style="margin:2px 0 12px;color:#1e3a5f;font-size:12px;font-weight:600">${esc(vat)}</p>`;
+  const vatHtml = `<p style="margin:2px 0 12px;color:#4b5563;font-size:12px">${[validText, d.exclusions ? `Not included: ${d.exclusions}` : ''].filter(Boolean).map(esc).join('<br>')}${validText || d.exclusions ? '<br>' : ''}<b style="color:#1e3a5f">${esc(vat)}</b></p>`;
   const html = (multi ? opts.map((o) => `<p style="margin:10px 0 2px;font-weight:600">${esc(optName(o))}</p>${detHtml(o)}${table(d.lines.filter((l: any) => l.route_id === o.id), `Option ${o.option_no} total (excluding VAT)`, T(o.id))}${answerHtml(o)}`).join('')
     : detHtml() + table(d.lines, 'Total (excluding VAT)', T(undefined)) + answerHtml()) + vatHtml;
   const gaps = d.details.filter((x: any) => x.missing.length).map((x: any) => `${x.option_no && multi ? `Option ${x.option_no}: ` : ''}${x.missing.join(', ')}`);

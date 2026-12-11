@@ -9,12 +9,12 @@ export const EMAIL_TEMPLATES: [string, string, EmailContext, string, string][] =
   ['enquiry_ack', 'Enquiry acknowledgement', 'shipment', '{{ThreadSubject}}',
     '{{Greeting}}\n\nThank you for your enquiry.\n\nWe have received your request (our ref. {{EnquiryReference}}) and our team is working on it. We will update you shortly.\n\n{{Signature}}'],
   ['agent_rate_request', 'Agent rate request', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease share your best rates for the below shipment:\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nKindly share your rates with transit time, free days and validity.\n{{NeededBy}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease share your best rates for the below shipment:\n\n{{RequestDetails}}\n{{ShipmentDetails}}\n\nKindly share your rates with transit time, free days and validity.\n{{NeededBy}}\n\n{{Signature}}'],
   // 7 Dec (point 11): the follow-up when the agent has not answered (two at most, only when due)
   ['agent_reminder', 'Reminder — rate request not answered', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nGentle reminder on our rate request {{RequestNumber}} (reminder {{ReminderNumber}}) for the below shipment.\n\n{{ShipmentDetails}}\n\nKindly share your rates at the earliest, or advise when we can expect them.\n\n{{Signature}}'],
   ['liner_rate_request', 'Direct shipping line rate request', 'vendor', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease share your best rates for the below shipment:\n\n{{RequestDetails}}\n\n{{ShipmentDetails}}\n\nKindly include ocean freight with surcharges, free days, transit time, sailing schedule and validity.\n{{NeededBy}}\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease share your best rates for the below shipment:\n\n{{RequestDetails}}\n{{ShipmentDetails}}\n\nKindly include ocean freight with surcharges, free days, transit time, sailing schedule and validity.\n{{NeededBy}}\n\n{{Signature}}'],
   ['booking_instruction', 'Booking instruction', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nPlease proceed with the booking for the below shipment at your rate.\n\nConfirmed: {{BookedOption}}\n\n- Shipper (cargo collection): {{Shipper}}\n- Consignee: {{Consignee}}\n- Notify party: {{NotifyParty}}\n\n{{ShipmentDetails}}\n\nKindly send the booking confirmation with vessel, voyage, ETD, ETA and cut-off dates.\n\n{{Signature}}'],
   // 27 Nov: the booking confirmation differs from what we asked, or misses something
@@ -42,9 +42,9 @@ export const EMAIL_TEMPLATES: [string, string, EmailContext, string, string][] =
   ['bl_correction_request', 'BL correction request', 'vendor', '{{ThreadSubject}}',
     '{{Greeting}}\n\nPlease amend BL {{BLNumber}} as below:\n\n{{CorrectionNotes}}\n\nKindly share the revised draft for approval.\n\n{{Signature}}'],
   ['quotation_submission', 'Quotation submission', 'quotation', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nThank you for your enquiry. Please find our quotation {{QuoteNumber}} below and attached.\n\n{{ShipmentDetails}}\n\nCharges:\n{{Charges}}\nTotal: {{Total}} (excluding VAT)\n\nValid until {{ValidUntil}}.\n{{Exclusions}}\n\nKindly confirm to proceed with the booking.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nThank you for your enquiry. Please find our quotation {{QuoteNumber}} below (PDF attached).\n\n{{ShipmentDetails}}\n\n{{Charges}}\n\nKindly confirm to proceed with the booking.\n\n{{Signature}}'],
   ['quotation_revision', 'Quotation revision', 'quotation', '{{ThreadSubject}}',
-    '{{Greeting}}\n\nPlease find our revised quotation {{QuoteNumber}} (version {{QuoteVersion}}) below and attached.\n\nCharges:\n{{Charges}}\nTotal: {{Total}} (excluding VAT)\n\nValid until {{ValidUntil}}.\n{{Exclusions}}\n\nKindly confirm to proceed with the booking.\n\n{{Signature}}'],
+    '{{Greeting}}\n\nPlease find our revised quotation {{QuoteNumber}} (version {{QuoteVersion}}) below (PDF attached).\n\n{{Charges}}\n\nKindly confirm to proceed with the booking.\n\n{{Signature}}'],
   ['quotation_followup', 'Quotation follow-up', 'quotation', '{{ThreadSubject}}',
     '{{Greeting}}\n\nFollowing up on our quotation {{QuoteNumber}} ({{Origin}} to {{Destination}}), valid until {{ValidUntil}}.\n\nKindly confirm if we may proceed with the booking, or let us know if you need any changes.\n\n{{Signature}}'],
   ['shipment_update', 'Shipment status update', 'shipment', '{{ThreadSubject}}',
@@ -117,11 +117,15 @@ export function badPlaceholders(text: string, ctx: EmailContext): string[] {
   return [...out];
 }
 /** Fill the placeholders; the ones with no value yet are listed and left visible as [Name]. */
+const OPTIONAL = new Set(['NeededBy', 'Exclusions', 'RouteOptions', 'RequestDetails']);
 export function fillTemplate(text: string, vals: Record<string, string | null | undefined>) {
   const missing = new Set<string>();
   const out = text.replace(PH, (_, k: string) => {
     const v = vals[k];
-    if (v === null || v === undefined || String(v).trim() === '') { missing.add(k); return `[${k}]`; }
+    if (v === null || v === undefined || String(v).trim() === '') {
+      if (OPTIONAL.has(k)) return '';          // 11 Dec: a line that is only there when it has something to say
+      missing.add(k); return `[${k}]`;
+    }
     return String(v);
   }).replace(/\n{3,}/g, '\n\n');
   return { text: out, missing: [...missing] };

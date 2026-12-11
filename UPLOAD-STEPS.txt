@@ -1,8 +1,11 @@
-RFS CRM - Updates 31 + 32 together (upload after update 30)
+RFS CRM - Update 33 (upload after update 32)
 
 No SQL this time.
-1. GitHub > rfs-ops > Upload files: drag in the src folder. One commit.
+1. GitHub > rfs-ops > Upload files: drag in the src and tests folders. One commit.
 2. Wait for the Netlify deploy (3-5 minutes).
-3. Check: Rates & quotation tab or a quotation — the AI box has a round × at its top-right.
-   Press it: the box closes and the round glowing "AI" button slides in at the right side.
-   Press the AI button: the box is back.
+3. Check:
+   - A quotation > Email customer: one clean block — shipment, details, charges, total, Accept / Reject / Negotiate, VAT.
+     In the sent email the shipment details and the charges are tables.
+   - Rate request to an agent: the request and shipment details go as one small table.
+4. Settings > Email templates: a quotation template your team saved there before keeps its own text.
+   To use the new layout: open it, untick "In use", Save.
