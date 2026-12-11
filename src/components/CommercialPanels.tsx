@@ -18,6 +18,7 @@ import { STAGES, PRE_CONFIRM, PREALERT_CHECKS, divisionName, rateSourceName, sta
 import { routeLabel, BL_BEFORE_HANDOVER } from '@/lib/routingRules';
 import { CURRENCY_CODES } from '@/lib/currency';
 import { ModalX } from '@/components/ModalX';
+import { AiDock } from '@/components/AiDock';
 
 import { uploadToShipment } from './upload';
 export { uploadToShipment };
@@ -186,8 +187,9 @@ export function RatesAndQuotes({ d, reload }: { d: any; reload: () => void }) {
         {/* 4 Dec (point 8): before asking the agents — the rates we already have for a similar shipment */}
         {cost && PRE_CONFIRM.includes(d.stage) && <RateHistory fileId={d.id} onUsed={reload} />}
         <h3 className="small" style={{ margin: '6px 0' }}>Rates received</h3>
-        {cost && rates.length > 0 && <AiQuotes fileId={d.id} onSaved={reload} />}
-        {cost && rates.length > 0 && <AiRecommend fileId={d.id} onChanged={reload} />}
+        {cost && rates.length > 0 && <AiDock id={`rates-${d.id}`}>
+          <AiQuotes fileId={d.id} onSaved={reload} />
+          <AiRecommend fileId={d.id} onChanged={reload} /></AiDock>}
         {groups.length === 0 && routes.length <= 1 && <p className="muted small">No agent or carrier has been asked for a rate yet.</p>}
         {sections.map(([rt, gs]) => <div key={rt?.id ?? 'all'}>
         {rt && <div className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '10px 0 4px', borderTop: '1px solid var(--line-soft)', paddingTop: 8 }}>

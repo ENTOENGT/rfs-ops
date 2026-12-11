@@ -1,4 +1,5 @@
 'use client';
+import { AiDock } from '@/components/AiDock';
 import Link from 'next/link';
 import { AiQuoteReply } from '@/components/AiQuoteReply';
 import { QuoteAnswers, QuoteDetails } from '@/components/QuoteDetails';
@@ -170,7 +171,7 @@ export default function Quotation({ params }: { params: { id: string } }) {
       {d.can.preview && <p className="muted small">Preview and the draft PDF are marked DRAFT; the customer's PDF and Send quotation come once it is approved.</p>}
       {d.job_file_id && <div className="msg ok">Shipment: <Link href={`/job-files/${d.job_file_id}`}><b>{d.job_no ?? d.shipping_ref ?? d.enquiry_ref}</b></Link>
         {d.enquiry_ref && <span className="muted small"> · Enquiry Ref {d.enquiry_ref}{d.shipping_ref && ` · Shipping Ref ${d.shipping_ref}`}{d.job_no && ` · Job No. ${d.job_no}`}</span>}</div>}
-      {sellingView && d.job_file_id && ['sent', 'approved', 'accepted', 'rejected'].includes(d.status) && <AiQuoteReply quotationId={d.id} onChanged={load} />}
+      {sellingView && d.job_file_id && ['sent', 'approved', 'accepted', 'rejected'].includes(d.status) && <AiDock id={`quote-${d.id}`}><AiQuoteReply quotationId={d.id} onChanged={load} /></AiDock>}
       <QuoteAnswers d={d} onSaved={(r) => { setD(r); setOk('Marked handled'); }} />
       {['sent', 'approved'].includes(d.status) && d.totals.cost_total !== undefined && d.totals.sell_total !== undefined && <NegotiatePanel key={`${d.id}-${d.version_no}`} d={d} act={act} />}
       {confirmOpen && <ConfirmModal d={d} onClose={() => setConfirmOpen(false)} act={act} />}

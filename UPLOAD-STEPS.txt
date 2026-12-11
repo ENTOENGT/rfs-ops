@@ -1,13 +1,8 @@
-RFS CRM - Updates 29 and 30 together (upload after update 28)
+RFS CRM - Updates 31 + 32 together (upload after update 30)
 
-1. Supabase > SQL Editor: paste RUN-IN-SUPABASE.sql and press Run. Safe to run twice.
-2. GitHub > rfs-ops > Upload files: drag in the db, src and tests folders. One commit.
-3. Wait for the Netlify deploy (3-5 minutes).
-
-Quick checks after the deploy:
-- Email the agent / customer: the text is short (greeting, 1-2 lines, details, Thanks and Regards).
-- Type an agent's name or cost into a customer email and press Send: a yellow
-  "Please check before it goes" box lists it. "Edit the email" or "It is fine — send anyway".
-- Put two different agents in To / CC: Send stops — one agent per email.
-- Settings > Email templates: a template your team saved there before keeps its own text.
-  To use the new short text instead: open that saved template, untick "In use", Save.
+No SQL this time.
+1. GitHub > rfs-ops > Upload files: drag in the src folder. One commit.
+2. Wait for the Netlify deploy (3-5 minutes).
+3. Check: Rates & quotation tab or a quotation — the AI box has a round × at its top-right.
+   Press it: the box closes and the round glowing "AI" button slides in at the right side.
+   Press the AI button: the box is back.

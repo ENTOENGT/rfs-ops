@@ -1144,3 +1144,35 @@ fieldset { min-width: 0; }
 /* 8 Dec (point 3): the quotation's follow-up line under the action buttons */
 .q-followup { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: -8px 0 14px; padding: 8px 12px; background: #F6F8FB; border: 1px solid #E2E8F0; border-radius: 8px; }
 .q-followup input[type=date] { width: auto; padding: 3px 6px; }
+
+/* 11 Dec: the AI panels can be closed; a small round AI button at the side opens them again */
+.ai-dock { position: relative; animation: ai-dock-in .2s ease-out; }
+.ai-dock[hidden] { display: none; }
+.ai-dock:has(> .ai-dock-inner:empty) { display: none; }
+.ai-dock-out { animation: ai-dock-out .16s ease-in forwards; }
+.ai-dock-inner > .ai-box:first-child .ai-head { padding-right: 34px; }
+.ai-dock-x { position: absolute; top: 8px; right: 8px; z-index: 2; width: 28px; height: 28px; border-radius: 50%; border: 1px solid #C9B8F0; background: #fff;
+  color: #6B46C1; font-size: 18px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.ai-dock-x:hover, .ai-dock-x:focus-visible { background: #6B46C1; color: #fff; outline: none; }
+.ai-fab { position: fixed; right: 14px; top: 46%; z-index: 40; width: 50px; height: 50px; border-radius: 50%; border: 0; padding: 3px; cursor: pointer;
+  background: transparent; overflow: hidden; isolation: isolate; box-shadow: 0 4px 16px rgba(90, 61, 181, .4);
+  animation: ai-fab-in .32s ease-out, ai-fab-glow 2.6s ease-in-out .4s infinite; transition: transform .15s; }
+/* 11 Dec: a light ring that runs round the button, a soft pulse, and a flash of light over the AI sign */
+.ai-fab::before { content: ''; position: absolute; inset: -40%; z-index: -1; background: conic-gradient(from 0deg, #5A3DB5, #B794F4, #F6E05E, #B794F4, #5A3DB5);
+  animation: ai-fab-spin 2.4s linear infinite; }
+.ai-fab-core { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(135deg, #7C5CD6, #4C2FA3); color: #fff; font-weight: 800; font-size: 13px; letter-spacing: .04em; line-height: 1; }
+.ai-fab-core::after { content: ''; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, .75) 50%, transparent 65%);
+  transform: translateX(-120%); animation: ai-fab-flash 3.2s ease-in-out 1s infinite; }
+.ai-fab-bolt { position: absolute; top: 5px; right: 6px; width: 11px; height: 11px; fill: #F6E05E; filter: drop-shadow(0 0 3px #F6E05E); animation: ai-fab-bolt 3.2s ease-in-out 1s infinite; }
+.ai-fab:hover, .ai-fab:focus-visible { transform: scale(1.08); outline: 2px solid #C9B8F0; outline-offset: 2px; }
+@keyframes ai-fab-in { from { transform: translateX(60px) scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ai-fab-spin { to { transform: rotate(360deg); } }
+@keyframes ai-fab-glow { 0%, 100% { box-shadow: 0 4px 16px rgba(90, 61, 181, .4); } 50% { box-shadow: 0 4px 22px rgba(183, 148, 244, .85), 0 0 0 4px rgba(183, 148, 244, .18); } }
+@keyframes ai-fab-flash { 0%, 55% { transform: translateX(-120%); } 75%, 100% { transform: translateX(120%); } }
+@keyframes ai-fab-bolt { 0%, 58%, 100% { opacity: .55; transform: scale(1); } 66% { opacity: 1; transform: scale(1.35); } }
+@keyframes ai-dock-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes ai-dock-out { to { opacity: 0; transform: translateY(-6px); } }
+@media (max-width: 640px) { .ai-fab { top: auto; bottom: 88px; right: 12px; } }
+@media (prefers-reduced-motion: reduce) { .ai-dock, .ai-dock-out, .ai-fab, .ai-fab::before, .ai-fab-core::after, .ai-fab-bolt { animation: none; } }
+html[data-theme="dark"] .ai-dock-x { background: #1d1a2e; border-color: #3a3363; color: #C9B8F0; }
