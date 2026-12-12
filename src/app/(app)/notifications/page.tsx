@@ -39,12 +39,12 @@ export default function Notifications() {
             <option value="">Every event</option>{d?.events.map(([k, n]: [string, string]) => <option key={k} value={k}>{n}</option>)}</select>
         </div>
         <div className="table-wrap"><table className="t"><thead><tr><th>When</th><th>What happened</th><th>By</th><th /></tr></thead>
-          <tbody>{d?.rows.map((r: any) => { const href = hrefOf(r); return <tr key={r.id} style={r.read_at ? undefined : { fontWeight: 600 }}>
+          <tbody>{d?.rows.map((r: any) => { const href = hrefOf(r); return <tr key={r.id} className={r.read_at ? 'notif-read' : 'notif-unread'}>
             <td className="small" style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(r.created_at)}</td>
             <td>{href ? <Link href={href} onClick={() => !r.read_at && read([r.id])}>{r.title}</Link> : r.title}
               {r.event_name && <div className="muted small" style={{ fontWeight: 400 }}>{r.event_name}</div>}</td>
             <td className="small" style={{ fontWeight: 400 }}>{r.actor_name ?? ''}</td>
-            <td style={{ whiteSpace: 'nowrap' }}>{r.read_at ? <span className="muted small" style={{ fontWeight: 400 }}>read {fmtDateTime(r.read_at)}</span>
+            <td style={{ whiteSpace: 'nowrap' }}>{r.read_at ? <span className="small" style={{ fontWeight: 400 }}>✓ Read {fmtDateTime(r.read_at)}</span>
               : <button className="linkish" onClick={() => read([r.id])}>Mark read</button>}</td></tr>; })}
             {d?.rows.length === 0 && <tr><td colSpan={4} className="muted">Nothing here.</td></tr>}</tbody></table></div>
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>

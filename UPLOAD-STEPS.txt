@@ -1,21 +1,7 @@
-RFS CRM - update 34 (upload on top of update 33)
+RFS CRM - update 35 (upload on top of update 34)
 
-1. Supabase -> SQL Editor: paste RUN-IN-SUPABASE.sql and press Run.
-   It only adds two new tables (trade agreements). Safe to run twice.
-2. GitHub -> rfs-ops -> Upload files: drag in the db, src and tests folders, in ONE commit.
-3. Wait for the Netlify deploy (about 3-5 minutes).
-
-Load the UAE-India CEPA list (once):
-4. Commercials -> HS codes -> Trade agreements.
-5. Name: UAE-India CEPA   Partner country: India   Goods: Into the UAE
-   In force from: 01-May-2022   Year 1 rates apply from: 01-May-2023
-6. Choose the file UAE__INDIA_CEPA_Tariff_Concessions_22042022.xlsx
-   -> press "Check the file" -> look at the summary -> press "Load 7817 HS codes".
-
-Quick checks:
-- Open an enquiry with origin India and HS code 0207.11.00:
-  the HS check shows "UAE-India CEPA ... 1% now instead of 5% - 0% from 1 May 2027".
-- The B&C Logistics reply (VR-1042) is read again by itself: it should show
-  MSC USD 30,000 (3 x 40HC) with CUL as a second option.
-  If someone already pressed OK on its "no rate" line, use
-  Rates & quotation -> "Add a rate I already have".
+No SQL this time.
+1. GitHub -> rfs-ops -> Upload files: drag in the src folder, in ONE commit.
+2. Wait for the Netlify deploy (about 3-5 minutes).
+3. Open Notifications: a read notification shows grey with "Read <time>";
+   an unread one is bold with a blue mark on the left.
