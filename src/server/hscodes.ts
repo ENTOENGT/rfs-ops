@@ -121,6 +121,7 @@ export type HsResult = {
   input: string; code: string; level: 'heading' | 'code' | 'invalid'; found: boolean; message: string;
   codes: { code: string; description: string | null; duty_pct: number | null; status: string | null }[]; more: number;
   controls: { code: string; description: string | null; action_type: string | null; fully_prohibited: boolean | null; authority: string | null; remarks: string | null }[];
+  agreements: import('./agreements').AgreementLine[];   // 12 Dec: the CEPA rates today
 };
 
 /** Check HS codes (any separators; 4–12 digits). Each input once. */
@@ -131,7 +132,7 @@ export async function checkHs(input: unknown): Promise<{ loaded: boolean; result
   for (const raw of list.slice(0, 30)) {
     const d = pad(raw);
     if (seen.has(d)) continue; seen.add(d);
-    if (d.length < 4 || d.length > 12) { results.push({ input: raw, code: d, level: 'invalid', found: false, message: 'Not an HS code (4 to 12 digits)', codes: [], more: 0, controls: [] }); continue; }
+    if (d.length < 4 || d.length > 12) { results.push({ input: raw, code: d, level: 'invalid', found: false, message: 'Not an HS code (4 to 12 digits)', codes: [], more: 0, controls: [], agreements: [] }); continue; }
     const key = d.length > 8 ? d.slice(0, 8) : d;
     const heading = key.length < 8;
     const codes = await q(`select code, description, duty_pct::float duty_pct, status from hs_tariff where ${heading ? 'code like $1 || \'%\'' : 'code = $1'}
@@ -149,7 +150,9 @@ export async function checkHs(input: unknown): Promise<{ loaded: boolean; result
     else if (heading) message = `${total} code${total === 1 ? '' : 's'} under ${key}${duties.length ? ` · duty ${duties.length === 1 ? `${duties[0]}%` : `${duties[0]}–${duties[duties.length - 1]}%`}` : ' · none active'}`;
     else message = `${codes[0].status === 'Active' ? `Duty ${codes[0].duty_pct ?? '?'}%` : `${codes[0].status ?? 'Status unknown'} — not an active code`}${d.length > 8 ? ` (checked as ${key})` : ''}`;
     if (controls.length) message += prohibited ? ' · PROHIBITED' : ' · restricted';
-    results.push({ input: raw, code: key, level: heading ? 'heading' : 'code', found: codes.length > 0, message, codes: codes.slice(0, 10), more: Math.max(0, total - 10), controls });
+    const { agreementLines } = await import('./agreements');
+    results.push({ input: raw, code: key, level: heading ? 'heading' : 'code', found: codes.length > 0, message, codes: codes.slice(0, 10), more: Math.max(0, total - 10), controls,
+      agreements: await agreementLines(key) });
   }
   return { loaded, results };
 }

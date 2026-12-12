@@ -233,7 +233,7 @@ export default function JobFile({ params }: { params: { id: string } }) {
               {kv('Services', [d.needs_clearance && 'Customs clearance', d.needs_transport && 'Transport', d.needs_warehouse && 'Warehouse'].filter(Boolean).join(', '))}
               {(d.enquiry_checks ?? []).filter((c: any) => d.enquiry_details?.[c.id]).map((c: any) => <Fragment key={c.id}>{kv(c.label,
                 c.field_type === 'yes_no' ? (d.enquiry_details[c.id] === 'yes' ? 'Yes' : 'No')
-                  : /hs\s*code/i.test(c.label) ? <>{d.enquiry_details[c.id]}<HsCheck codes={d.enquiry_details[c.id]} /></> : d.enquiry_details[c.id])}</Fragment>)}
+                  : /hs\s*code/i.test(c.label) ? <>{d.enquiry_details[c.id]}<HsCheck codes={d.enquiry_details[c.id]} origin={d.origin_country} /></> : d.enquiry_details[c.id])}</Fragment>)}
               {kv('Customer reference', d.customer_reference)}{kv('Incoterm', d.incoterm && `${d.incoterm} — ${INCOTERM_INFO[d.incoterm]?.name ?? ''}`)}
               {d.pickup_address && kv('Pickup address', [d.pickup_address, d.pickup_contact].filter(Boolean).join(' · '))}
               {d.named_place && kv('Handover place', d.named_place)}

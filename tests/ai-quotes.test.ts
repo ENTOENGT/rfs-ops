@@ -128,7 +128,7 @@ test('21 Nov: "all in 4500" with its breakup → 4500, the three parts as lines;
     exclusions: 'Not stated in reply', summary: 'USD 4,500 all in', charges: [L('Ocean freight (all-in breakup)', 4500), L('Transportation', 500), L('Customs', 75), L('Ocean freight', 3925)] };
   const m = await file(mail({ from_addr: 'quotes@nhavalog.in', subject: `RE: ${reqB.request_no}` }));
   const s: any = (await readQuote(admin, m.id)).suggestion;
-  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 6]);
+  assert.deepEqual([s.answers.quoted_cost, s.answers.charges.length, s.answers.vendor_reference, s.answers.exclusions, s.answers.v], [4500, 3, null, null, 7]);
 });
 
 test('a suggestion read the old way (not saved yet) is read again', async () => {
@@ -144,4 +144,33 @@ test('23 Nov: a bounce / out-of-office from the agent\'s domain is not the agent
   assert.ok(!isBounce({ from_addr: 'ops@nhavalog.in', subject: 'RE: rate request' }));
   const b = await file(mail({ from_addr: 'postmaster@nhavalog.in', subject: `Undeliverable: RE: ${reqB.request_no}` }));
   assert.equal(b.vendor_request_id, null);
+});
+
+test('12 Dec: a rate table (one row per carrier, a column per container size) — read as options, the first one is the rate', async () => {
+  const agentC = (await createMaster(admin, 'vendors', { name: 'BnC Logistics', vendor_type: 'freight_agent', email: 'pic04@bnclogistics.com' })).id;
+  const reqC = await vr.createVendorRequest(admin, { vendor_id: agentC, service: 'rate', job_file_id: fileId, description: '3x40HC Ningbo → Jebel Ali' });
+  const body = `Dear Brother\nbelow offer fyi\nPOL\tPOD\tCARRIER\t20GP\t40HQ\tETD\tDIR/VIA\tT/T\tDPC/Drop Off Fee\tRemarks
+NINGBO\tJEBEL ALI\tMSC\t8700\t10000\t14-Dec\tAEKLF\t30\tINCLUDED\t14 days free time
+NINGBO\tJEBEL ALI\tCUL\t8700\t9800\t21-Dec\tVIA PKL\t38\tUSD400/800 CC\t14 days free time`;
+  const e = await file(mail({ from_addr: 'pic04@bnclogistics.com', from_name: 'Niko Zhang', subject: `RE: Shipment Enquiry – Our ref. ${reqC.request_no}`, body_excerpt: body }));
+  await q('update email_messages set body_text = $2 where id = $1', [e.id, body]);
+  // the AI gives the price only per option (no total, no lines at the top) — before, this showed "no price"
+  answer = { has_rate: true, currency: 'USD', summary: 'MSC and CUL Ningbo to Jebel Ali', options: [
+    { label: 'MSC via Khor Fakkan', carrier: 'MSC', transit_days: 30, free_days: 14, etd: '2026-12-14', charges: [{ section: 'freight', description: 'Ocean freight 40HQ', basis: 'per container', quantity: 3, amount: 10000, currency: 'USD' }] },
+    { label: 'CUL via Port Klang', carrier: 'CUL', transit_days: 38, free_days: 14, etd: '2026-12-21', charges: [{ section: 'freight', description: 'Ocean freight 40HQ', basis: 'per container', quantity: 3, amount: 9800, currency: 'USD' },
+      { section: 'destination', description: 'DPC / drop off fee (collect)', basis: 'per container', quantity: 3, amount: 800, currency: 'USD' }] }] };
+  const s: any = (await readQuote(admin, e.id)).suggestion;
+  assert.equal(s.status, 'open', 'a rate, not "no price"');
+  assert.deepEqual([s.answers.quoted_cost, s.answers.currency, s.answers.carrier, s.answers.transit_days, s.answers.free_days], [30000, 'USD', 'MSC', 30, 14]);
+  assert.deepEqual(s.answers.options.map((o: any) => [o.carrier, o.quoted_cost]), [['MSC', 30000], ['CUL', 31800]]);
+});
+
+test('12 Dec: prices the AI saw but could not read are not called "no price"', async () => {
+  const agentD = (await createMaster(admin, 'vendors', { name: 'Delta Freight', vendor_type: 'freight_agent', email: 'rates@deltafreight.com' })).id;
+  const reqD = await vr.createVendorRequest(admin, { vendor_id: agentD, service: 'rate', job_file_id: fileId, description: '1x40HC' });
+  const e = await file(mail({ from_addr: 'rates@deltafreight.com', subject: `RE: ${reqD.request_no}`, body_excerpt: 'see the attached rate sheet' }));
+  answer = { has_rate: true, quote: 'USD 1850 per 40HC', summary: 'Rate sheet' };
+  const s: any = (await readQuote(admin, e.id)).suggestion;
+  assert.equal(s.status, 'nothing');
+  assert.match(s.unclear[0].note, /Prices are in this email but could not be read/);
 });

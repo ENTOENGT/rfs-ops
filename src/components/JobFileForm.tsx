@@ -201,7 +201,7 @@ function DetailsPanel({ f, setF }: { f: any; setF: (v: any) => void }) {
         {c.field_type === 'yes_no' ? <select value={v[c.id] ?? ''} onChange={(e) => put(c.id, e.target.value)}><option value="">Not known yet</option><option value="yes">Yes</option><option value="no">No</option></select>
           : <input type={c.field_type === 'date' ? 'date' : c.field_type === 'number' ? 'number' : 'text'} value={v[c.id] ?? ''} onChange={(e) => put(c.id, e.target.value)}
             placeholder={/hs\s*code/i.test(c.label) ? 'One or more, separated by commas' : undefined} />}
-        {/hs\s*code/i.test(c.label) && <><HsCheck codes={v[c.id]} />
+        {/hs\s*code/i.test(c.label) && <><HsCheck codes={v[c.id]} origin={f.origin_country} />
           <HsFind initial={f.cargo_description ?? ''} onPick={(code) => put(c.id, [...new Set([...String(v[c.id] ?? '').split(/[,;\s]+/).filter(Boolean), code])].join(', '))} /></>}
       </label>))}</div>
   </div>;

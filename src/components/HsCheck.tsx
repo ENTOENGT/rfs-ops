@@ -6,7 +6,7 @@ import { api } from './api';
  * Migration 036: checks the HS codes typed (or read by the AI) against our HS code list — duty %, Active / In Active,
  * prohibited / restricted with the authority — or "Not in our record".
  */
-export function HsCheck({ codes, compact }: { codes: string | null | undefined; compact?: boolean }) {
+export function HsCheck({ codes, compact, origin }: { codes: string | null | undefined; compact?: boolean; origin?: string | null }) {
   const [r, setR] = useState<any>(null);
   const t = useRef<any>(null);
   useEffect(() => {
@@ -17,8 +17,9 @@ export function HsCheck({ codes, compact }: { codes: string | null | undefined; 
     return () => clearTimeout(t.current);
   }, [codes]);
   if (!r?.results?.length) return null;
-  if (!r.loaded) return <div className="muted small" style={{ marginTop: 4 }}>The HS code list is not loaded yet (Commercials → HS codes).</div>;
-  return <div className="hs-check">{r.results.map((x: any) => {
+  // 12 Dec: without the Dubai Customs list, the trade agreement rates still show
+  if (!r.loaded && !r.results.some((x: any) => x.agreements?.length)) return <div className="muted small" style={{ marginTop: 4 }}>The HS code list is not loaded yet (Commercials → HS codes).</div>;
+  return <div className="hs-check">{!r.loaded && <div className="muted small">The Dubai Customs HS code list is not loaded yet (Commercials → HS codes) — normal duty not checked.</div>}{r.results.map((x: any) => {
     const bad = !x.found || x.level === 'invalid' || x.controls.some((c: any) => c.action_type === 'P');
     const warn = x.controls.length > 0 || !x.codes.some((c: any) => c.status === 'Active');   // restricted, or not an active code
     return <div key={x.code || x.input} className={`hs-line ${bad ? 'hs-bad' : warn ? 'hs-warn' : 'hs-ok'}`}>
@@ -27,8 +28,24 @@ export function HsCheck({ codes, compact }: { codes: string | null | undefined; 
       {!compact && x.level === 'heading' && x.codes.length > 0 && <div className="muted">{x.codes.slice(0, 4).map((c: any) => `${c.code} ${c.description ?? ''}${c.status !== 'Active' ? ' (in active)' : ` · ${c.duty_pct}%`}`).join(' · ')}{x.more > 0 ? ` · +${x.more} more` : ''}</div>}
       {x.controls.slice(0, compact ? 1 : 3).map((c: any, i: number) => <div key={i}>{c.action_type === 'P' ? (c.fully_prohibited ? '⛔ Prohibited' : '⛔ Prohibited (conditions)') : '⚠ Restricted'}
         {c.authority ? ` — ${c.authority}` : ''}{c.remarks ? ` · ${c.remarks}` : ''}{x.level === 'heading' ? ` (${c.code})` : ''}</div>)}
+      {/* 12 Dec: trade agreements (CEPA) — the rate today; on an enquiry only the agreement with the origin country */}
+      {(x.agreements ?? []).filter((a: any) => !origin || a.partner_country === origin).map((a: any) => <Agreement key={a.agreement} a={a} mine={!!origin} heading={x.level === 'heading'} />)}
     </div>;
   })}</div>;
+}
+
+const pct = (v: string) => (/^\d/.test(String(v)) ? `${v}%` : v);
+function Agreement({ a, mine, heading }: { a: any; mine: boolean; heading: boolean }) {
+  const from = a.direction === 'from_uae' ? `UAE goods into ${a.partner_name ?? a.partner_country}` : `goods from ${a.partner_name ?? a.partner_country}`;
+  const now = heading && a.codes > 1 ? (a.low === a.high ? pct(a.low) : `${pct(a.low)}–${pct(a.high)}`) : pct(a.rate);
+  const open = /^\d/.test(String(a.rate)) && a.category !== 'F';
+  return <div className={mine ? 'hs-cepa hs-cepa-mine' : 'hs-cepa'}>
+    🤝 <b>{a.agreement}</b> ({from}): <b>{now}</b>{heading && a.codes > 1 ? ` across ${a.codes} codes` : ''} now
+    {!heading && a.base && /^\d/.test(String(a.base)) && a.base !== a.rate ? ` instead of ${pct(a.base)}` : ''}
+    {!heading && a.next ? ` · ${a.next}` : ''}
+    {!heading && <span className="muted"> · category {a.category}{a.meaning ? ` — ${a.meaning}` : ''}</span>}
+    {open && <span className="muted"> · needs a CEPA certificate of origin</span>}
+  </div>;
 }
 
 /**

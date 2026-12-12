@@ -166,7 +166,7 @@ export function sameCompany(a: string | null | undefined, b: string | null | und
 }
 
 /** Raised when the reading changes: suggestions read the old way (not yet saved) are read again. */
-const QUOTE_V = 6;                                                  // 6: one option per airline, agent's profit with its minimum, carrier never the agent (9 Dec)
+const QUOTE_V = 7;                                                  // 7: rate tables by container size; a rate only in the options is still a rate (12 Dec)
 const NOT_SAID = /^\s*(not\s+(stated|mentioned|given|specified|provided|included)|n\/?a|none|nil|-+)\b/i;
 /** "Not stated in reply" and the like are no answer; "Direct (no transhipment stated)" → "Direct". */
 export const blank = (v: string | null) => { if (!v || NOT_SAID.test(v)) return null; const s = v.replace(/\s*\([^)]*\b(not|no)\b[^)]*\bstated\)/i, '').trim(); return s || null; };
@@ -231,6 +231,9 @@ export async function readQuote(actor: Actor, emailId: string) {
   const kg = chargeableKg(f?.mode, f?.gross_weight_kg, f?.volume_cbm, f?.chargeable_weight_kg);
 
   const body = (await emailText(e)).slice(0, 12000);
+  // 12 Dec: our containers — so a rate table with a price per container size (20GP / 40HQ) is read for the right column
+  const conts = await q(`select size_type, count(*)::int n from job_file_containers where job_file_id = $1 and deleted_at is null group by size_type order by size_type`, [e.job_file_id]);
+  const contText = conts.length ? `\nOur containers: ${conts.map((k: any) => `${k.n} x ${k.size_type}`).join(', ')}` : '';
   // 9 Dec: looked at even with no attachments counted — a screenshot pasted into the email is not counted as one
   const box = e.message_id
     ? await one('select ms_message_id from outlook_inbox where user_id = $1 and internet_message_id = $2 limit 1', [e.created_by, e.message_id]) : null;
@@ -238,6 +241,8 @@ export async function readQuote(actor: Actor, emailId: string) {
     : { blocks: [] as any[], text: '', notes: [] as string[], names: [] as string[] };
   const text = `Our rate request ${r.request_no} to ${r.vendor_name}: ${String(r.description ?? '').slice(0, 1500)}
 Shipment: ${f?.mode ?? ''} ${[f?.origin || f?.port_of_loading, f?.destination || f?.port_of_discharge].filter(Boolean).join(' to ')}${f?.gross_weight_kg ? `, gross ${Number(f.gross_weight_kg)} kg` : ''}${f?.volume_cbm ? `, ${Number(f.volume_cbm)} CBM` : ''}${kg ? `, chargeable ${kg} kg (bill per-kg charges on this)` : ''}
+
+${contText}
 
 Their reply — from ${e.from_name ? `${e.from_name} <${e.from_addr}>` : e.from_addr}, subject: ${e.subject ?? ''}
 
@@ -254,7 +259,8 @@ If they give several options (two carriers, direct and via, two loading ports…
 "All in 4500, breakup: 500 + 75 + 3925" → total 4500 and three charge lines (the all-in line is NOT a charge line).
 Charges that apply to every option (e.g. origin charges listed once above several airline / carrier options) go into EVERY option's charge lines.
 Keep every charge in the currency the agent wrote it in (EUR stays EUR, AED stays AED) — never convert.
-Leave a field out when the email does not say it — never write "not stated", "N/A" or similar.`,
+Leave a field out when the email does not say it — never write "not stated", "N/A" or similar.
+A rate TABLE (often pasted from Excel or as a picture): each row with its own carrier / ETD / routing is ONE OPTION. When the table has a price column per container size (20GP, 40GP, 40HQ / 40HC, 45HC…): use the column of OUR container size (40HQ = 40HC), the freight charge amount is that price per container and the quantity is the number of our containers of that size. Extra charge columns (e.g. "DPC / Drop off fee: USD400/800 CC" = 400 per 20', 800 per 40', collect at destination) are destination charge lines for our size; "INCLUDED" adds no line. A remark like "14 days free time" is free_days. A rate table always means has_rate true.`,
     att.blocks.length ? [...att.blocks, { type: 'text', text }] : text, TOOL, 1500, 9000);
 
   // checked here, never taken on trust
@@ -285,7 +291,19 @@ Leave a field out when the email does not say it — never write "not stated", "
     && !ls.some((l) => Math.round(l.quantity * l.amount * 100) === Math.round(n * 100)) ? null : n);
   // 6 Dec: a vendor's lines in other currencies are what we pay — the BUYING rate for this shipment's direction
   const fx = fxFor(Object.fromEntries((await q(`select key, value from settings where key like 'fx\\_%'`)).map((r: any) => [String(r.key).slice(3), r.value === null ? null : Number(r.value)])), f?.direction, 'buy');
-  const t = settleTotal(asWritten(num(x?.total), charges), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges, fx);
+  let t: any = settleTotal(asWritten(num(x?.total), charges), String(x?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, charges, fx);
+  // 24 Nov (migration 043): the vendor's options, each its own rate — the person picks which go on the quotation
+  const optsAll = (Array.isArray(x?.options) ? x.options.slice(0, 6) : []).map((o: any) => {
+    const oc = chargesOf(o?.charges);
+    const ot = settleTotal(asWritten(num(o?.total), oc), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc, fx);
+    return ot.total === null ? null : { label: txt(o?.label, 120) ?? 'Option', quoted_cost: ot.total, currency: ot.currency, currency_ok: isCurrency(ot.currency),
+      charges: isCurrency(ot.currency) ? ot.lines : [], charges_seen: oc, note: ot.note, t: ot,
+      carrier: lineOnly(blank(txt(o?.carrier, 120)), r.vendor_name), routing: blank(txt(o?.routing, 300)), transit_days: int(o?.transit_days, 365), free_days: int(o?.free_days, 365),
+      etd: date(o?.etd), rate_valid_until: date(o?.valid_until) ?? date(x?.valid_until), pol: blank(txt(o?.port_of_loading, 80)), pod: blank(txt(o?.port_of_discharge, 80)) };
+  }).filter(Boolean) as any[];
+  // 12 Dec: the price only in the options (a rate table) — the first option is the main rate, not "no price"
+  const first = !!x?.has_rate && t.total === null && optsAll.length ? optsAll[0] : null;
+  if (first) t = first.t;
   const { total, currency } = t;
   const hasRate = !!x?.has_rate && total !== null;
   // our own numbers are not their reference; "not stated" is no answer
@@ -294,25 +312,16 @@ Leave a field out when the email does not say it — never write "not stated", "
   if (ref && (ours.includes(ref.toUpperCase()) || /^(ENQ|VR|SI|SE|AI|AE)-/i.test(ref))) ref = null;
   const rate = hasRate ? {
     v: QUOTE_V, quoted_cost: total, currency, currency_ok: isCurrency(currency), charges: isCurrency(currency) ? t.lines : [], charges_seen: charges, note: t.note,
-    transit_days: int(x?.transit_days, 365), free_days: int(x?.free_days, 365), etd: date(x?.etd), routing: blank(txt(x?.routing, 300)), carrier: lineOnly(blank(txt(x?.carrier, 120)), r.vendor_name),
+    transit_days: int(x?.transit_days, 365) ?? first?.transit_days ?? null, free_days: int(x?.free_days, 365) ?? first?.free_days ?? null, etd: date(x?.etd) ?? first?.etd ?? null,
+    routing: blank(txt(x?.routing, 300)) ?? first?.routing ?? null, carrier: lineOnly(blank(txt(x?.carrier, 120)), r.vendor_name) ?? first?.carrier ?? null,
     rate_valid_until: date(x?.valid_until), vendor_reference: ref, inclusions: blank(txt(x?.inclusions, 2000)), exclusions: blank(txt(x?.exclusions, 2000)),
     quote: txt(x?.quote, 200), pol: blank(txt(x?.port_of_loading, 80)), origin: blank(txt(x?.origin, 120)),
   } : { v: QUOTE_V };
-  // 24 Nov (migration 043): the vendor's options, each its own rate — the person picks which go on the quotation
-  if (hasRate && Array.isArray(x?.options) && x.options.length >= 2) {
-    const opts = x.options.slice(0, 6).map((o: any) => {
-      const oc = chargesOf(o?.charges);
-      const ot = settleTotal(asWritten(num(o?.total), oc), String(o?.currency ?? '').trim().toUpperCase().slice(0, 3) || null, oc, fx);
-      return ot.total === null ? null : { label: txt(o?.label, 120) ?? 'Option', quoted_cost: ot.total, currency: ot.currency, currency_ok: isCurrency(ot.currency),
-        charges: isCurrency(ot.currency) ? ot.lines : [], charges_seen: oc, note: ot.note,
-        carrier: lineOnly(blank(txt(o?.carrier, 120)), r.vendor_name), routing: blank(txt(o?.routing, 300)), transit_days: int(o?.transit_days, 365), free_days: int(o?.free_days, 365),
-        etd: date(o?.etd), rate_valid_until: date(o?.valid_until) ?? (rate as any).rate_valid_until, pol: blank(txt(o?.port_of_loading, 80)), pod: blank(txt(o?.port_of_discharge, 80)) };
-    }).filter(Boolean);
-    if (opts.length >= 2) (rate as any).options = opts;
-  }
+  if (hasRate && optsAll.length >= 2) (rate as any).options = optsAll.map(({ t: _t, ...o }) => o);
   const summary = txt(x?.summary, 300) ?? '';
   const unclear = hasRate ? [...(t.note ? [{ note: t.note }] : []), ...att.notes.map((n: string) => ({ note: n }))]
-    : [{ note: txt(x?.no_rate_reason, 200) ?? 'No price in this reply' }];
+    : [{ note: txt(x?.no_rate_reason, 200) ?? (x?.has_rate || /\d{3,}/.test(String(x?.quote ?? ''))
+      ? 'Prices are in this email but could not be read into a rate — open the email and enter the rate by hand' : 'No price in this reply') }];
   const s = await one(`insert into ai_suggestions (job_file_id, email_id, kind, vendor_request_id, status, summary, answers, unclear, model, read_by)
       values ($1, $2, 'quote', $3, $4, $5, $6, $7, $8, $9)
     on conflict (email_id, kind) do nothing returning *`,
